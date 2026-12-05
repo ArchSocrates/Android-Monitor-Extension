@@ -109,7 +109,11 @@ public class PlayerService extends Service {
     String info() {
         Display d = display();
         if (!ready || d == null) return "Loading...";
-        return "Video " + videoWidth + " x " + videoHeight + "  |  Monitor " + describe(d.getMode());
+        readVideoSize();
+        Display.Mode m = d.getMode();
+        String size = videoWidth > 0 ? videoWidth + " \u00D7 " + videoHeight : "Video size unknown";
+        return size + "  \u00B7  Monitor " + m.getPhysicalWidth() + " \u00D7 " + m.getPhysicalHeight()
+                + "  \u00B7  " + Math.round(m.getRefreshRate()) + " Hz";
     }
 
     boolean isPlaying() { return ready && player.isPlaying(); }
@@ -215,6 +219,7 @@ public class PlayerService extends Service {
                 .append(", video outputs ").append(voutEvents).append('\n');
         b.append(systemState());
         statsText = b.toString();
+        fit();
         applyFrameRateHint(fps);
     }
 
@@ -308,7 +313,20 @@ public class PlayerService extends Service {
      * Tells VLC the full size of the monitor window and lets it place and scale the picture,
      * as the VLC app does. VLC is only told again when something actually changed.
      */
+    /** Fills in the video size from the track when VLC has not reported a layout. */
+    private void readVideoSize() {
+        if (videoWidth > 0 || !ready) return;
+        try {
+            var t = player.getCurrentVideoTrack();
+            if (t != null && t.width > 0 && t.height > 0) {
+                videoWidth = t.sarNum > 0 && t.sarDen > 0 ? (int) ((long) t.width * t.sarNum / t.sarDen) : t.width;
+                videoHeight = t.height;
+            }
+        } catch (RuntimeException ignored) { }
+    }
+
     private void fit() {
+        readVideoSize();
         if (frame == null || player == null || frame.getWidth() == 0) return;
         int fw = frame.getWidth(), fh = frame.getHeight();
         String key = fw + "x" + fh + " " + screenFit + " " + videoWidth + "x" + videoHeight;

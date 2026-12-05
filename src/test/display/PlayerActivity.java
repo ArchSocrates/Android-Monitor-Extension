@@ -44,7 +44,7 @@ public class PlayerActivity extends Activity {
     private static final int PICK_SUBTITLES = 2;
     private static final long HIDE_AFTER = 3500;
     private static final long AMBIENT_EVERY = 10000;
-    private static final float TIME_CELL = 2.6f;
+    private static final float TIME_CELL = 3f;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -198,17 +198,17 @@ public class PlayerActivity extends Activity {
         int size = Ui.dp(52), gap = Ui.dp(12), edge = Ui.dp(28);
 
         LinearLayout left = new LinearLayout(this);
-        left.addView(circle(GlyphIcon.OPEN, 0.34f, this::open), new LinearLayout.LayoutParams(size, size));
+        left.addView(circle(GlyphIcon.OPEN, 0.42f, this::open), new LinearLayout.LayoutParams(size, size));
         LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(size, size);
         second.leftMargin = gap;
         left.addView(circle(GlyphIcon.CC, 0.38f, () -> { if (service() != null) openSheet(captionsPage()); }), second);
         top.addView(left, at(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
 
         LinearLayout right = new LinearLayout(this);
-        right.addView(circle(GlyphIcon.STATS, 0.36f, this::toggleStats), new LinearLayout.LayoutParams(size, size));
+        right.addView(circle(GlyphIcon.STATS, 0.42f, this::toggleStats), new LinearLayout.LayoutParams(size, size));
         LinearLayout.LayoutParams last = new LinearLayout.LayoutParams(size, size);
         last.leftMargin = gap;
-        right.addView(circle(GlyphIcon.SETTINGS, 0.34f, () -> openSheet(mainPage())), last);
+        right.addView(circle(GlyphIcon.SETTINGS, 0.44f, () -> openSheet(mainPage())), last);
         top.addView(right, at(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
 
         LinearLayout pill = new LinearLayout(this);
@@ -217,14 +217,18 @@ public class PlayerActivity extends Activity {
         pill.setBackground(new Ui.Glass(-1, Ui.GLASS));
         pill.setPadding(Ui.dp(28), 0, Ui.dp(28), 0);
         title = text(15, Ui.WHITE, true);
-        title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        title.setEllipsize(TextUtils.TruncateAt.END);
         subtitle = text(11, 0x99FFFFFF, false);
+        subtitle.setEllipsize(TextUtils.TruncateAt.END);
         pill.addView(title);
         pill.addView(subtitle);
         FrameLayout.LayoutParams pillParams = at(-2, size, Gravity.CENTER);
         int sideSpace = edge + 2 * size + gap + Ui.dp(16);
         pillParams.leftMargin = sideSpace - edge;
         pillParams.rightMargin = sideSpace - edge;
+        int textRoom = getResources().getDisplayMetrics().widthPixels - 2 * sideSpace - Ui.dp(56);
+        title.setMaxWidth(textRoom);
+        subtitle.setMaxWidth(textRoom);
         top.addView(pill, pillParams);
 
         FrameLayout.LayoutParams p = at(-1, size, Gravity.TOP);
@@ -269,7 +273,7 @@ public class PlayerActivity extends Activity {
         float cell = Ui.dp(TIME_CELL);
         int timeWidth = (int) Math.ceil(DotText.widthFor("-0:00:00", cell)) + Ui.dp(8);
         elapsed = new DotText(this, cell, Ui.WHITE, false);
-        remaining = new DotText(this, cell, 0xB3FFFFFF, false);
+        remaining = new DotText(this, cell, Ui.WHITE, false);
         seek = new DotSeekBar(this);
         seek.setListener(new DotSeekBar.Listener() {
             public void onScrub(float f) {
@@ -320,6 +324,7 @@ public class PlayerActivity extends Activity {
         stats.setTextColor(Ui.WHITE);
         stats.setTextSize(11);
         stats.setTypeface(Typeface.MONOSPACE);
+        stats.setMaxWidth(Ui.dp(820));
         statsCard.addView(stats);
         statsCard.setVisibility(prefs.getBoolean("stats", false) ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams p = at(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -494,7 +499,13 @@ public class PlayerActivity extends Activity {
             if (c != null && c.moveToFirst()) {
                 String n = c.getString(0);
                 int dot = n.lastIndexOf('.');
-                return dot > 0 ? n.substring(0, dot) : n;
+                if (dot > 0) n = n.substring(0, dot);
+                n = n.replaceAll("\\[[^\\]]*\\]", " ").replaceAll("[._]+", " ").replaceAll("\\s+", " ").trim();
+                // "Name 2025 1080p WEBRip ..." becomes "Name (2025)".
+                java.util.regex.Matcher year = java.util.regex.Pattern.compile("^(.+?) \\(?((?:19|20)\\d{2})\\b").matcher(n);
+                if (year.find()) n = year.group(1) + " (" + year.group(2) + ")";
+                n = n.replaceAll("[\\s-]+$", "");
+                return n.isEmpty() ? "Video" : n;
             }
         } catch (Exception ignored) { }
         return "Video";

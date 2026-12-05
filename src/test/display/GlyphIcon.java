@@ -60,6 +60,9 @@ final class GlyphIcon extends View {
 
     private static float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
+    /** The one dot size every icon uses. */
+    private static float dot(float s) { return 0.075f * s; }
+
     @Override
     protected void onDraw(Canvas c) {
         float s = Math.min(getWidth(), getHeight()) * scale;
@@ -70,30 +73,28 @@ final class GlyphIcon extends View {
             case BACK10: drawSkip(c, s, cx, cy, -1); break;
             case FWD10: drawSkip(c, s, cx, cy, 1); break;
             case CC:
-                box.set(cx - 0.55f * s, cy - 0.4f * s, cx + 0.55f * s, cy + 0.4f * s);
-                c.drawRoundRect(box, 0.18f * s, 0.18f * s, stroke);
-                drawWord(c, "CC", cx, cy, s * 0.062f);
+                drawWord(c, "CC", cx, cy, s * 0.095f);
                 break;
             case SETTINGS:
                 for (int i = 0; i < 8; i++) {
-                    double a = Math.PI * 2 * i / 8;
-                    c.drawCircle(cx + (float) Math.cos(a) * 0.46f * s, cy + (float) Math.sin(a) * 0.46f * s, 0.085f * s, dotsOn);
+                    double ang = Math.PI * 2 * i / 8;
+                    c.drawCircle(cx + (float) Math.cos(ang) * 0.42f * s, cy + (float) Math.sin(ang) * 0.42f * s, dot(s), dotsOn);
                 }
-                c.drawCircle(cx, cy, 0.2f * s, stroke);
+                c.drawCircle(cx, cy, 0.14f * s, dotsOn);
                 break;
             case STATS: {
                 int[] heights = {3, 5, 3};
                 for (int col = 0; col < 3; col++) {
                     for (int row = 0; row < heights[col]; row++) {
-                        c.drawCircle(cx + (col - 1) * 0.3f * s, cy + 0.4f * s - row * 0.2f * s, 0.07f * s, dotsOn);
+                        c.drawCircle(cx + (col - 1) * 0.3f * s, cy + 0.4f * s - row * 0.2f * s, dot(s), dotsOn);
                     }
                 }
                 break;
             }
             case OPEN:
                 for (int i = -2; i <= 2; i++) {
-                    c.drawCircle(cx + i * 0.2f * s, cy, 0.075f * s, dotsOn);
-                    if (i != 0) c.drawCircle(cx, cy + i * 0.2f * s, 0.075f * s, dotsOn);
+                    c.drawCircle(cx + i * 0.2f * s, cy, dot(s), dotsOn);
+                    if (i != 0) c.drawCircle(cx, cy + i * 0.2f * s, dot(s), dotsOn);
                 }
                 break;
             case STOP:
@@ -139,40 +140,48 @@ final class GlyphIcon extends View {
                 lerp(right, cx + 0.4f * s, t), lerp(cy, bb, t),
                 lerp(mid, cx + 0.12f * s, t), lerp(cy + 0.25f * s, bb, t)};
         fill.setPathEffect(new CornerPathEffect(s * 0.08f));
-        for (float[] p : new float[][] {a, b}) {
+        if (t < 0.02f) {
             path.reset();
-            path.moveTo(p[0], p[1]);
-            path.lineTo(p[2], p[3]);
-            path.lineTo(p[4], p[5]);
-            path.lineTo(p[6], p[7]);
+            path.moveTo(left, top);
+            path.lineTo(right, cy);
+            path.lineTo(left, bottom);
             path.close();
             c.drawPath(path, fill);
+        } else {
+            // Mid-morph the halves meet edge to edge; rounding there would show a seam.
+            if (t < 0.98f) fill.setPathEffect(null);
+            for (float[] p : new float[][] {a, b}) {
+                path.reset();
+                path.moveTo(p[0], p[1]);
+                path.lineTo(p[2], p[3]);
+                path.lineTo(p[4], p[5]);
+                path.lineTo(p[6], p[7]);
+                path.close();
+                c.drawPath(path, fill);
+            }
         }
         fill.setPathEffect(null);
     }
 
-    /** A ring of dots with an arrowhead; back is the exact mirror of forward. */
+    /** A ring of dots open at the top, with an arrow there; back is the exact mirror of forward. */
     private void drawSkip(Canvas c, float s, float cx, float cy, int dir) {
-        c.save();
-        if (dir < 0) c.scale(-1, 1, cx, cy);
         float r = 0.56f * s;
-        int n = 12;
-        double start = Math.toRadians(-55), end = Math.toRadians(235);
-        for (int i = 0; i < n - 1; i++) {
-            double a = start + (end - start) * i / (n - 1);
-            c.drawCircle(cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r, 0.065f * s, dotsOn);
+        int n = 11;
+        double start = Math.toRadians(-60), end = Math.toRadians(240);
+        for (int i = 0; i < n; i++) {
+            double ang = start + (end - start) * i / (n - 1);
+            c.drawCircle(cx + (float) Math.cos(ang) * r, cy + (float) Math.sin(ang) * r, dot(s), dotsOn);
         }
-        float px = cx + (float) Math.cos(end) * r, py = cy + (float) Math.sin(end) * r;
-        float tx = (float) -Math.sin(end), ty = (float) Math.cos(end);
-        float nx = (float) Math.cos(end), ny = (float) Math.sin(end);
+        float y = cy - r;
         path.reset();
-        path.moveTo(px + tx * 0.2f * s, py + ty * 0.2f * s);
-        path.lineTo(px + nx * 0.15f * s, py + ny * 0.15f * s);
-        path.lineTo(px - nx * 0.15f * s, py - ny * 0.15f * s);
+        path.moveTo(cx + dir * 0.17f * s, y);
+        path.lineTo(cx - dir * 0.09f * s, y - 0.15f * s);
+        path.lineTo(cx - dir * 0.09f * s, y + 0.15f * s);
         path.close();
+        fill.setPathEffect(new CornerPathEffect(s * 0.04f));
         c.drawPath(path, fill);
-        c.restore();
-        drawWord(c, "10", cx, cy, s * 0.062f);
+        fill.setPathEffect(null);
+        drawWord(c, "10", cx, cy, s * 0.07f);
     }
 
     private void drawWord(Canvas c, String word, float cx, float cy, float cell) {

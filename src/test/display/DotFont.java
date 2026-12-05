@@ -14,7 +14,7 @@ final class DotFont {
     private static void put(char c, String... rows) { GLYPHS.put(c, rows); }
 
     static {
-        put('0', " ### ", "#   #", "#  ##", "# # #", "##  #", "#   #", " ### ");
+        put('0', " ### ", "#   #", "#   #", "#   #", "#   #", "#   #", " ### ");
         put('1', "  #  ", " ##  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### ");
         put('2', " ### ", "#   #", "    #", "   # ", "  #  ", " #   ", "#####");
         put('3', "#####", "   # ", "  #  ", "   # ", "    #", "#   #", " ### ");
@@ -73,7 +73,7 @@ final class DotFont {
 
     /** Draws lit dots with {@code on}, and unlit ones with {@code off} if it is not null. */
     static void draw(Canvas c, String text, float x, float top, float cell, Paint on, Paint off) {
-        float radius = cell * 0.36f;
+        float radius = cell * 0.42f;
         text = text.toUpperCase(Locale.ROOT);
         for (int i = 0; i < text.length(); i++) {
             String[] rows = glyph(text.charAt(i));
