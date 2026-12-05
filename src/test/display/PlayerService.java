@@ -10,6 +10,8 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -69,6 +71,8 @@ public class PlayerService extends Service {
     private DisplayManager.DisplayListener listener;
     private int displayId;
     private final Handler main = new Handler();
+    /** Lets keyboard media keys and headphone buttons control playback from any app. */
+    private MediaSession session;
     private Media media;
     private int resumeAt = -1;
 
@@ -564,8 +568,37 @@ public class PlayerService extends Service {
         player.play();
     }
 
+    private void startSession() {
+        if (session != null) return;
+        session = new MediaSession(this, "DisplayTest");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { if (ready && !player.isPlaying()) toggle(); }
+            @Override public void onPause() { if (ready && player.isPlaying()) toggle(); }
+            @Override public void onStop() { stopSelf(); }
+            @Override public void onSkipToNext() { seekTo(position() + 10000); }
+            @Override public void onSkipToPrevious() { seekTo(position() - 10000); }
+            @Override public void onFastForward() { seekTo(position() + 10000); }
+            @Override public void onRewind() { seekTo(position() - 10000); }
+            @Override public void onSeekTo(long at) { seekTo((int) at); }
+        });
+        session.setActive(true);
+    }
+
+    private void updateSession() {
+        if (session == null) return;
+        boolean playing = isPlaying();
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                        | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_FAST_FORWARD
+                        | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position(), playing ? speed : 0)
+                .build());
+    }
+
     /** Builds the ongoing notification. Newer classes are looked up by name for the old build SDK. */
     private void notifyState() {
+        startSession();
+        updateSession();
         try {
             Notification.Builder b;
             if (Build.VERSION.SDK_INT >= 26) {
@@ -628,6 +661,7 @@ public class PlayerService extends Service {
     @Override
     public void onDestroy() {
         release();
+        if (session != null) { session.release(); session = null; }
         running = null;
         super.onDestroy();
     }

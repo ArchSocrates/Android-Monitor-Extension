@@ -21,6 +21,7 @@ import android.text.TextUtils;
 import android.view.Display;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -195,21 +196,12 @@ public class PlayerActivity extends Activity {
     /** Two buttons on each side of a centred title: the layout mirrors itself. */
     private void buildTop() {
         top = new FrameLayout(this);
-        int size = Ui.dp(52), gap = Ui.dp(12), edge = Ui.dp(28);
+        int size = Ui.dp(52), edge = Ui.dp(28);
 
-        LinearLayout left = new LinearLayout(this);
-        left.addView(circle(GlyphIcon.OPEN, 0.42f, this::open), new LinearLayout.LayoutParams(size, size));
-        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(size, size);
-        second.leftMargin = gap;
-        left.addView(circle(GlyphIcon.CC, 0.38f, () -> { if (service() != null) openSheet(captionsPage()); }), second);
-        top.addView(left, at(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
-
-        LinearLayout right = new LinearLayout(this);
-        right.addView(circle(GlyphIcon.STATS, 0.42f, this::toggleStats), new LinearLayout.LayoutParams(size, size));
-        LinearLayout.LayoutParams last = new LinearLayout.LayoutParams(size, size);
-        last.leftMargin = gap;
-        right.addView(circle(GlyphIcon.SETTINGS, 0.44f, () -> openSheet(mainPage())), last);
-        top.addView(right, at(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
+        top.addView(circle(GlyphIcon.CC, 0.38f, () -> { if (service() != null) openSheet(captionsPage()); }),
+                at(size, size, Gravity.START | Gravity.CENTER_VERTICAL));
+        top.addView(circle(GlyphIcon.SETTINGS, 0.44f, () -> openSheet(mainPage())),
+                at(size, size, Gravity.END | Gravity.CENTER_VERTICAL));
 
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.VERTICAL);
@@ -223,7 +215,7 @@ public class PlayerActivity extends Activity {
         pill.addView(title);
         pill.addView(subtitle);
         FrameLayout.LayoutParams pillParams = at(-2, size, Gravity.CENTER);
-        int sideSpace = edge + 2 * size + gap + Ui.dp(16);
+        int sideSpace = edge + size + Ui.dp(16);
         pillParams.leftMargin = sideSpace - edge;
         pillParams.rightMargin = sideSpace - edge;
         int textRoom = getResources().getDisplayMetrics().widthPixels - 2 * sideSpace - Ui.dp(56);
@@ -248,18 +240,24 @@ public class PlayerActivity extends Activity {
         return t;
     }
 
-    /** Back 10, play, forward 10: equal gaps, mirror images on each side. */
+    /** Stop, back 10, play, forward 10, open: equal gaps, mirror images on each side. */
     private void buildCenter() {
         centerRow = new LinearLayout(this);
         centerRow.setGravity(Gravity.CENTER);
-        int small = Ui.dp(68), big = Ui.dp(96), gap = Ui.dp(44);
-        centerRow.addView(circle(GlyphIcon.BACK10, 0.36f, () -> skip(-10000)), new LinearLayout.LayoutParams(small, small));
+        int outer = Ui.dp(52), small = Ui.dp(68), big = Ui.dp(96), gap = Ui.dp(40), outerGap = Ui.dp(32);
+        centerRow.addView(circle(GlyphIcon.STOP, 0.4f, this::stopPlayback), new LinearLayout.LayoutParams(outer, outer));
+        LinearLayout.LayoutParams back = new LinearLayout.LayoutParams(small, small);
+        back.leftMargin = outerGap;
+        centerRow.addView(circle(GlyphIcon.BACK10, 0.36f, () -> skip(-10000)), back);
         play = circle(GlyphIcon.PLAY, 0.3f, () -> { if (PlayerService.running != null) PlayerService.running.toggle(); });
         LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(big, big);
         mid.leftMargin = gap;
         mid.rightMargin = gap;
         centerRow.addView(play, mid);
-        centerRow.addView(circle(GlyphIcon.FWD10, 0.36f, () -> skip(10000)), new LinearLayout.LayoutParams(small, small));
+        LinearLayout.LayoutParams forward = new LinearLayout.LayoutParams(small, small);
+        forward.rightMargin = outerGap;
+        centerRow.addView(circle(GlyphIcon.FWD10, 0.36f, () -> skip(10000)), forward);
+        centerRow.addView(circle(GlyphIcon.OPEN, 0.42f, this::open), new LinearLayout.LayoutParams(outer, outer));
         root.addView(centerRow, at(-2, -2, Gravity.CENTER));
     }
 
@@ -435,6 +433,92 @@ public class PlayerActivity extends Activity {
         f.animate().alpha(1).scaleX(1).scaleY(1).setDuration(160).setInterpolator(Ui.EASE)
                 .withEndAction(() -> f.animate().alpha(0).setStartDelay(380).setDuration(300).start())
                 .start();
+    }
+
+    private void stopPlayback() {
+        if (PlayerService.running == null) return;
+        stopService(new Intent(this, PlayerService.class));
+        show("Stopped");
+    }
+
+    /** Keyboard shortcuts, YouTube-style. Returns true if the key was used. */
+    private boolean onShortcut(int code) {
+        PlayerService s = PlayerService.running;
+        switch (code) {
+            case KeyEvent.KEYCODE_ESCAPE:
+                if (pages.isEmpty()) return false;
+                pop();
+                return true;
+            case KeyEvent.KEYCODE_O:
+                open();
+                return true;
+            default:
+                break;
+        }
+        if (s == null || !s.ready) return false;
+        switch (code) {
+            case KeyEvent.KEYCODE_SPACE:
+            case KeyEvent.KEYCODE_K:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                s.toggle();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                if (!s.isPlaying()) s.toggle();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (s.isPlaying()) s.toggle();
+                break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_J:
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                skip(-10000);
+                break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_L:
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                skip(10000);
+                break;
+            case KeyEvent.KEYCODE_S:
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                stopPlayback();
+                break;
+            case KeyEvent.KEYCODE_C:
+                openSheet(captionsPage());
+                break;
+            default:
+                return false;
+        }
+        if (!controlsShown) setControls(true); else scheduleHide();
+        return true;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        // Handled before any button sees it, so Space never "clicks" a focused control.
+        int code = e.getKeyCode();
+        boolean arrow = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+        if (e.getAction() == KeyEvent.ACTION_DOWN) {
+            if (e.getRepeatCount() > 0 && !arrow) return isShortcut(code);
+            if (onShortcut(code)) return true;
+        } else if (e.getAction() == KeyEvent.ACTION_UP && isShortcut(code)) {
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private static boolean isShortcut(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_SPACE: case KeyEvent.KEYCODE_K: case KeyEvent.KEYCODE_J: case KeyEvent.KEYCODE_L:
+            case KeyEvent.KEYCODE_S: case KeyEvent.KEYCODE_C: case KeyEvent.KEYCODE_O:
+            case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: case KeyEvent.KEYCODE_MEDIA_PLAY: case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_STOP: case KeyEvent.KEYCODE_MEDIA_REWIND: case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void toggleStats() {
@@ -803,7 +887,7 @@ public class PlayerActivity extends Activity {
             if (ready) {
                 row(list, "Diagnostics", "", () -> push(diagnosticsPage()));
                 danger(list, "Stop playback", () -> {
-                    stopService(new Intent(this, PlayerService.class));
+                    stopPlayback();
                     closeSheet();
                 });
             }
