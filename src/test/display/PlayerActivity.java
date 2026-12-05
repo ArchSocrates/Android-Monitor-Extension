@@ -198,10 +198,20 @@ public class PlayerActivity extends Activity {
         top = new FrameLayout(this);
         int size = Ui.dp(52), edge = Ui.dp(28);
 
-        top.addView(circle(GlyphIcon.CC, 0.38f, () -> { if (service() != null) openSheet(captionsPage()); }),
-                at(size, size, Gravity.START | Gravity.CENTER_VERTICAL));
-        top.addView(circle(GlyphIcon.SETTINGS, 0.44f, () -> openSheet(mainPage())),
-                at(size, size, Gravity.END | Gravity.CENTER_VERTICAL));
+        // Back and Captions on the left mirror Stats and Settings on the right.
+        int gap = Ui.dp(12);
+        LinearLayout left = new LinearLayout(this);
+        left.addView(circle(GlyphIcon.BACK, 0.5f, this::finish), new LinearLayout.LayoutParams(size, size));
+        LinearLayout.LayoutParams cc = new LinearLayout.LayoutParams(size, size);
+        cc.leftMargin = gap;
+        left.addView(circle(GlyphIcon.CC, 0.38f, () -> { if (service() != null) openSheet(captionsPage()); }), cc);
+        top.addView(left, at(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+        LinearLayout right = new LinearLayout(this);
+        right.addView(circle(GlyphIcon.STATS, 0.42f, this::toggleStats), new LinearLayout.LayoutParams(size, size));
+        LinearLayout.LayoutParams gear = new LinearLayout.LayoutParams(size, size);
+        gear.leftMargin = gap;
+        right.addView(circle(GlyphIcon.SETTINGS, 0.44f, () -> openSheet(mainPage())), gear);
+        top.addView(right, at(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
 
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.VERTICAL);
@@ -215,7 +225,7 @@ public class PlayerActivity extends Activity {
         pill.addView(title);
         pill.addView(subtitle);
         FrameLayout.LayoutParams pillParams = at(-2, size, Gravity.CENTER);
-        int sideSpace = edge + size + Ui.dp(16);
+        int sideSpace = edge + 2 * size + gap + Ui.dp(16);
         pillParams.leftMargin = sideSpace - edge;
         pillParams.rightMargin = sideSpace - edge;
         int textRoom = getResources().getDisplayMetrics().widthPixels - 2 * sideSpace - Ui.dp(56);

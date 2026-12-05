@@ -15,7 +15,7 @@ The app opens on a home screen with four tools. Each shows its content on the mo
 
 Playback uses VLC's engine, [libVLC](https://code.videolan.org/videolan/libvlcjni) (LGPL). The tablet screen is a remote with frosted-glass controls, dot-matrix type and mirror-symmetric layouts.
 
-- **Top**: Captions on the left, Settings on the right, title in the middle.
+- **Top**: Back and Captions on the left, Stats and Settings on the right, title in the middle.
 - **Keyboard**: Space or K play/pause, J or Left back 10 s, L or Right forward 10 s, S stop, C captions, O open, Esc closes menus. Media keys work from other apps too.
 - **Centre**: stop, back 10 s, play/pause, forward 10 s, open. Double-tap either side to skip; tap to show or hide controls.
 - **Bottom**: dotted seek bar between elapsed and remaining time.
