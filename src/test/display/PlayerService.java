@@ -45,12 +45,11 @@ public class PlayerService extends Service {
     static final String TOGGLE = "test.display.TOGGLE";
     static final String STOP = "test.display.STOP";
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
-    private static final int TYPE_PRESENTATION = 2037;
 
     /** Diagnostic switches. Each changes one thing; all off is the v1.6 behaviour. */
-    static final String[] TESTS = {"Video window: presentation instead of overlay",
-            "Decoder: software only", "Frame rate hint to Android", "Audio: stereo downmix"};
-    static final String[] TEST_KEYS = {"presentation", "software", "rateHint", "stereo"};
+    static final String[] TESTS = {"Decoder: software only", "Frame rate hint to Android",
+            "Audio: stereo downmix"};
+    static final String[] TEST_KEYS = {"software", "rateHint", "stereo"};
 
     /** The running service, or null. Only touched on the main thread. */
     static PlayerService running;
@@ -154,7 +153,13 @@ public class PlayerService extends Service {
 
     void setLooping(boolean value) { looping = value; }
 
-    private SharedPreferences prefs() { return getSharedPreferences("diagnostics", MODE_PRIVATE); }
+    private SharedPreferences prefs() {
+        SharedPreferences p = getSharedPreferences("diagnostics", MODE_PRIVATE);
+        // v1.14 dropped the presentation window test, which handed the monitor back to
+        // mirroring whenever the app came to the front. Clear switches left on from before.
+        if (p.getInt("version", 0) < 15) p.edit().clear().putInt("version", 15).apply();
+        return p;
+    }
     boolean test(int i) { return prefs().getBoolean(TEST_KEYS[i], false); }
 
     /** Flips one diagnostic switch and restarts playback where it was. */
@@ -164,7 +169,7 @@ public class PlayerService extends Service {
     }
 
     void resetTests() {
-        prefs().edit().clear().apply();
+        prefs().edit().clear().putInt("version", 15).apply();
         restart();
     }
 
@@ -216,9 +221,9 @@ public class PlayerService extends Service {
             b.append('\n');
         }
         b.append("Window: ").append(windowNote).append(' ').append(windowSize()).append(". Decoder setting: ")
-                .append(test(1) ? "software only" : "automatic (hardware if possible)").append('\n');
+                .append(test(0) ? "software only" : "automatic (hardware if possible)").append('\n');
         b.append("Frame rate hint: ").append(hintNote).append(". Audio: ")
-                .append(test(3) ? "stereo downmix" : "as file").append(optionNote).append('\n');
+                .append(test(2) ? "stereo downmix" : "as file").append(optionNote).append('\n');
         b.append("Layout callbacks ").append(layoutCallbacks).append(", aspect sets ").append(aspectSets)
                 .append(", video outputs ").append(voutEvents).append('\n');
         b.append(systemState());
@@ -238,7 +243,7 @@ public class PlayerService extends Service {
 
     /** What VLC's Match Display Frame Rate does: tell Android the video's frame rate. */
     private void applyFrameRateHint(float fps) {
-        if (!test(2) || !hintNote.equals("waiting for video") || fps <= 0 || surface == null) return;
+        if (!test(1) || !hintNote.equals("waiting for video") || fps <= 0 || surface == null) return;
         if (Build.VERSION.SDK_INT < 30) { hintNote = "needs Android 11"; return; }
         Surface s = surface.getHolder().getSurface();
         if (s == null || !s.isValid()) return;
@@ -398,19 +403,8 @@ public class PlayerService extends Service {
             }
         }
 
-        if (test(0)) {
-            try {
-                addWindow(d, best, TYPE_PRESENTATION);
-                windowNote = "presentation (test)";
-            } catch (Exception e) {
-                removeWindow();
-                windowNote = "presentation refused (" + e.getClass().getSimpleName() + "), using overlay";
-                addWindow(d, best, TYPE_APPLICATION_OVERLAY);
-            }
-        } else {
-            addWindow(d, best, TYPE_APPLICATION_OVERLAY);
-            windowNote = "overlay";
-        }
+        addWindow(d, best, TYPE_APPLICATION_OVERLAY);
+        windowNote = "overlay";
         startPlayback();
 
         displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
@@ -485,11 +479,11 @@ public class PlayerService extends Service {
         lastDisplayed = -1;
         rates = "measuring...";
         optionNote = "";
-        hintNote = test(2) ? "waiting for video" : "off";
+        hintNote = test(1) ? "waiting for video" : "off";
         ArrayList<String> options = new ArrayList<String>();
         options.add("--audio-time-stretch");
         options.add("--stats");
-        if (test(3)) options.add("--stereo-mode=1");
+        if (test(2)) options.add("--stereo-mode=1");
         try {
             vlc = new LibVLC(this, options);
         } catch (RuntimeException e) {
@@ -564,7 +558,7 @@ public class PlayerService extends Service {
         file = getContentResolver().openFileDescriptor(video, "r");
         // Kept until release() so its statistics can be read.
         media = new Media(vlc, file.getFileDescriptor());
-        media.setHWDecoderEnabled(!test(1), false);
+        media.setHWDecoderEnabled(!test(0), false);
         player.setMedia(media);
         player.play();
     }
