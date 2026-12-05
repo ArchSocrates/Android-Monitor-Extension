@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.display"
-    android:versionCode="1" android:versionName="1.0">
+    android:versionCode="1" android:versionName="1">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
   <application android:label="Display Test" android:theme="@android:style/Theme.Material">
     <activity android:name=".MainActivity" android:exported="true"

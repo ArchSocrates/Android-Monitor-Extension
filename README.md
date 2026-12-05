@@ -4,7 +4,7 @@ A test app that checks whether a Xiaomi Pad 8 can show separate content on an ex
 
 ## Test
 
-1. Install `DisplayTest.apk` on the tablet.
+1. Install `DisplayTest-v1.apk` on the tablet.
 2. Connect the monitor and tap **Mirror**.
 3. Close Chrome from recent apps.
 4. Open **Display Test** and tap buttons 1, 2 and 3 in order.
@@ -20,3 +20,7 @@ Not yet tested on a device.
 ## Build
 
 See `build.sh` (Ubuntu 24.04).
+
+## Versions
+
+The first release is v1. Each change after it gets the next number (v1.1, v1.2, ...): raise `versionName` and `versionCode` in `AndroidManifest.xml`, then update the file name above.
