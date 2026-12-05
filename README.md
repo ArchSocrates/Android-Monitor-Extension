@@ -2,6 +2,10 @@
 
 A test app that checks whether a Xiaomi Pad 8 can show separate content on an external monitor without root or developer mode. It does not provide screen extension yet.
 
+## Video player (v1.2)
+
+Tap **Play a video on monitor** and pick a file. The app asks the monitor for its highest resolution at the refresh rate nearest 60 Hz; the monitor, cable, adapter and tablet decide what you actually get. Keep the app open while watching.
+
 ## Test
 
 1. Download the APK from the latest entry under Releases and install it on the tablet.
@@ -17,7 +21,7 @@ A test app that checks whether a Xiaomi Pad 8 can show separate content on an ex
 | 4. Open our own screen | A blue screen appears on the monitor and not the tablet |
 | 5. Browse | The page shows on the monitor and the touchpad controls it |
 
-v1 on a Xiaomi Pad 8 with an HP P224: 1 and 2 passed; 3 failed with a permission denial. v1.1 is not yet tested.
+v1 on a Xiaomi Pad 8 with an HP P224: 1 and 2 passed; 3 failed with a permission denial. v1.1: 4 failed with the same denial; 5 showed the page on the monitor. The v1.2 video player is not yet tested.
 
 ## Build
 
