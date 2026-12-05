@@ -1,0 +1,48 @@
+name: Release APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  apk:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: ver
+        run: |
+          v=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "::notice::Release v$v already exists, nothing to publish."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore signing key
+        if: steps.ver.outputs.new == 'true'
+        env:
+          KEY: ${{ secrets.SIGNING_KEY_BASE64 }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Add the SIGNING_KEY_BASE64 secret, then run this workflow again."
+            exit 1
+          fi
+          printf '%s' "$KEY" | base64 -d > key.jks
+      - name: Build
+        if: steps.ver.outputs.new == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
+          ./build.sh
+      - name: Publish release
+        if: steps.ver.outputs.new == 'true'
+        run: |
+          tag=${{ steps.ver.outputs.tag }}
+          gh release create "$tag" "DisplayTest-$tag.apk" --target "$GITHUB_SHA" \
+            --title "$tag" --generate-notes --prerelease
