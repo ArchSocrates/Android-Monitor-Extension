@@ -1,19 +1,25 @@
 package test.display;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.Layout;
+import android.text.Spannable;
 import android.text.SpannableStringBuilder;
+import android.text.StaticLayout;
 import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.style.AlignmentSpan;
 import android.text.style.CharacterStyle;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.LeadingMarginSpan;
+import android.text.style.LineHeightSpan;
 import android.text.style.MetricAffectingSpan;
+import android.text.style.ReplacementSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
 import android.text.style.UnderlineSpan;
@@ -48,7 +54,38 @@ final class RichText {
     static final int[] STYLE_PT = {11, 26, 20, 16, 14};
     static final int BASE_PT = 11;
     // Character formats.
-    static final int BOLD = 0, ITALIC = 1, UNDERLINE = 2, STRIKE = 3, COLOR = 4, HIGHLIGHT = 5, SIZE = 6;
+    static final int BOLD = 0, ITALIC = 1, UNDERLINE = 2, STRIKE = 3, COLOR = 4, HIGHLIGHT = 5, SIZE = 6, FONT = 7, LAST = FONT;
+    /** Stands in for an image, a table or a page break; its span draws it. */
+    static final char OBJ = '￼';
+    /** Fonts as Docs names them, and the bundled open font drawn for each (same metrics where one exists). */
+    static final String[] FONT_NAMES = {"Arial", "Calibri", "Times New Roman", "Georgia", "Courier New", "Comic Sans MS",
+            "Roboto", "Roboto Mono", "Lora", "Montserrat", "Playfair Display", "EB Garamond", "Oswald", "Caveat", "Pacifico", "Lobster"};
+    static final String[] FONT_FILES = {"Arimo", "Carlito", "Tinos", "Gelasio", "Cousine", "ComicNeue",
+            "Roboto", "RobotoMono", "Lora", "Montserrat", "PlayfairDisplay", "EBGaramond", "Oswald", "Caveat", "Pacifico", "Lobster"};
+
+    /** Font index for a font name from a file, or -1. */
+    static int fontIndex(String name) {
+        if (name == null) return -1;
+        String n = name.toLowerCase(Locale.ROOT).replace(" ", "");
+        for (int i = 0; i < FONT_NAMES.length; i++) {
+            if (n.equals(FONT_NAMES[i].toLowerCase(Locale.ROOT).replace(" ", "")) || n.equals(FONT_FILES[i].toLowerCase(Locale.ROOT))) return i;
+        }
+        switch (n) {
+            case "helvetica": case "liberationsans": case "arialmt": return 0;
+            case "times": case "liberationserif": case "timesnewromanpsmt": return 2;
+            case "courier": case "liberationmono": return 4;
+            default: return -1;
+        }
+    }
+
+    /** Supplies the bundled typefaces; set by the app (null in tests). */
+    interface Faces {
+        /** The given font, keeping the bold and italic of the current typeface. */
+        Typeface font(int index, Typeface current);
+        /** The current typeface with bold or italic added, or null if it is not a bundled font. */
+        Typeface style(Typeface current, int style);
+    }
+    static Faces faces;
     static final int LEFT = 0, CENTER = 1, RIGHT = 2;
     private static final int CAT_BLOCK = 0, CAT_ALIGN = 1, CAT_INDENT = 2;
 
@@ -65,7 +102,10 @@ final class RichText {
         HeadingSpan(int style) { this.style = style; }
         private void apply(TextPaint p) {
             p.setTextSize(p.getTextSize() * STYLE_PT[style] / BASE_PT);
-            if (style != TITLE) p.setTypeface(Typeface.create(p.getTypeface(), Typeface.BOLD));
+            if (style != TITLE) {
+                Typeface t = faces == null ? null : faces.style(p.getTypeface(), Typeface.BOLD);
+                p.setTypeface(t != null ? t : Typeface.create(p.getTypeface(), Typeface.BOLD));
+            }
         }
         @Override public void updateMeasureState(TextPaint p) { apply(p); }
         @Override public void updateDrawState(TextPaint p) { apply(p); }
@@ -173,6 +213,292 @@ final class RichText {
             p.bgColor = color;
             p.setColor(0xFF111111);
         }
+    }
+
+
+    /** Bold or italic that switches to the font's real bold face when there is one. */
+    static final class FaceSpan extends StyleSpan {
+        FaceSpan(int style) { super(style); }
+        private boolean face(TextPaint p) {
+            Typeface t = faces == null ? null : faces.style(p.getTypeface(), getStyle());
+            if (t == null) return false;
+            p.setTypeface(t);
+            return true;
+        }
+        @Override public void updateDrawState(TextPaint p) { if (!face(p)) super.updateDrawState(p); }
+        @Override public void updateMeasureState(TextPaint p) { if (!face(p)) super.updateMeasureState(p); }
+    }
+
+    /** A font from the font menu. Index 0 (Arial) is the default and has no span. */
+    static final class FontSpan extends MetricAffectingSpan {
+        final int font;
+        FontSpan(int font) { this.font = font; }
+        private void apply(TextPaint p) { if (faces != null) p.setTypeface(faces.font(font, p.getTypeface())); }
+        @Override public void updateMeasureState(TextPaint p) { apply(p); }
+        @Override public void updateDrawState(TextPaint p) { apply(p); }
+    }
+
+    /** Places a character format; fonts go before bold and italic so those pick the font's bold face. */
+    static void place(Spannable s, Object span, int a, int b, int flags) {
+        if (span instanceof FontSpan) flags |= 50 << Spanned.SPAN_PRIORITY_SHIFT;
+        s.setSpan(span, a, b, flags);
+    }
+
+    /**
+     * Lays the text out on pages: spaces lines 1.15 apart like Docs, and moves a line that would
+     * cross the bottom margin to the top of the next page. Positions are in layout pixels, where
+     * page k's writing area runs from k * stride to k * stride + content.
+     */
+    static final class PageSpan implements LineHeightSpan {
+        final int stride, content, cap;
+        final float spacing;
+        /** For the editor: where an already laid-out line starts, as the layout redoes only part of the text. */
+        interface Tops { int topOf(int offset); }
+        Tops tops;
+        private int base;
+        PageSpan(int stride, int content, float spacing, int cap) {
+            this.stride = Math.max(1, stride);
+            this.content = Math.max(1, content);
+            this.spacing = spacing;
+            this.cap = cap;
+        }
+        PageSpan scaled(float f) {
+            return new PageSpan(Math.round(stride * f), Math.round(content * f), spacing, Math.round(cap * f));
+        }
+        @Override
+        public void chooseHeight(CharSequence text, int start, int end, int spanstartv, int v, Paint.FontMetricsInt fm) {
+            // A layout pass starts at v = 0; when it starts mid-text, it is redoing part of the editor's layout.
+            if (v == 0) base = start == 0 || tops == null ? 0 : tops.topOf(start);
+            int abs = base + v;
+            int h = fm.descent - fm.ascent;
+            fm.descent += Math.round(Math.min(h, cap) * spacing);
+            fm.bottom = fm.descent;
+            fm.top = fm.ascent;
+            int k = abs / stride, off = abs - k * stride;
+            if (hasBreak(text, start, end)) {
+                // A page break: this line runs to the top of the next page.
+                fm.descent = fm.ascent + (k + 1) * stride - abs;
+                fm.bottom = fm.descent;
+            } else if (off > 0 && off + fm.descent - fm.ascent > content) {
+                fm.ascent -= (k + 1) * stride - abs;
+                fm.top = fm.ascent;
+            }
+        }
+        static boolean hasBreak(CharSequence text, int start, int end) {
+            if (!(text instanceof Spanned)) return false;
+            Spanned s = (Spanned) text;
+            for (Object o : s.getSpans(start, end, PageBreakSpan.class)) {
+                int a = s.getSpanStart(o);
+                if (a >= start && a < end) return true;
+            }
+            return false;
+        }
+        /** Top of a line's own content: below the space that moved it to a new page. */
+        int drawTop(int top, int bottom) {
+            int k = top / stride;
+            return top % stride != 0 && bottom > (k + 1) * stride ? (k + 1) * stride : top;
+        }
+        /** Whether a laid-out line sits where this span would put it now. */
+        boolean placed(int top, int bottom, boolean pageBreak) {
+            int k = top / stride, off = top - k * stride;
+            if (pageBreak) return bottom == (k + 1) * stride;
+            int own = drawTop(top, bottom);
+            if (own != top) return off + bottom - own > content;
+            return off == 0 || off + bottom - top <= content;
+        }
+    }
+
+    /** Ends the page: what follows starts on the next one. Draws nothing, like Docs. */
+    static final class PageBreakSpan extends ReplacementSpan {
+        @Override public int getSize(Paint p, CharSequence t, int s, int e, Paint.FontMetricsInt fm) { return 0; }
+        @Override public void draw(Canvas c, CharSequence t, int s, int e, float x, int top, int y, int bottom, Paint p) { }
+    }
+
+    /** An image's file bytes and its decoded picture, shared by every copy of its span. */
+    static final class Picture {
+        final byte[] data;
+        final String type;
+        Bitmap bitmap;
+        Picture(byte[] data, String type, Bitmap bitmap) {
+            this.data = data;
+            this.type = type;
+            this.bitmap = bitmap;
+        }
+        Bitmap bitmap() {
+            if (bitmap == null && data != null) {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                int sample = 1;
+                while (Math.max(o.outWidth, o.outHeight) / sample > 2048) sample *= 2;
+                o = new BitmapFactory.Options();
+                o.inSampleSize = sample;
+                bitmap = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            }
+            return bitmap;
+        }
+    }
+
+    /** An image in the text, sized in points like Docs. */
+    static final class PictureSpan extends ReplacementSpan {
+        final Picture picture;
+        final float widthPt, heightPt, pxPerPoint;
+        private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        PictureSpan(Picture picture, float widthPt, float heightPt, float pxPerPoint) {
+            this.picture = picture;
+            this.widthPt = widthPt;
+            this.heightPt = heightPt;
+            this.pxPerPoint = pxPerPoint;
+        }
+        int width() { return Math.max(1, Math.round(widthPt * pxPerPoint)); }
+        int height() { return Math.max(1, Math.round(heightPt * pxPerPoint)); }
+        @Override
+        public int getSize(Paint p, CharSequence t, int s, int e, Paint.FontMetricsInt fm) {
+            if (fm != null) {
+                fm.ascent = fm.top = -height();
+            }
+            return width();
+        }
+        @Override
+        public void draw(Canvas c, CharSequence t, int s, int e, float x, int top, int y, int bottom, Paint p) {
+            Bitmap b = picture.bitmap();
+            if (b != null) c.drawBitmap(b, null, new RectF(x, y - height(), x + width(), y), paint);
+        }
+    }
+
+    /** A table drawn in the text. Cells hold plain text; the table spans the writing width. */
+    static final class TableSpan extends ReplacementSpan {
+        final String[][] cells;
+        final float[] cols;
+        final int width;
+        final float pxPerPoint;
+        private float laidSize = -1;
+        private Typeface laidFace;
+        private StaticLayout[][] layouts;
+        private int[] rowHeights;
+        private int total;
+        TableSpan(String[][] cells, float[] cols, int width, float pxPerPoint) {
+            this.cells = cells;
+            this.cols = cols;
+            this.width = Math.max(1, width);
+            this.pxPerPoint = pxPerPoint;
+        }
+        int rows() { return cells.length; }
+        int columns() { return cells.length == 0 ? 0 : cells[0].length; }
+        private int pad() { return Math.max(2, Math.round(5 * pxPerPoint)); }
+        private float line() { return Math.max(1f, 0.75f * pxPerPoint); }
+        private int colX(int c) {
+            float f = 0;
+            for (int i = 0; i < c; i++) f += cols[i];
+            return Math.round(f * width);
+        }
+        private void layout(Paint p) {
+            if (layouts != null && laidSize == p.getTextSize() && laidFace == p.getTypeface()) return;
+            laidSize = p.getTextSize();
+            laidFace = p.getTypeface();
+            TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            tp.setTextSize(laidSize);
+            tp.setTypeface(laidFace);
+            tp.setColor(0xFF1F1F1F);
+            layouts = new StaticLayout[rows()][columns()];
+            rowHeights = new int[rows()];
+            total = 0;
+            for (int r = 0; r < rows(); r++) {
+                int h = Math.round(laidSize * 1.15f);
+                for (int c = 0; c < columns(); c++) {
+                    int w = Math.max(1, colX(c + 1) - colX(c) - 2 * pad());
+                    String text = cells[r][c] == null ? "" : cells[r][c];
+                    layouts[r][c] = StaticLayout.Builder.obtain(text, 0, text.length(), tp, w)
+                            .setIncludePad(false).setLineSpacing(0, 1.15f).build();
+                    h = Math.max(h, layouts[r][c].getHeight());
+                }
+                rowHeights[r] = h + 2 * pad();
+                total += rowHeights[r];
+            }
+        }
+        int height(Paint p) {
+            layout(p);
+            return total;
+        }
+        @Override
+        public int getSize(Paint p, CharSequence t, int s, int e, Paint.FontMetricsInt fm) {
+            layout(p);
+            if (fm != null) fm.ascent = fm.top = -total;
+            return width;
+        }
+        @Override
+        public void draw(Canvas c, CharSequence t, int s, int e, float x, int top, int y, int bottom, Paint p) {
+            layout(p);
+            float y0 = y - total;
+            Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+            border.setColor(0xFF1F1F1F);
+            border.setStyle(Paint.Style.STROKE);
+            border.setStrokeWidth(line());
+            float rowTop = y0;
+            for (int r = 0; r < rows(); r++) {
+                for (int col = 0; col < columns(); col++) {
+                    c.save();
+                    c.translate(x + colX(col) + pad(), rowTop + pad());
+                    layouts[r][col].draw(c);
+                    c.restore();
+                }
+                rowTop += rowHeights[r];
+            }
+            float half = line() / 2;
+            c.drawRect(x + half, y0 + half, x + width - half, y0 + total - half, border);
+            rowTop = y0;
+            for (int r = 0; r < rows() - 1; r++) {
+                rowTop += rowHeights[r];
+                c.drawLine(x, rowTop, x + width, rowTop, border);
+            }
+            for (int col = 1; col < columns(); col++) c.drawLine(x + colX(col), y0, x + colX(col), y0 + total, border);
+        }
+        TableSpan with(String[][] newCells, float[] newCols) { return new TableSpan(newCells, newCols, width, pxPerPoint); }
+    }
+
+    static float[] equalColumns(int n) {
+        float[] f = new float[n];
+        Arrays.fill(f, 1f / n);
+        return f;
+    }
+
+    /** Puts an image, table or page break in its own paragraph at the caret. Returns where the caret goes. */
+    static int insertBlock(Editable e, int at, Object span) {
+        int[] para = paragraph(e, at);
+        int obj = at;
+        StringBuilder add = new StringBuilder();
+        if (at > para[0]) {
+            add.append('\n');
+            obj++;
+        }
+        add.append(OBJ).append('\n');
+        e.insert(at, add);
+        e.setSpan(span, obj, obj + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        normalize(e);
+        // The object's own paragraph is plain: no list, heading or indent.
+        setBlock(e, obj, NORMAL, false);
+        setIndent(e, obj, 0);
+        return obj + 2;
+    }
+
+    /** Images no wider or taller than the writing area, and tables as wide as it. */
+    static void fitBlocks(Editable e, float pxPerPoint, int contentWidth, int contentHeight) {
+        for (PictureSpan p : e.getSpans(0, e.length(), PictureSpan.class)) {
+            float w = p.widthPt, h = p.heightPt;
+            float maxW = contentWidth / pxPerPoint, maxH = contentHeight * 0.95f / pxPerPoint;
+            float f = Math.min(1, Math.min(maxW / w, maxH / h));
+            replace(e, p, new PictureSpan(p.picture, w * f, h * f, pxPerPoint));
+        }
+        for (TableSpan t : e.getSpans(0, e.length(), TableSpan.class)) {
+            replace(e, t, new TableSpan(t.cells, t.cols, contentWidth, pxPerPoint));
+        }
+    }
+
+    static void replace(Spannable e, Object old, Object span) {
+        int a = e.getSpanStart(old), b = e.getSpanEnd(old), f = e.getSpanFlags(old);
+        if (a < 0) return;
+        e.removeSpan(old);
+        e.setSpan(span, a, b, f);
     }
 
     // ---------------------------------------------------------------- paragraphs
@@ -410,18 +736,20 @@ final class RichText {
             case COLOR: return o instanceof ForegroundColorSpan;
             case HIGHLIGHT: return o instanceof HighlightSpan;
             case SIZE: return o instanceof SizeSpan;
+            case FONT: return o instanceof FontSpan;
             default: return false;
         }
     }
 
     static Object inlineSpan(int kind, int value) {
         switch (kind) {
-            case BOLD: return new StyleSpan(Typeface.BOLD);
-            case ITALIC: return new StyleSpan(Typeface.ITALIC);
+            case BOLD: return new FaceSpan(Typeface.BOLD);
+            case ITALIC: return new FaceSpan(Typeface.ITALIC);
             case UNDERLINE: return new UnderlineSpan();
             case STRIKE: return new StrikethroughSpan();
             case COLOR: return new ForegroundColorSpan(value);
             case HIGHLIGHT: return new HighlightSpan(value);
+            case FONT: return new FontSpan(value);
             default: return new SizeSpan(value, pxPerPt);
         }
     }
@@ -430,6 +758,7 @@ final class RichText {
         if (o instanceof ForegroundColorSpan) return ((ForegroundColorSpan) o).getForegroundColor();
         if (o instanceof HighlightSpan) return ((HighlightSpan) o).color;
         if (o instanceof SizeSpan) return ((SizeSpan) o).pt;
+        if (o instanceof FontSpan) return ((FontSpan) o).font;
         return 1;
     }
 
@@ -469,8 +798,8 @@ final class RichText {
             if (start == end ? !(a <= start && start <= b) : (b <= start || a >= end) && a != b) continue;
             int value = valueOf(span);
             e.removeSpan(span);
-            if (a < start) e.setSpan(inlineSpan(kind, value), a, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (end < b) e.setSpan(inlineSpan(kind, value), end, b, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+            if (a < start) place(e, inlineSpan(kind, value), a, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (end < b) place(e, inlineSpan(kind, value), end, b, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
         }
     }
 
@@ -479,21 +808,21 @@ final class RichText {
         if (start == end) {
             boolean on = activeAt(e, start, kind) != null;
             cut(e, start, start, kind);
-            if (!on) e.setSpan(inlineSpan(kind, 1), start, start, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+            if (!on) place(e, inlineSpan(kind, 1), start, start, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
             return;
         }
         boolean all = true;
         for (int i = start; i < end && all; i++) if (e.charAt(i) != '\n' && spanAt(e, i, kind) == null) all = false;
         cut(e, start, end, kind);
-        if (!all) e.setSpan(inlineSpan(kind, 1), start, end, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+        if (!all) place(e, inlineSpan(kind, 1), start, end, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
     }
 
     /** Sets colour, highlight or size on the selection (or for typing at the caret); null clears it. */
     static void setValue(Editable e, int start, int end, int kind, Integer value) {
         cut(e, start, end, kind);
         if (value == null) return;
-        if (start == end) e.setSpan(inlineSpan(kind, value), start, start, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-        else e.setSpan(inlineSpan(kind, value), start, end, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+        if (start == end) place(e, inlineSpan(kind, value), start, start, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+        else place(e, inlineSpan(kind, value), start, end, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
     }
 
     /** Current value for the toolbar: at the caret, or at the start of a selection. */
@@ -503,7 +832,7 @@ final class RichText {
     }
 
     static void clearFormatting(Editable e, int start, int end) {
-        for (int kind = BOLD; kind <= SIZE; kind++) cut(e, start, end, kind);
+        for (int kind = BOLD; kind <= LAST; kind++) cut(e, start, end, kind);
         for (int ps : paragraphs(e, start, end)) if (!isList(blockAt(e, ps))) setBlock(e, ps, NORMAL, false);
     }
 
@@ -521,6 +850,14 @@ final class RichText {
             } else if (span instanceof SizeSpan) {
                 SizeSpan z = (SizeSpan) span;
                 replacement = new SizeSpan(z.pt, z.pxPerPoint * factor);
+            } else if (span instanceof PictureSpan) {
+                PictureSpan p = (PictureSpan) span;
+                replacement = new PictureSpan(p.picture, p.widthPt, p.heightPt, p.pxPerPoint * factor);
+            } else if (span instanceof TableSpan) {
+                TableSpan t = (TableSpan) span;
+                replacement = new TableSpan(t.cells, t.cols, Math.round(t.width * factor), t.pxPerPoint * factor);
+            } else if (span instanceof PageSpan) {
+                replacement = ((PageSpan) span).scaled(factor);
             }
             if (replacement == null) continue;
             int a = copy.getSpanStart(span), b = copy.getSpanEnd(span), f = copy.getSpanFlags(span);
@@ -537,7 +874,16 @@ final class RichText {
         for (Object span : s.getSpans(0, s.length(), Object.class)) {
             int a = s.getSpanStart(span), e = s.getSpanEnd(span);
             if (category(span) >= 0) parts.add(key(span) + "@" + a + "-" + e);
-            else for (int k = BOLD; k <= SIZE; k++) if (isKind(span, k) && a < e) parts.add(k + ":" + valueOf(span) + "@" + a + "-" + e);
+            else if (span instanceof PictureSpan) {
+                PictureSpan p = (PictureSpan) span;
+                parts.add("P" + System.identityHashCode(p.picture) + ":" + Math.round(p.widthPt) + "x" + Math.round(p.heightPt) + "@" + a);
+            } else if (span instanceof TableSpan) {
+                TableSpan t = (TableSpan) span;
+                StringBuilder cols = new StringBuilder();
+                for (float c : t.cols) cols.append(Math.round(c * 1000)).append(',');
+                parts.add("T" + Arrays.deepHashCode(t.cells) + ":" + cols + "@" + a);
+            } else if (span instanceof PageBreakSpan) parts.add("B@" + a);
+            else for (int k = BOLD; k <= LAST; k++) if (isKind(span, k) && a < e) parts.add(k + ":" + valueOf(span) + "@" + a + "-" + e);
         }
         java.util.Collections.sort(parts);
         for (String p : parts) b.append(p).append(';');
@@ -546,10 +892,10 @@ final class RichText {
 
     /** Character formats at i: bold, italic, underline, strike as 0/1; colour, highlight, size or 0. */
     static int[] attrs(Spanned s, int i) {
-        int[] a = new int[7];
+        int[] a = new int[LAST + 1];
         for (Object span : s.getSpans(i, i + 1, Object.class)) {
             if (s.getSpanStart(span) > i || s.getSpanEnd(span) <= i) continue;
-            for (int k = BOLD; k <= SIZE; k++) if (isKind(span, k)) a[k] = valueOf(span);
+            for (int k = BOLD; k <= LAST; k++) if (isKind(span, k)) a[k] = valueOf(span);
         }
         return a;
     }
@@ -565,6 +911,27 @@ final class RichText {
             int pe = nextNewline(s, ps), type = blockAt(s, ps), level = indentAt(s, ps);
             boolean list = isList(type);
             if (ps > 0) out.append(blankLines && !(list && prevList) ? "\n\n" : "\n");
+            TableSpan[] tables = s.getSpans(ps, pe, TableSpan.class);
+            if (tables.length > 0) {
+                // Tables as GitHub-style Markdown tables; cell line breaks become <br>.
+                TableSpan t = tables[0];
+                for (int r = 0; r < t.rows(); r++) {
+                    if (r > 0) out.append('\n');
+                    out.append('|');
+                    for (int c = 0; c < t.columns(); c++) {
+                        String cell = t.cells[r][c] == null ? "" : t.cells[r][c];
+                        out.append(' ').append(cell.replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>")).append(" |");
+                    }
+                    if (r == 0) {
+                        out.append("\n|");
+                        for (int c = 0; c < t.columns(); c++) out.append(" --- |");
+                    }
+                }
+                prevList = false;
+                if (pe >= s.length()) break;
+                ps = pe + 1;
+                continue;
+            }
             StringBuilder pad = new StringBuilder();
             if (list) for (int k = 0; k < level; k++) pad.append("  ");
             if (type == TITLE || type == H1) out.append("# ");
@@ -589,6 +956,7 @@ final class RichText {
                 if (it && !italic) { out.append('*'); italic = true; }
                 if (st && !strike) { out.append("~~"); strike = true; }
                 char c = s.charAt(i);
+                if (c == OBJ) continue;
                 if (c == '*' || c == '_' || c == '\\' || c == '~' || (i == ps && (c == '#' || c == '-' || c == '+'))) out.append('\\');
                 out.append(c);
             }
@@ -609,8 +977,26 @@ final class RichText {
         String[] lines = md.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
         java.util.regex.Pattern listItem = java.util.regex.Pattern.compile("^( *)(?:([-*+]) (\\[[ xX]\\] )?|(\\d+)[.)] )");
         boolean first = true;
-        for (String raw : lines) {
+        for (int li = 0; li < lines.length; li++) {
+            String raw = lines[li];
             if (blankLines && raw.trim().isEmpty()) continue;
+            if (raw.trim().startsWith("|") && li + 1 < lines.length && lines[li + 1].trim().matches("\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)*\\|?")) {
+                ArrayList<String[]> rows = new ArrayList<>();
+                rows.add(tableRow(raw));
+                li += 2;
+                while (li < lines.length && lines[li].trim().startsWith("|")) rows.add(tableRow(lines[li++]));
+                li--;
+                int cols = 0;
+                for (String[] r : rows) cols = Math.max(cols, r.length);
+                String[][] cells = new String[rows.size()][cols];
+                for (int r = 0; r < rows.size(); r++) for (int c = 0; c < cols; c++) cells[r][c] = c < rows.get(r).length ? rows.get(r)[c] : "";
+                if (!first) out.append('\n');
+                first = false;
+                int at = out.length();
+                out.append(OBJ);
+                out.setSpan(new TableSpan(cells, equalColumns(cols), Math.round(6.5f * 72 * pxPerPt), pxPerPt), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                continue;
+            }
             String line = raw.replace("\t", "    ");
             int type = NORMAL, level = 0;
             boolean checked = false;
@@ -642,6 +1028,24 @@ final class RichText {
         return out;
     }
 
+    private static String[] tableRow(String line) {
+        String t = line.trim();
+        if (t.startsWith("|")) t = t.substring(1);
+        if (t.endsWith("|") && !t.endsWith("\\|")) t = t.substring(0, t.length() - 1);
+        ArrayList<String> cells = new ArrayList<>();
+        StringBuilder cell = new StringBuilder();
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c == '\\' && i + 1 < t.length()) cell.append(t.charAt(++i));
+            else if (c == '|') {
+                cells.add(cell.toString().trim().replace("<br>", "\n"));
+                cell.setLength(0);
+            } else cell.append(c);
+        }
+        cells.add(cell.toString().trim().replace("<br>", "\n"));
+        return cells.toArray(new String[0]);
+    }
+
     private static void inline(SpannableStringBuilder out, String s) {
         int bold = -1, italic = -1, strike = -1;
         for (int i = 0; i < s.length(); i++) {
@@ -651,7 +1055,7 @@ final class RichText {
             } else if (s.startsWith("**", i) || s.startsWith("__", i)) {
                 if (bold < 0) bold = out.length();
                 else {
-                    if (out.length() > bold) out.setSpan(new StyleSpan(Typeface.BOLD), bold, out.length(), Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+                    if (out.length() > bold) out.setSpan(new FaceSpan(Typeface.BOLD), bold, out.length(), Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
                     bold = -1;
                 }
                 i++;
@@ -667,7 +1071,7 @@ final class RichText {
                     : i == 0 || !Character.isLetterOrDigit(s.charAt(i - 1))))) {
                 if (italic < 0) italic = out.length();
                 else {
-                    if (out.length() > italic) out.setSpan(new StyleSpan(Typeface.ITALIC), italic, out.length(), Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+                    if (out.length() > italic) out.setSpan(new FaceSpan(Typeface.ITALIC), italic, out.length(), Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
                     italic = -1;
                 }
             } else {
@@ -687,14 +1091,42 @@ final class RichText {
 
     private static String hex(int color) { return String.format(Locale.ROOT, "%06X", color & 0xFFFFFF); }
 
-    static void toDocx(Spanned s, OutputStream stream) throws IOException {
+    /** Letter with 1 inch margins: width, height, top, right, bottom, left in twips. */
+    static final int[] LETTER = {12240, 15840, 1440, 1440, 1440, 1440};
+
+    static void toDocx(Spanned s, OutputStream stream) throws IOException { toDocx(s, stream, null); }
+
+    /** @param page width, height, top, right, bottom and left margins in twips; null for Letter */
+    static void toDocx(Spanned s, OutputStream stream, int[] page) throws IOException {
+        if (page == null) page = LETTER;
+        int contentTwips = Math.max(1440, page[0] - page[3] - page[5]);
         StringBuilder body = new StringBuilder(), nums = new StringBuilder();
+        ArrayList<Picture> pictures = new ArrayList<>();
         int nextNum = 3, numberedList = 0;
-        boolean prevList = false;
+        boolean prevList = false, prevTable = false;
         int ps = 0;
         while (true) {
             int pe = nextNewline(s, ps), type = blockAt(s, ps), level = indentAt(s, ps), align = alignAt(s, ps);
             boolean list = isList(type);
+            TableSpan[] tables = s.getSpans(ps, pe, TableSpan.class);
+            if (tables.length > 0) {
+                for (TableSpan t : tables) {
+                    // Word joins tables that touch, so keep an empty paragraph between them.
+                    if (prevTable) body.append("<w:p/>");
+                    tableXml(body, t, contentTwips);
+                    prevTable = true;
+                }
+                boolean rest = false;
+                for (int i = ps; i < pe; i++) if (s.charAt(i) != OBJ) rest = true;
+                if (!rest) {
+                    prevList = false;
+                    numberedList = 0;
+                    if (pe >= s.length()) break;
+                    ps = pe + 1;
+                    continue;
+                }
+            }
+            prevTable = false;
             body.append("<w:p><w:pPr>");
             if (type >= TITLE && type <= H3) body.append("<w:pStyle w:val=\"").append(STYLE_IDS[type]).append("\"/>");
             if (type == BULLET || type == NUMBER) {
@@ -721,10 +1153,29 @@ final class RichText {
             if (type == CHECK) body.append("<w:r><w:t xml:space=\"preserve\">").append(checkedAt(s, ps) ? "☒ " : "☐ ").append("</w:t></w:r>");
             int i = ps;
             while (i < pe) {
+                if (s.charAt(i) == OBJ) {
+                    PictureSpan[] pic = s.getSpans(i, i + 1, PictureSpan.class);
+                    if (pic.length > 0) {
+                        int n = pictures.indexOf(pic[0].picture);
+                        if (n < 0) {
+                            pictures.add(pic[0].picture);
+                            n = pictures.size() - 1;
+                        }
+                        drawingXml(body, n + 1, pictures.size() + body.length(), pic[0].widthPt, pic[0].heightPt);
+                    } else if (s.getSpans(i, i + 1, PageBreakSpan.class).length > 0) {
+                        body.append("<w:r><w:br w:type=\"page\"/></w:r>");
+                    }
+                    i++;
+                    continue;
+                }
                 int[] a = attrs(s, i);
                 int j = i + 1;
-                while (j < pe && Arrays.equals(attrs(s, j), a)) j++;
+                while (j < pe && s.charAt(j) != OBJ && Arrays.equals(attrs(s, j), a)) j++;
                 body.append("<w:r><w:rPr>");
+                if (a[FONT] > 0 && a[FONT] < FONT_NAMES.length) {
+                    String f = xml(FONT_NAMES[a[FONT]]);
+                    body.append("<w:rFonts w:ascii=\"").append(f).append("\" w:hAnsi=\"").append(f).append("\" w:cs=\"").append(f).append("\"/>");
+                }
                 if (a[BOLD] != 0) body.append("<w:b/>");
                 if (a[ITALIC] != 0) body.append("<w:i/>");
                 if (a[STRIKE] != 0) body.append("<w:strike/>");
@@ -751,6 +1202,7 @@ final class RichText {
                 + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
                 + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
                 + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+                + imageTypes(pictures)
                 + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
                 + "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
                 + "<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>"
@@ -763,7 +1215,12 @@ final class RichText {
                 + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
                 + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
                 + "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
-                + "</Relationships>");
+                + imageRels(pictures) + "</Relationships>");
+        for (int n = 0; n < pictures.size(); n++) {
+            zip.putNextEntry(new ZipEntry("word/media/image" + (n + 1) + "." + pictures.get(n).type));
+            zip.write(pictures.get(n).data);
+            zip.closeEntry();
+        }
         StringBuilder styles = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"" + W + "\">"
                 + "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\" w:cs=\"Arial\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault></w:docDefaults>"
                 + "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/>"
@@ -796,11 +1253,75 @@ final class RichText {
                 .append(nums).append("</w:numbering>");
         put(zip, "word/numbering.xml", numbering.toString());
         put(zip, "word/document.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                + "<w:document xmlns:w=\"" + W + "\"><w:body>" + body
-                + "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>"
+                + "<w:document xmlns:w=\"" + W + "\" xmlns:r=\"" + R + "\" xmlns:wp=\"" + WP + "\" xmlns:a=\"" + A + "\" xmlns:pic=\"" + PIC + "\"><w:body>" + body
+                + "<w:sectPr><w:pgSz w:w=\"" + page[0] + "\" w:h=\"" + page[1] + "\"" + (page[0] > page[1] ? " w:orient=\"landscape\"" : "") + "/>"
+                + "<w:pgMar w:top=\"" + page[2] + "\" w:right=\"" + page[3] + "\" w:bottom=\"" + page[4] + "\" w:left=\"" + page[5]
+                + "\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>"
                 + "</w:body></w:document>");
         zip.finish();
         zip.flush();
+    }
+
+    private static final String R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    private static final String WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+    private static final String A = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    private static final String PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+
+    private static String imageTypes(ArrayList<Picture> pictures) {
+        java.util.TreeSet<String> types = new java.util.TreeSet<>();
+        for (Picture p : pictures) types.add(p.type);
+        StringBuilder b = new StringBuilder();
+        for (String t : types) b.append("<Default Extension=\"").append(t).append("\" ContentType=\"image/").append(t).append("\"/>");
+        return b.toString();
+    }
+
+    private static String imageRels(ArrayList<Picture> pictures) {
+        StringBuilder b = new StringBuilder();
+        for (int n = 1; n <= pictures.size(); n++) {
+            b.append("<Relationship Id=\"rIdImg").append(n).append("\" Type=\"").append(R).append("/image\" Target=\"media/image")
+                    .append(n).append('.').append(pictures.get(n - 1).type).append("\"/>");
+        }
+        return b.toString();
+    }
+
+    /** An inline picture: 12700 EMU per point. */
+    private static void drawingXml(StringBuilder b, int n, int id, float widthPt, float heightPt) {
+        long cx = Math.round(widthPt * 12700), cy = Math.round(heightPt * 12700);
+        b.append("<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"").append(cx).append("\" cy=\"").append(cy)
+                .append("\"/><wp:docPr id=\"").append(id).append("\" name=\"Picture ").append(n).append("\"/>")
+                .append("<a:graphic><a:graphicData uri=\"").append(PIC).append("\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"").append(n)
+                .append("\" name=\"image").append(n).append("\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rIdImg").append(n)
+                .append("\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"").append(cx)
+                .append("\" cy=\"").append(cy).append("\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>")
+                .append("</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>");
+    }
+
+    private static void tableXml(StringBuilder b, TableSpan t, int contentTwips) {
+        String border = " w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/>";
+        b.append("<w:tbl><w:tblPr><w:tblW w:w=\"").append(contentTwips).append("\" w:type=\"dxa\"/><w:tblBorders>");
+        for (String side : new String[] {"top", "left", "bottom", "right", "insideH", "insideV"}) b.append("<w:").append(side).append(border);
+        b.append("</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>");
+        int[] w = new int[t.columns()];
+        for (int c = 0; c < w.length; c++) {
+            w[c] = Math.max(1, Math.round(t.cols[c] * contentTwips));
+            b.append("<w:gridCol w:w=\"").append(w[c]).append("\"/>");
+        }
+        b.append("</w:tblGrid>");
+        for (int r = 0; r < t.rows(); r++) {
+            b.append("<w:tr>");
+            for (int c = 0; c < t.columns(); c++) {
+                b.append("<w:tc><w:tcPr><w:tcW w:w=\"").append(w[c]).append("\" w:type=\"dxa\"/></w:tcPr>");
+                String cell = t.cells[r][c] == null ? "" : t.cells[r][c];
+                for (String line : cell.split("\n", -1)) {
+                    b.append("<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr>");
+                    if (!line.isEmpty()) b.append("<w:r><w:t xml:space=\"preserve\">").append(xml(line)).append("</w:t></w:r>");
+                    b.append("</w:p>");
+                }
+                b.append("</w:tc>");
+            }
+            b.append("</w:tr>");
+        }
+        b.append("</w:tbl>");
     }
 
     private static void put(ZipOutputStream zip, String name, String content) throws IOException {
@@ -830,29 +1351,97 @@ final class RichText {
         }
     }
 
-    /** Reads a Word file's text and the formatting this editor supports. Tables become plain paragraphs. */
-    static SpannableStringBuilder fromDocx(InputStream in) throws Exception {
-        String document = null, numbering = null;
+    /** Reads a Word file's text and the formatting this editor supports. */
+    static SpannableStringBuilder fromDocx(InputStream in) throws Exception { return fromDocx(in, null); }
+
+    /** @param page if not null, receives the page size and margins (as in toDocx) */
+    static SpannableStringBuilder fromDocx(InputStream in, int[] page) throws Exception {
+        String document = null, numbering = null, rels = null;
+        HashMap<String, byte[]> media = new HashMap<>();
         try (ZipInputStream zip = new ZipInputStream(in)) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
-                if (entry.getName().equals("word/document.xml")) document = read(zip);
-                else if (entry.getName().equals("word/numbering.xml")) numbering = read(zip);
+                String name = entry.getName();
+                if (name.equals("word/document.xml")) document = read(zip);
+                else if (name.equals("word/numbering.xml")) numbering = read(zip);
+                else if (name.equals("word/_rels/document.xml.rels")) rels = read(zip);
+                else if (name.startsWith("word/media/")) media.put(name, bytes(zip));
             }
         }
         if (document == null) throw new IOException("Not a Word document");
         HashMap<String, String> formats = listFormats(numbering);
+        HashMap<String, String> targets = relationTargets(rels);
         SpannableStringBuilder out = new SpannableStringBuilder();
         ArrayList<int[]> paras = new ArrayList<>();
         XmlPullParser p = Xml.newPullParser();
         p.setInput(new StringReader(document));
         int type = NORMAL, pStart = 0, tStart = 0, count = 0, indentTwips = 0, ilvl = 0, align = LEFT;
-        boolean inRun = false, inText = false, inPPr = false, checked = false, firstText = true;
-        int[] run = new int[7];
+        boolean inRun = false, inText = false, inPPr = false, checked = false, firstText = true, afterBreak = false;
+        int[] run = new int[LAST + 1];
+        // Drawings (pictures, text boxes) and fallbacks are read as one object, not as text.
+        int drawing = 0, fallback = 0;
+        long cx = 0, cy = 0;
+        String embed = null;
+        // Tables: cells as plain text; nested tables are flattened into their cell.
+        int table = 0;
+        ArrayList<ArrayList<String>> rows = null;
+        ArrayList<Integer> grid = null;
+        StringBuilder cell = null;
+        boolean cellPara = false;
+        int[] pageSize = {0, 0}, margins = {-1, -1, -1, -1};
         for (int ev = p.getEventType(); ev != XmlPullParser.END_DOCUMENT; ev = p.next()) {
             String tag = p.getName();
             if (ev == XmlPullParser.START_TAG) {
                 String val = p.getAttributeValue(null, "w:val");
+                if (tag.equals("mc:Fallback")) fallback++;
+                if (fallback > 0) continue;
+                if (tag.equals("w:drawing") || tag.equals("w:pict")) {
+                    if (drawing++ == 0) {
+                        cx = cy = 0;
+                        embed = null;
+                    }
+                    continue;
+                }
+                if (drawing > 0) {
+                    if (tag.equals("wp:extent") && cx == 0) {
+                        cx = parseLong(p.getAttributeValue(null, "cx"));
+                        cy = parseLong(p.getAttributeValue(null, "cy"));
+                    } else if (tag.equals("a:blip") && embed == null) {
+                        embed = p.getAttributeValue(null, "r:embed");
+                    }
+                    continue;
+                }
+                if (tag.equals("w:tbl")) {
+                    if (table++ == 0) {
+                        rows = new ArrayList<>();
+                        grid = new ArrayList<>();
+                    }
+                    continue;
+                }
+                if (table > 0) {
+                    switch (tag) {
+                        case "w:gridCol": if (table == 1) grid.add(parse(String.valueOf(p.getAttributeValue(null, "w:w")))); break;
+                        case "w:tr": if (table == 1) rows.add(new ArrayList<>()); break;
+                        case "w:tc":
+                            if (table == 1) {
+                                cell = new StringBuilder();
+                                cellPara = false;
+                            }
+                            break;
+                        case "w:gridSpan":
+                            // A merged cell: keep the columns lined up with empty cells.
+                            if (table == 1 && val != null && !rows.isEmpty()) for (int k = 1; k < parse(val); k++) rows.get(rows.size() - 1).add("");
+                            break;
+                        case "w:p":
+                            if (cell != null && cellPara) cell.append('\n');
+                            cellPara = true;
+                            break;
+                        case "w:t": inText = true; break;
+                        case "w:tab": if (cell != null) cell.append('\t'); break;
+                        default: break;
+                    }
+                    continue;
+                }
                 switch (tag) {
                     case "w:p":
                         if (count++ > 0) out.append('\n');
@@ -862,6 +1451,7 @@ final class RichText {
                         align = LEFT;
                         checked = false;
                         firstText = true;
+                        afterBreak = false;
                         break;
                     case "w:pPr": inPPr = true; break;
                     case "w:pStyle": {
@@ -894,9 +1484,28 @@ final class RichText {
                     case "w:jc":
                         if (inPPr && val != null) align = val.equals("center") ? CENTER : (val.equals("right") || val.equals("end")) ? RIGHT : LEFT;
                         break;
+                    case "w:pgSz":
+                        pageSize[0] = parse(String.valueOf(p.getAttributeValue(null, "w:w")));
+                        pageSize[1] = parse(String.valueOf(p.getAttributeValue(null, "w:h")));
+                        break;
+                    case "w:pgMar": {
+                        String[] sides = {"w:top", "w:right", "w:bottom", "w:left"};
+                        for (int k = 0; k < 4; k++) {
+                            String v = p.getAttributeValue(null, sides[k]);
+                            if (v != null) margins[k] = Math.abs(parse(v));
+                        }
+                        break;
+                    }
                     case "w:r":
                         inRun = true;
                         Arrays.fill(run, 0);
+                        break;
+                    case "w:rFonts":
+                        if (inRun) {
+                            String f = p.getAttributeValue(null, "w:ascii");
+                            if (f == null) f = p.getAttributeValue(null, "w:hAnsi");
+                            run[FONT] = Math.max(0, fontIndex(f));
+                        }
                         break;
                     case "w:b": if (inRun) run[BOLD] = on(val) ? 1 : 0; break;
                     case "w:i": if (inRun) run[ITALIC] = on(val) ? 1 : 0; break;
@@ -915,11 +1524,34 @@ final class RichText {
                     case "w:sz": if (inRun && val != null) run[SIZE] = Math.round(parse(val) / 2f); break;
                     case "w:t": inText = true; tStart = out.length(); break;
                     case "w:tab": if (inRun) out.append('\t'); break;
-                    case "w:br": case "w:cr": if (inRun) out.append(' '); break;
+                    case "w:br": case "w:cr":
+                        if (!inRun) break;
+                        if ("page".equals(p.getAttributeValue(null, "w:type"))) {
+                            // A page break gets a paragraph of its own; text before it keeps this paragraph's style.
+                            if (out.length() > pStart) {
+                                paras.add(new int[] {type, pStart, out.length(), level(type, ilvl, indentTwips), checked ? 1 : 0, align});
+                                out.append('\n');
+                            }
+                            int at = out.length();
+                            out.append(OBJ);
+                            out.setSpan(new PageBreakSpan(), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            paras.add(new int[] {NORMAL, at, at + 1, 0, 0, LEFT});
+                            out.append('\n');
+                            pStart = out.length();
+                            firstText = true;
+                            afterBreak = true;
+                        } else {
+                            out.append(' ');
+                        }
+                        break;
                     default: break;
                 }
-            } else if (ev == XmlPullParser.TEXT && inText) {
+            } else if (ev == XmlPullParser.TEXT && inText && fallback == 0 && drawing == 0) {
                 String text = p.getText().replace('\n', ' ');
+                if (table > 0) {
+                    if (cell != null) cell.append(text);
+                    continue;
+                }
                 if (firstText && out.length() == pStart && !text.isEmpty()) {
                     char c0 = text.charAt(0);
                     if (c0 == '☐' || c0 == '☑' || c0 == '☒') {
@@ -932,25 +1564,63 @@ final class RichText {
                 if (!text.isEmpty()) firstText = false;
                 out.append(text);
             } else if (ev == XmlPullParser.END_TAG) {
+                if (tag.equals("mc:Fallback")) {
+                    fallback--;
+                    continue;
+                }
+                if (fallback > 0) continue;
+                if (tag.equals("w:drawing") || tag.equals("w:pict")) {
+                    if (--drawing == 0 && table == 0 && embed != null) {
+                        byte[] data = media.get(targets.get(embed));
+                        String file = targets.get(embed);
+                        if (data != null && cx > 0 && cy > 0) {
+                            String ext = file.substring(file.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+                            if (ext.equals("jpg")) ext = "jpeg";
+                            int at = out.length();
+                            out.append(OBJ);
+                            out.setSpan(new PictureSpan(new Picture(data, ext, null), cx / 12700f, cy / 12700f, pxPerPt),
+                                    at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            firstText = false;
+                        }
+                    }
+                    continue;
+                }
+                if (drawing > 0) continue;
+                if (table > 0) {
+                    switch (tag) {
+                        case "w:t": inText = false; break;
+                        case "w:tc":
+                            if (table == 1 && cell != null && !rows.isEmpty()) rows.get(rows.size() - 1).add(cell.toString());
+                            if (table == 1) cell = null;
+                            break;
+                        case "w:tbl":
+                            if (--table == 0) addTable(out, paras, rows, grid, count++ > 0);
+                            break;
+                        default: break;
+                    }
+                    continue;
+                }
                 switch (tag) {
                     case "w:pPr": inPPr = false; break;
                     case "w:t":
                         inText = false;
                         int end = out.length();
                         if (end > tStart) {
-                            for (int k = BOLD; k <= SIZE; k++) {
+                            for (int k = BOLD; k <= LAST; k++) {
                                 if (run[k] == 0) continue;
                                 if (k == SIZE && (type != NORMAL && !isList(type) || run[k] == BASE_PT)) continue;
-                                out.setSpan(inlineSpan(k, run[k]), tStart, end, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+                                place(out, inlineSpan(k, run[k]), tStart, end, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
                             }
                         }
                         break;
                     case "w:r": inRun = false; break;
                     case "w:p":
-                        // Checklist items are written 360 twips further in, to leave room for the box.
-                        int lv = type == BULLET || type == NUMBER ? ilvl
-                                : Math.round((indentTwips - (type == CHECK ? 360 : 0)) / 720f);
-                        paras.add(new int[] {type, pStart, out.length(), Math.max(0, Math.min(8, lv)), checked ? 1 : 0, align});
+                        if (afterBreak && out.length() == pStart) {
+                            // Nothing followed the page break in this paragraph.
+                            out.delete(pStart - 1, pStart);
+                            break;
+                        }
+                        paras.add(new int[] {type, pStart, out.length(), level(type, ilvl, indentTwips), checked ? 1 : 0, align});
                         break;
                     default: break;
                 }
@@ -962,7 +1632,71 @@ final class RichText {
             if (q[3] > 0) out.setSpan(new IndentSpan(q[3], margin), q[1], q[2], Spanned.SPAN_INCLUSIVE_INCLUSIVE);
             if (q[5] != LEFT) out.setSpan(new AlignSpan(q[5]), q[1], q[2], Spanned.SPAN_INCLUSIVE_INCLUSIVE);
         }
+        if (page != null && pageSize[0] > 0 && pageSize[1] > 0) {
+            page[0] = pageSize[0];
+            page[1] = pageSize[1];
+            int[] order = {2, 3, 4, 5};
+            for (int k = 0; k < 4; k++) page[order[k]] = margins[k] >= 0 ? margins[k] : 1440;
+        }
         return out;
+    }
+
+    /** List level from Word's numbering level, or indent level from the left indent. */
+    private static int level(int type, int ilvl, int indentTwips) {
+        // Checklist items are written 360 twips further in, to leave room for the box.
+        int lv = type == BULLET || type == NUMBER ? ilvl : Math.round((indentTwips - (type == CHECK ? 360 : 0)) / 720f);
+        return Math.max(0, Math.min(8, lv));
+    }
+
+    private static void addTable(SpannableStringBuilder out, ArrayList<int[]> paras, ArrayList<ArrayList<String>> rows,
+            ArrayList<Integer> grid, boolean newline) {
+        int cols = 0;
+        for (ArrayList<String> r : rows) cols = Math.max(cols, r.size());
+        if (rows.isEmpty() || cols == 0) return;
+        String[][] cells = new String[rows.size()][cols];
+        for (int r = 0; r < rows.size(); r++) {
+            for (int c = 0; c < cols; c++) cells[r][c] = c < rows.get(r).size() ? rows.get(r).get(c) : "";
+        }
+        float[] widths = equalColumns(cols);
+        if (grid.size() == cols) {
+            float sum = 0;
+            for (int g : grid) sum += Math.max(0, g);
+            if (sum > 0) for (int c = 0; c < cols; c++) widths[c] = Math.max(0, grid.get(c)) / sum;
+        }
+        if (newline) out.append('\n');
+        int at = out.length();
+        out.append(OBJ);
+        out.setSpan(new TableSpan(cells, widths, Math.round(6.5f * 72 * pxPerPt), pxPerPt), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        paras.add(new int[] {NORMAL, at, at + 1, 0, 0, LEFT});
+    }
+
+    private static HashMap<String, String> relationTargets(String rels) throws Exception {
+        HashMap<String, String> out = new HashMap<>();
+        if (rels == null) return out;
+        XmlPullParser p = Xml.newPullParser();
+        p.setInput(new StringReader(rels));
+        for (int ev = p.getEventType(); ev != XmlPullParser.END_DOCUMENT; ev = p.next()) {
+            if (ev == XmlPullParser.START_TAG && p.getName().equals("Relationship")) {
+                String id = p.getAttributeValue(null, "Id"), target = p.getAttributeValue(null, "Target");
+                if (id == null || target == null) continue;
+                out.put(id, target.startsWith("/") ? target.substring(1) : "word/" + target);
+            }
+        }
+        return out;
+    }
+
+    private static long parseLong(String v) {
+        try { return v == null ? 0 : Long.parseLong(v.trim()); } catch (NumberFormatException e) { return 0; }
+    }
+
+    private static byte[] bytes(InputStream in) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[16384];
+        for (int n; (n = in.read(chunk)) > 0; ) {
+            buffer.write(chunk, 0, n);
+            if (buffer.size() > 64 * 1024 * 1024) throw new IOException("File is too large");
+        }
+        return buffer.toByteArray();
     }
 
     private static int parse(String v) {

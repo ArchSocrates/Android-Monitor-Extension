@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Canvas;
+import android.graphics.Bitmap;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -16,12 +18,15 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -38,10 +43,22 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 
 /** A Google Docs-style editor: type on the tablet, read it large on the monitor. */
 public class WriteActivity extends GlassActivity {
-    private static final int OPEN = 1, SAVE_DOCX = 2, SAVE_MD = 3;
+    private static final int OPEN = 1, SAVE_DOCX = 2, SAVE_MD = 3, IMAGE = 4;
+    /** Paper sizes in twips (1/1440 inch), portrait, with Docs' names. */
+    private static final String[] PAPER_NAMES = {"Letter (8.5\" × 11\")", "Legal (8.5\" × 14\")", "Tabloid (11\" × 17\")",
+            "Statement (5.5\" × 8.5\")", "Executive (7.25\" × 10.5\")", "A3 (29.7 × 42 cm)", "A4 (21 × 29.7 cm)",
+            "A5 (14.8 × 21 cm)", "B5 (17.6 × 25 cm)"};
+    private static final int[][] PAPERS = {{12240, 15840}, {12240, 20160}, {15840, 24480}, {7920, 12240}, {10440, 15120},
+            {16838, 23811}, {11906, 16838}, {8391, 11906}, {9979, 14175}};
+    /** Margins: top, right, bottom, left. */
+    private static final String[] MARGIN_NAMES = {"Normal (1\")", "Narrow (0.5\")", "Moderate (1\" × 0.75\")", "Wide (1\" × 2\")"};
+    private static final int[][] MARGINS = {{1440, 1440, 1440, 1440}, {720, 720, 720, 720}, {1440, 1080, 1440, 1080}, {1440, 2880, 1440, 2880}};
+    private static final float[] ZOOMS = {0, 1f, 1.25f, 1.5f};
+    private static final String[] ZOOM_NAMES = {"Fit width", "100%", "125%", "150%"};
     private static final String DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     private static final float[] MONITOR_SIZES = {22, 26, 32};
     private static final int[] SIZES = {8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72};
@@ -51,7 +68,27 @@ public class WriteActivity extends GlassActivity {
     private static final String[] MARKER_NAMES = {"Yellow", "Green", "Blue", "Pink", "Orange", "Purple"};
 
     private EditText editor;
-    private FrameLayout page;
+    private View page;
+    private PaperView paper;
+    private Fonts fonts;
+    /** Width, height, top, right, bottom, left margins in twips. */
+    private int[] pageSetup = RichText.LETTER.clone();
+    private float pxPerTwip = 1;
+    private int pageGap;
+    private RichText.PageSpan pageSpan;
+    private boolean checkPages;
+    private int pageFixes;
+    private boolean caretOn = true;
+    private final Paint caretPaint = new Paint();
+    private final Paint selectionPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path selectionPath = new Path();
+    private final Runnable blink = new Runnable() {
+        public void run() {
+            caretOn = !caretOn;
+            editor.invalidate();
+            handler.postDelayed(this, 530);
+        }
+    };
     private TextView docTitle;
     private TextView status;
     private SharedPreferences prefs;
@@ -62,6 +99,7 @@ public class WriteActivity extends GlassActivity {
     // Toolbar pieces whose look follows the cursor.
     private DotText styleLabel;
     private DotText sizeLabel;
+    private TextView fontLabel;
     private GlyphIcon bold, italic, underline, strike, colour, alignLeft, alignCenter, alignRight, bullets, checks, numbers;
     private View markerBar;
 
@@ -92,7 +130,7 @@ public class WriteActivity extends GlassActivity {
         int selectionStart = -1;
         private final Paint caretPaint = new Paint();
         private final Paint selectionPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Path selection = new android.graphics.Path();
+        private final Path selection = new Path();
 
         MirrorText(Context c) {
             super(c);
@@ -102,27 +140,17 @@ public class WriteActivity extends GlassActivity {
 
         @Override
         protected void onDraw(Canvas c) {
-            Layout l = getLayout();
-            if (l != null && selectionStart >= 0 && selectionStart != caret && caret >= 0) {
-                int a = Math.min(selectionStart, caret), b = Math.min(Math.max(selectionStart, caret), length());
-                selection.reset();
-                l.getSelectionPath(a, b, selection);
-                c.save();
-                c.translate(getTotalPaddingLeft(), getTotalPaddingTop());
-                c.drawPath(selection, selectionPaint);
-                c.restore();
+            if (selectionStart >= 0 && selectionStart != caret && caret >= 0) {
+                PaperView.drawSelection(c, this, selectionStart, caret, selectionPaint, selection);
             }
             super.onDraw(c);
-            if (l == null || caret < 0 || caret > length()) return;
-            int line = l.getLineForOffset(caret);
-            float x = l.getPrimaryHorizontal(caret) + getTotalPaddingLeft();
-            float top = l.getLineTop(line) + getTotalPaddingTop(), bottom = l.getLineBottom(line) + getTotalPaddingTop();
-            c.drawRect(x - 1.5f, top + 4, x + 1.5f, bottom - 4, caretPaint);
+            PaperView.drawCaret(c, this, caret, Math.max(2, getTextSize() * 0.09f), caretPaint);
         }
     }
 
     // The editor as shown on the monitor; null when not showing.
-    private TextView monTitle, monStatus;
+    private TextView monTitle, monStatus, monFont;
+    private PaperView monPaper;
     private DotText monStyle, monSize;
     private GlyphIcon[] monTools;
     private GlyphIcon monColour;
@@ -142,40 +170,71 @@ public class WriteActivity extends GlassActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("write", MODE_PRIVATE);
-        int screenW = getResources().getDisplayMetrics().widthPixels;
+        fonts = Fonts.get(this);
+        RichText.faces = fonts;
+        caretPaint.setColor(0xFF1F1F1F);
+        selectionPaint.setColor(0x4D3D7BFF);
 
         buildHeader();
         buildToolbar();
         buildRail();
 
-        // The page: a column like a Docs page, starting under the toolbar and running to the bottom.
-        page = new FrameLayout(this);
+        // The page: white paper sheets on the canvas, like Docs' print layout.
         editor = new EditText(this) {
             @Override
             protected void onSelectionChanged(int start, int end) {
                 super.onSelectionChanged(start, end);
+                caretOn = true;
                 if (toolbarNow != null) {
                     handler.removeCallbacks(toolbarNow);
                     handler.postDelayed(toolbarNow, 30);
                     handler.removeCallbacks(mirrorNow);
                     handler.postDelayed(mirrorNow, 30);
+                    handler.removeCallbacks(blink);
+                    handler.postDelayed(blink, 530);
                 }
+            }
+
+            @Override
+            protected void onDraw(Canvas c) {
+                PaperView.drawSelection(c, this, getSelectionStart(), getSelectionEnd(), selectionPaint, selectionPath);
+                super.onDraw(c);
+                if (caretOn && hasFocus() && getSelectionStart() == getSelectionEnd()) {
+                    PaperView.drawCaret(c, this, getSelectionEnd(), Math.max(2, Ui.dp(1.5f)), caretPaint);
+                }
+            }
+
+            @Override
+            protected void onFocusChanged(boolean focused, int direction, android.graphics.Rect previous) {
+                super.onFocusChanged(focused, direction, previous);
+                handler.removeCallbacks(blink);
+                caretOn = true;
+                if (focused) handler.postDelayed(blink, 530);
+                invalidate();
             }
         };
         editor.setBackground(null);
         editor.setGravity(Gravity.TOP | Gravity.START);
         editor.setHint("Start typing...");
-        editor.setTextSize(17);
-        editor.setLineSpacing(0, 1.3f);
-        editor.setPadding(Ui.dp(64), Ui.dp(56), Ui.dp(64), Ui.dp(240));
+        editor.setTypeface(fonts.variant(0, false, false));
+        editor.setTextColor(0xFF1F1F1F);
+        editor.setHintTextColor(0x661F1F1F);
+        editor.setHighlightColor(0x00000000);
+        editor.setIncludeFontPadding(false);
+        editor.setLineSpacing(0, 1);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            // The caret is drawn by onDraw, so it stays off the space between pages.
+            GradientDrawable none = new GradientDrawable();
+            none.setColor(0x00000000);
+            none.setSize(Ui.dp(2), 1);
+            editor.setTextCursorDrawable(none);
+        }
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         editor.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         editor.setSingleLine(false);
         editor.setHorizontallyScrolling(false);
         editor.setVerticalScrollBarEnabled(false);
-        RichText.margin = Ui.dp(28);
-        RichText.pxPerPt = editor.getTextSize() / RichText.BASE_PT;
         editor.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -194,17 +253,158 @@ public class WriteActivity extends GlassActivity {
                 changed();
             }
         });
-        editor.setOnTouchListener((v, ev) -> ev.getActionMasked() == MotionEvent.ACTION_UP && tapCheckbox(ev));
-        page.addView(editor, match());
-        int width = Math.min(Ui.dp(816), screenW - Ui.dp(200));
-        FrameLayout.LayoutParams pp = at(width, -1, Gravity.CENTER_HORIZONTAL);
+        editor.setOnTouchListener((v, ev) -> editorTouch(ev));
+        // Partial re-layouts can leave later lines where an earlier page break put them; redo the pages then.
+        editor.getViewTreeObserver().addOnPreDrawListener(this::checkPagination);
+
+        paper = new PaperView(this, editor, Ui.dp(10));
+        FrameLayout canvas = new FrameLayout(this);
+        canvas.setPadding(0, Ui.dp(14), 0, Ui.dp(240));
+        canvas.addView(paper, at(-2, -2, Gravity.CENTER_HORIZONTAL));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        scroll.addView(canvas, new FrameLayout.LayoutParams(-1, -2));
+        page = scroll;
+        FrameLayout.LayoutParams pp = at(-1, -1, Gravity.TOP);
         pp.topMargin = Ui.dp(176);
-        root.addView(page, pp);
-        applyPageStyle();
+        pp.leftMargin = pp.rightMargin = Ui.dp(104);
+        root.addView(scroll, pp);
         buildTouchpad(pp);
 
         finishLayout();
         loadDraft();
+    }
+
+    // ---------------------------------------------------------------- pages
+
+    /** Page size in pixels on the tablet: Docs' 100% is 96 pixels per inch. */
+    private void setGeometry(int[] setup) {
+        pageSetup = setup.clone();
+        int avail = getResources().getDisplayMetrics().widthPixels - 2 * Ui.dp(104) - 2 * Ui.dp(10);
+        float zoom = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, prefs.getInt("zoom", 1)))];
+        int width = zoom == 0 ? avail : Math.min(avail, Math.round(setup[0] / 15f * Ui.dp(1) * zoom));
+        pxPerTwip = width / (float) setup[0];
+        int height = Math.round(setup[1] * pxPerTwip);
+        int top = Math.round(setup[2] * pxPerTwip), right = Math.round(setup[3] * pxPerTwip);
+        int bottom = Math.round(setup[4] * pxPerTwip), left = Math.round(setup[5] * pxPerTwip);
+        pageGap = Ui.dp(14);
+        RichText.pxPerPt = pxPerTwip * 20;
+        RichText.margin = Math.round(720 * pxPerTwip);
+        editor.setTextSize(TypedValue.COMPLEX_UNIT_PX, RichText.BASE_PT * RichText.pxPerPt);
+        editor.setPadding(left, top, right, bottom);
+        paper.setGeometry(width, height, pageGap);
+        pageSpan = new RichText.PageSpan(height + pageGap, height - top - bottom, 0.15f,
+                Math.round(3 * RichText.BASE_PT * RichText.pxPerPt));
+        pageSpan.tops = offset -> {
+            Layout l = editor.getLayout();
+            return l == null ? 0 : l.getLineTop(l.getLineForOffset(offset));
+        };
+    }
+
+    private int contentWidth() { return Math.round((pageSetup[0] - pageSetup[3] - pageSetup[5]) * pxPerTwip); }
+
+    private int contentHeight() { return Math.round((pageSetup[1] - pageSetup[2] - pageSetup[4]) * pxPerTwip); }
+
+    /** Puts the page span on the whole text again, which also lays the text out again from the top. */
+    private void installPageSpan() {
+        Editable e = editor.getText();
+        for (RichText.PageSpan old : e.getSpans(0, e.length(), RichText.PageSpan.class)) e.removeSpan(old);
+        if (pageSpan != null) e.setSpan(pageSpan, 0, e.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+        checkPages = true;
+    }
+
+    /** Replaces the editor's text without it counting as typing. */
+    private void setEditorText(CharSequence text, int caret) {
+        applying = true;
+        try {
+            editor.setText(text);
+            installPageSpan();
+            editor.setSelection(Math.max(0, Math.min(caret, editor.length())));
+        } finally {
+            applying = false;
+        }
+    }
+
+    private boolean checkPagination() {
+        if (!checkPages || pageSpan == null) return true;
+        Layout l = editor.getLayout();
+        if (l == null) return true;
+        checkPages = false;
+        Editable e = editor.getText();
+        RichText.PageBreakSpan[] breaks = e.getSpans(0, e.length(), RichText.PageBreakSpan.class);
+        int[] at = new int[breaks.length];
+        for (int i = 0; i < breaks.length; i++) at[i] = e.getSpanStart(breaks[i]);
+        Arrays.sort(at);
+        for (int line = 0, n = l.getLineCount(); line < n; line++) {
+            int start = l.getLineStart(line), end = l.getLineEnd(line);
+            int k = Arrays.binarySearch(at, start);
+            if (k < 0) k = -k - 1;
+            boolean pageBreak = k < at.length && at[k] < end;
+            if (!pageSpan.placed(l.getLineTop(line), l.getLineBottom(line), pageBreak)) {
+                // Lay out again from the top, at most twice per change, in case something disagrees.
+                if (pageFixes++ >= 2) return true;
+                installPageSpan();
+                editor.requestLayout();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Applies a new page size or margins to the open document, rescaling everything in it. */
+    private void changePage(int[] setup) {
+        float before = RichText.pxPerPt;
+        int caret = selEnd();
+        setGeometry(setup);
+        float f = RichText.pxPerPt / before;
+        SpannableStringBuilder text = RichText.scaledCopy(editor.getText(), f);
+        RichText.fitBlocks(text, RichText.pxPerPt, contentWidth(), contentHeight());
+        for (int i = 0; i < history.size(); i++) {
+            SpannableStringBuilder h = RichText.scaledCopy(history.get(i), f);
+            RichText.fitBlocks(h, RichText.pxPerPt, contentWidth(), contentHeight());
+            history.set(i, h);
+        }
+        setEditorText(text, caret);
+        changed();
+        refreshToolbar();
+        if (StageService.showing(WriteActivity.class)) stage();
+    }
+
+    private boolean editorTouch(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            downX = ev.getX();
+            downY = ev.getY();
+        }
+        if (ev.getActionMasked() != MotionEvent.ACTION_UP) return false;
+        if (tapCheckbox(ev)) return true;
+        if (Math.hypot(ev.getX() - downX, ev.getY() - downY) < Ui.dp(10)) {
+            Object span = objectAt(ev.getX(), ev.getY());
+            if (span instanceof RichText.PictureSpan) handler.post(() -> openSheet(imagePage((RichText.PictureSpan) span)));
+            else if (span instanceof RichText.TableSpan) handler.post(() -> openSheet(tablePage((RichText.TableSpan) span)));
+        }
+        return false;
+    }
+
+    private float downX, downY;
+
+    /** The image or table under a tap, if any. */
+    private Object objectAt(float x, float y) {
+        Layout l = editor.getLayout();
+        if (l == null) return null;
+        int line = l.getLineForVertical(Math.round(y - editor.getTotalPaddingTop()));
+        float lx = x - editor.getTotalPaddingLeft();
+        Editable e = editor.getText();
+        int start = l.getLineStart(line), end = l.getLineEnd(line);
+        for (Object span : e.getSpans(start, end, android.text.style.ReplacementSpan.class)) {
+            if (!(span instanceof RichText.PictureSpan) && !(span instanceof RichText.TableSpan)) continue;
+            int a = e.getSpanStart(span);
+            if (a < start || a >= end) continue;
+            float left = l.getPrimaryHorizontal(a);
+            int w = span instanceof RichText.PictureSpan ? ((RichText.PictureSpan) span).width() : ((RichText.TableSpan) span).width;
+            if (lx >= left - Ui.dp(8) && lx <= left + w + Ui.dp(8)) return span;
+        }
+        return null;
     }
 
     // ---------------------------------------------------------------- layout
@@ -285,6 +485,22 @@ public class WriteActivity extends GlassActivity {
         styleGroup.addView(stylePill, new LinearLayout.LayoutParams(Ui.dp(116), Ui.dp(40)));
         addGroup(row, styleGroup);
 
+        // Font menu: the name is shown in its own font, like Docs.
+        FrameLayout fontPill = new FrameLayout(this);
+        fontPill.setBackground(new Ui.Glass(-1, 0x1AFFFFFF));
+        fontLabel = new TextView(this);
+        fontLabel.setTextColor(Ui.WHITE);
+        fontLabel.setTextSize(15);
+        fontLabel.setSingleLine(true);
+        fontLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        fontLabel.setGravity(Gravity.CENTER);
+        fontLabel.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
+        fontPill.addView(fontLabel, at(-1, -2, Gravity.CENTER));
+        Ui.pressable(fontPill, 0.94f, () -> openSheet(fontPage()));
+        LinearLayout fontGroup = new LinearLayout(this);
+        fontGroup.addView(fontPill, new LinearLayout.LayoutParams(Ui.dp(156), Ui.dp(40)));
+        addGroup(row, fontGroup);
+
         sizeLabel = new DotText(this, Ui.dp(2.6f), Ui.WHITE, false);
         FrameLayout sizeBox = new FrameLayout(this);
         sizeBox.setBackground(new Ui.Glass(Ui.dp(10), 0x1AFFFFFF));
@@ -329,6 +545,13 @@ public class WriteActivity extends GlassActivity {
                 tool(new GlyphIcon(this, GlyphIcon.OUTDENT, false, 0.44f), () -> indent(-1)),
                 tool(new GlyphIcon(this, GlyphIcon.INDENT, false, 0.44f), () -> indent(1)),
                 tool(new GlyphIcon(this, GlyphIcon.CLEAR_FORMAT, false, 0.44f), this::clearFormatting));
+
+        // Insert: image, table, page break; then page setup.
+        group(row,
+                tool(new GlyphIcon(this, GlyphIcon.PHOTO, false, 0.46f), this::pickImage),
+                tool(new GlyphIcon(this, GlyphIcon.TABLE, false, 0.44f), () -> openSheet(insertTablePage())),
+                tool(new GlyphIcon(this, GlyphIcon.PAGE_BREAK, false, 0.46f), this::pageBreak),
+                tool(new GlyphIcon(this, GlyphIcon.DOC, false, 0.44f), () -> openSheet(pageSetupPage())));
 
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -408,14 +631,19 @@ public class WriteActivity extends GlassActivity {
         editor.requestFocus();
     }
 
+    /** Top of the monitor's text inside its scrolling area. */
+    private int mirrorTop() { return ((View) monPaper.getParent()).getTop() + monPaper.getTop() + mirror.getTop(); }
+
+    private int mirrorLeft() { return ((View) monPaper.getParent()).getLeft() + monPaper.getLeft() + mirror.getLeft(); }
+
     private int offsetAt(float x, float y) {
         float fx = Math.max(0, Math.min(1, x / touchpad.getWidth()));
         float fy = Math.max(0, Math.min(1, y / touchpad.getHeight()));
         float tx = fx * mirror.getWidth();
-        float ty = mirrorScroll.getScrollY() + fy * mirrorScroll.getHeight();
+        float ty = mirrorScroll.getScrollY() + fy * mirrorScroll.getHeight() - mirrorTop();
         if (monPointer != null) {
             monPointer.setVisibility(View.VISIBLE);
-            monPointer.setX(mirrorScroll.getX() + tx - monPointer.getWidth() / 2f);
+            monPointer.setX(mirrorScroll.getX() + mirrorLeft() + tx - monPointer.getWidth() / 2f);
             monPointer.setY(mirrorScroll.getY() + fy * mirrorScroll.getHeight() - monPointer.getHeight() / 2f);
         }
         return Math.max(0, Math.min(editor.length(), mirror.getOffsetForPosition(tx, ty)));
@@ -478,13 +706,6 @@ public class WriteActivity extends GlassActivity {
         root.addView(rail, p);
     }
 
-    private void applyPageStyle() {
-        boolean paper = prefs.getBoolean("paperTablet", false);
-        page.setBackground(new Ui.Glass(Ui.dp(18), paper ? 0xFFF7F5EF : 0xF20B0B0D));
-        editor.setTextColor(paper ? 0xFF1A1A1A : Ui.WHITE);
-        editor.setHintTextColor(paper ? 0x661A1A1A : 0x66FFFFFF);
-    }
-
     // ---------------------------------------------------------------- editing
 
     // A selection dragged backwards has its start after its end; formatting wants them in order.
@@ -533,6 +754,12 @@ public class WriteActivity extends GlassActivity {
     }
 
     private void afterEdit(Editable e) {
+        if (inserted.indexOf(RichText.OBJ) >= 0 && insertAt >= 0) {
+            // Pasted text can carry the stand-in character without its image or table.
+            for (int i = Math.min(e.length(), insertAt + inserted.length()) - 1; i >= insertAt; i--) {
+                if (e.charAt(i) == RichText.OBJ && e.getSpans(i, i + 1, android.text.style.ReplacementSpan.class).length == 0) e.delete(i, i + 1);
+            }
+        }
         boolean enter = "\n".equals(inserted) && insertAt >= 0 && insertAt < e.length();
         if (enter) {
             int[] before = RichText.paragraph(e, insertAt);
@@ -581,7 +808,9 @@ public class WriteActivity extends GlassActivity {
 
     private void changed() {
         manualScroll = false;
-        String signature = RichText.signature(editor.getText());
+        checkPages = true;
+        pageFixes = 0;
+        String signature = RichText.signature(editor.getText()) + Arrays.toString(pageSetup);
         if (!signature.equals(lastSignature)) {
             lastSignature = signature;
             dirty = true;
@@ -630,6 +859,10 @@ public class WriteActivity extends GlassActivity {
         Integer m = RichText.valueAt(e, s, t, RichText.HIGHLIGHT);
         styleLabel.setText(styleName);
         sizeLabel.setText(size);
+        Integer f = RichText.valueAt(e, s, t, RichText.FONT);
+        int font = f == null ? 0 : f;
+        fontLabel.setText(RichText.FONT_NAMES[font]);
+        fontLabel.setTypeface(fonts.variant(font, false, false));
         GlyphIcon[] mine = {bold, italic, underline, strike, alignLeft, alignCenter, alignRight, bullets, checks, numbers};
         for (int i = 0; i < mine.length; i++) setActive(mine[i], active[i]);
         colour.setBarColor(c == null ? Ui.WHITE : c);
@@ -637,6 +870,8 @@ public class WriteActivity extends GlassActivity {
         if (monTools != null) {
             monStyle.setText(styleName);
             monSize.setText(size);
+            monFont.setText(RichText.FONT_NAMES[font]);
+            monFont.setTypeface(fonts.variant(font, false, false));
             for (int i = 0; i < monTools.length; i++) {
                 monTools[i].setBackground(active[i] ? new Ui.Glass(Math.max(1, Math.round(monTools[i].getHeight() * 0.28f)), 0x40FFFFFF) : null);
             }
@@ -674,13 +909,7 @@ public class WriteActivity extends GlassActivity {
     }
 
     private void restore(int at) {
-        applying = true;
-        try {
-            editor.setText(new SpannableStringBuilder(history.get(at)));
-            editor.setSelection(Math.min(historyCaret.get(at), editor.length()));
-        } finally {
-            applying = false;
-        }
+        setEditorText(new SpannableStringBuilder(history.get(at)), historyCaret.get(at));
         changed();
         refreshToolbar();
     }
@@ -700,12 +929,15 @@ public class WriteActivity extends GlassActivity {
     private void stage() {
         if (!ensureMonitor()) return;
         wantMonitor = true;
-        boolean paper = prefs.getBoolean("paper", false);
         int[] size = monitorSize();
-        float px = monitorTextPx();
-        mirrorScale = px / editor.getTextSize();
+        // Page scale on the monitor: from the text size setting, made smaller if the page would not fit.
+        float pxPerPt = monitorTextPx() / RichText.BASE_PT;
+        float maxWidth = size[0] - 2 * (size[1] / 1080f) * 380;
+        pxPerPt = Math.min(pxPerPt, maxWidth / (pageSetup[0] / 20f));
+        mirrorScale = pxPerPt / RichText.pxPerPt;
+        final float px = RichText.BASE_PT * pxPerPt;
         StageService.show(this, WriteActivity.class, ctx -> {
-            buildMonitorEditor(ctx, size, px, paper);
+            buildMonitorEditor(ctx, size, px, false);
             handler.post(() -> {
                 updateMirror();
                 refreshToolbar();
@@ -761,6 +993,14 @@ public class WriteActivity extends GlassActivity {
         FrameLayout stylePill = new FrameLayout(ctx);
         stylePill.setBackground(new Ui.Glass(-1, 0x1AFFFFFF));
         stylePill.addView(monStyle, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        FrameLayout fontPill = new FrameLayout(ctx);
+        fontPill.setBackground(new Ui.Glass(-1, 0x1AFFFFFF));
+        monFont = new TextView(ctx);
+        monFont.setTextColor(Ui.WHITE);
+        monFont.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17 * u);
+        monFont.setSingleLine(true);
+        monFont.setGravity(Gravity.CENTER);
+        fontPill.addView(monFont, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         FrameLayout sizeBox = new FrameLayout(ctx);
         sizeBox.setBackground(new Ui.Glass(10 * u, 0x1AFFFFFF));
         sizeBox.addView(monSize, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
@@ -771,7 +1011,7 @@ public class WriteActivity extends GlassActivity {
         marker.addView(monMarker, mb);
         View[][] groups = {
                 {new GlyphIcon(ctx, GlyphIcon.UNDO, false, 0.5f), new GlyphIcon(ctx, GlyphIcon.REDO, false, 0.5f)},
-                {stylePill}, {sizeBox},
+                {stylePill}, {fontPill}, {sizeBox},
                 {monTools[0], monTools[1], monTools[2], monTools[3], monColour, marker},
                 {monTools[4], monTools[5], monTools[6]},
                 {monTools[7], monTools[8], monTools[9]},
@@ -780,8 +1020,8 @@ public class WriteActivity extends GlassActivity {
         for (int g = 0; g < groups.length; g++) {
             if (g > 0) row.addView(new View(ctx), new LinearLayout.LayoutParams(Math.round(26 * u), 1));
             for (View v : groups[g]) {
-                int w = v == stylePill ? Math.round(116 * u) : v == sizeBox ? Math.round(52 * u) : tool;
-                int h = v == stylePill || v == sizeBox ? Math.round(40 * u) : tool;
+                int w = v == stylePill ? Math.round(116 * u) : v == fontPill ? Math.round(156 * u) : v == sizeBox ? Math.round(52 * u) : tool;
+                int h = v == stylePill || v == sizeBox || v == fontPill ? Math.round(40 * u) : tool;
                 row.addView(v, new LinearLayout.LayoutParams(w, h));
             }
         }
@@ -800,21 +1040,31 @@ public class WriteActivity extends GlassActivity {
         op.leftMargin = Math.round(48 * u);
         op.topMargin = Math.round(200 * u);
         f.addView(monOutline, op);
+        monOutline.setElevation(1);
 
-        // The page.
-        int pageWidth = Math.min(Math.round(size[0] * 0.56f), Math.round(1100 * u));
-        FrameLayout pageFrame = new FrameLayout(ctx);
-        pageFrame.setBackground(new Ui.Glass(18 * u, paper ? 0xFFF7F5EF : 0xF20B0B0D));
+        // The pages: the tablet's paper, scaled for the monitor.
+        float scale = px / editor.getTextSize();
+        MirrorText text = new MirrorText(ctx);
+        text.setTextColor(0xFF1F1F1F);
+        text.setTypeface(fonts.variant(0, false, false));
+        text.setIncludeFontPadding(false);
+        text.setLineSpacing(0, 1);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
+        text.setPadding(Math.round(editor.getPaddingLeft() * scale), Math.round(editor.getPaddingTop() * scale),
+                Math.round(editor.getPaddingRight() * scale), Math.round(editor.getPaddingBottom() * scale));
+        int shadow = Math.round(10 * u);
+        PaperView sheets = new PaperView(ctx, text, shadow);
+        sheets.setGeometry(Math.round(pageSetup[0] * pxPerTwip * scale), Math.round(pageSetup[1] * pxPerTwip * scale),
+                Math.round(pageGap * scale));
+        FrameLayout canvas = new FrameLayout(ctx);
+        canvas.setPadding(0, Math.round(8 * u), 0, Math.round(size[1] * 0.5f));
+        canvas.addView(sheets, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL));
         ScrollView scroll = new ScrollView(ctx);
         scroll.setVerticalScrollBarEnabled(false);
-        MirrorText text = new MirrorText(ctx);
-        text.setTextColor(paper ? 0xFF1A1A1A : 0xFFF2F2F2);
-        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
-        text.setLineSpacing(0, 1.3f);
-        int side = Math.round(72 * u);
-        text.setPadding(side, Math.round(64 * u), side, Math.round(size[1] * 0.5f));
-        scroll.addView(text);
-        pageFrame.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        scroll.addView(canvas, new FrameLayout.LayoutParams(-1, -2));
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(-1, -1);
+        pp.topMargin = Math.round(184 * u);
+        f.addView(scroll, pp);
         monPointer = new View(ctx);
         GradientDrawable ring = new GradientDrawable();
         ring.setShape(GradientDrawable.OVAL);
@@ -823,11 +1073,8 @@ public class WriteActivity extends GlassActivity {
         monPointer.setBackground(ring);
         monPointer.setVisibility(View.INVISIBLE);
         int dot = Math.round(28 * u);
-        pageFrame.addView(monPointer, new FrameLayout.LayoutParams(dot, dot));
-        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(pageWidth, -1, Gravity.CENTER_HORIZONTAL);
-        pp.topMargin = Math.round(192 * u);
-        f.addView(pageFrame, pp);
-
+        f.addView(monPointer, new FrameLayout.LayoutParams(dot, dot));
+        monPaper = sheets;
         mirror = text;
         mirrorScroll = scroll;
         monitorRoot = f;
@@ -882,7 +1129,7 @@ public class WriteActivity extends GlassActivity {
             Layout l = mirror == null ? null : mirror.getLayout();
             if (l == null) return;
             int line = l.getLineForOffset(Math.min(mirror.caret, mirror.length()));
-            int y = l.getLineTop(line) + mirror.getTotalPaddingTop();
+            int y = PaperView.lineTop(l, PaperView.pageSpan(mirror.getText()), line) + mirror.getTotalPaddingTop() + mirrorTop();
             int target = Math.max(0, y - (int) (mirrorScroll.getHeight() * 0.4f));
             if (Math.abs(target - mirrorScroll.getScrollY()) > l.getLineBottom(line) - l.getLineTop(line)) {
                 mirrorScroll.smoothScrollTo(0, target);
@@ -898,6 +1145,7 @@ public class WriteActivity extends GlassActivity {
         monTitle = monStatus = null;
         monOutline = null;
         monPointer = null;
+        monPaper = null;
         setRemote(false);
         show("Stopped showing on the monitor");
     }
@@ -910,20 +1158,19 @@ public class WriteActivity extends GlassActivity {
 
     // ---------------------------------------------------------------- files
 
-    private void setDocument(SpannableStringBuilder text, String name, Uri uri, boolean own) {
-        applying = true;
-        try {
-            editor.setText(text);
-            editor.setSelection(editor.length());
-        } finally {
-            applying = false;
-        }
+    /** @param page page size and margins in twips; the text was read at the current scale */
+    private void setDocument(SpannableStringBuilder text, String name, Uri uri, boolean own, int[] page) {
+        float before = RichText.pxPerPt;
+        setGeometry(page);
+        SpannableStringBuilder scaled = RichText.scaledCopy(text, RichText.pxPerPt / before);
+        RichText.fitBlocks(scaled, RichText.pxPerPt, contentWidth(), contentHeight());
+        setEditorText(scaled, scaled.length());
         fileName = name;
         file = uri;
         ownFile = own;
         docTitle.setText(stem(name));
         if (monTitle != null) monTitle.setText(stem(name));
-        lastSignature = RichText.signature(editor.getText());
+        lastSignature = RichText.signature(editor.getText()) + Arrays.toString(pageSetup);
         dirty = false;
         history.clear();
         historyCaret.clear();
@@ -932,10 +1179,24 @@ public class WriteActivity extends GlassActivity {
         setStatus(own ? "Saved to " + name : "Saved on this tablet");
         updateMirror();
         refreshToolbar();
+        if (StageService.showing(WriteActivity.class)) stage();
+    }
+
+    private int[] defaultPage() {
+        String saved = prefs.getString("defaultPage", null);
+        if (saved != null) {
+            String[] parts = saved.split(",");
+            if (parts.length == 6) {
+                int[] p = new int[6];
+                for (int i = 0; i < 6; i++) p[i] = Integer.parseInt(parts[i]);
+                return p;
+            }
+        }
+        return RichText.LETTER.clone();
     }
 
     private void newDocument() {
-        setDocument(new SpannableStringBuilder(), "Untitled document", null, false);
+        setDocument(new SpannableStringBuilder(), "Untitled document", null, false, defaultPage());
         saveDraft();
     }
 
@@ -980,7 +1241,9 @@ public class WriteActivity extends GlassActivity {
     protected void onActivityResult(int request, int result, Intent data) {
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        if (request == OPEN) {
+        if (request == IMAGE) {
+            insertImage(uri);
+        } else if (request == OPEN) {
             read(uri);
         } else {
             fileName = displayName(uri);
@@ -998,8 +1261,9 @@ public class WriteActivity extends GlassActivity {
         worker.execute(() -> {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 SpannableStringBuilder text;
+                int[] page = defaultPage();
                 if (docx) {
-                    text = RichText.fromDocx(in);
+                    text = RichText.fromDocx(in, page);
                 } else {
                     java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
                     byte[] chunk = new byte[16384];
@@ -1010,9 +1274,9 @@ public class WriteActivity extends GlassActivity {
                             : RichText.fromMarkdown(body.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("~", "\\~"), false);
                 }
                 handler.post(() -> {
-                    setDocument(text, name, uri, false);
+                    setDocument(text, name, uri, false, page);
                     saveDraft();
-                    if (docx) show("Opened a copy. Tables, images and page layout aren't kept; Save makes a new file.");
+                    show("Opened a copy; your file stays as it is. Save makes a new file.");
                 });
             } catch (Exception e) {
                 handler.post(() -> show("Could not open this file: " + e.getMessage()));
@@ -1023,9 +1287,10 @@ public class WriteActivity extends GlassActivity {
     private void write(Uri uri, boolean docx, boolean tell) {
         final SpannableStringBuilder copy = new SpannableStringBuilder(editor.getText());
         final String name = fileName;
+        final int[] page = pageSetup.clone();
         worker.execute(() -> {
             try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
-                if (docx) RichText.toDocx(copy, out);
+                if (docx) RichText.toDocx(copy, out, page);
                 else out.write(RichText.toMarkdown(copy, true).getBytes(StandardCharsets.UTF_8));
                 handler.post(() -> {
                     dirty = false;
@@ -1053,12 +1318,13 @@ public class WriteActivity extends GlassActivity {
 
     private void saveDraft() {
         final SpannableStringBuilder copy = new SpannableStringBuilder(editor.getText());
+        final int[] page = pageSetup.clone();
         prefs.edit().putString("name", fileName).putString("uri", file == null ? null : file.toString())
                 .putBoolean("own", ownFile).apply();
         worker.execute(() -> {
             File target = new File(getFilesDir(), "draft.docx"), temp = new File(getFilesDir(), "draft.tmp");
             try (OutputStream out = new FileOutputStream(temp)) {
-                RichText.toDocx(copy, out);
+                RichText.toDocx(copy, out, page);
             } catch (Exception e) {
                 return;
             }
@@ -1072,10 +1338,13 @@ public class WriteActivity extends GlassActivity {
 
     private void loadDraft() {
         SpannableStringBuilder text = new SpannableStringBuilder();
+        int[] page = defaultPage();
+        // Reading uses the scale of the page it will be shown on.
+        setGeometry(page);
         File docx = new File(getFilesDir(), "draft.docx"), md = new File(getFilesDir(), "draft.md");
         try {
             if (docx.exists()) {
-                try (InputStream in = new FileInputStream(docx)) { text = RichText.fromDocx(in); }
+                try (InputStream in = new FileInputStream(docx)) { text = RichText.fromDocx(in, page); }
             } else if (md.exists()) {
                 byte[] all = new byte[(int) md.length()];
                 try (InputStream in = new FileInputStream(md)) {
@@ -1092,7 +1361,7 @@ public class WriteActivity extends GlassActivity {
         String uri = prefs.getString("uri", null);
         String name = prefs.getString("name", "Untitled document");
         if (name.equals("Untitled")) name = "Untitled document";
-        setDocument(text, name, uri == null ? null : Uri.parse(uri), prefs.getBoolean("own", false));
+        setDocument(text, name, uri == null ? null : Uri.parse(uri), prefs.getBoolean("own", false), page);
     }
 
     // ---------------------------------------------------------------- sheets
@@ -1240,19 +1509,342 @@ public class WriteActivity extends GlassActivity {
         });
     }
 
+    // ---------------------------------------------------------------- fonts, page setup, insert
+
+    private Page fontPage() {
+        return new Page("FONT", list -> {
+            Integer f = RichText.valueAt(editor.getText(), selStart(), selEnd(), RichText.FONT);
+            int now = f == null ? 0 : f;
+            for (int i = 0; i < RichText.FONT_NAMES.length; i++) {
+                final int font = i;
+                LinearLayout r = rowShell(list);
+                TextView t = label(RichText.FONT_NAMES[i], Ui.WHITE);
+                t.setTypeface(fonts.variant(i, false, false));
+                t.setTextSize(18);
+                r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+                GlyphIcon check = new GlyphIcon(this, GlyphIcon.CHECK, false, 0.6f);
+                check.setColor(Ui.RED);
+                check.setVisibility(now == i ? View.VISIBLE : View.INVISIBLE);
+                r.addView(check, new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
+                Ui.pressable(r, 0.97f, () -> {
+                    setValue(RichText.FONT, font == 0 ? null : font);
+                    closeSheet();
+                });
+            }
+        });
+    }
+
+    private static int paperIndex(int[] setup) {
+        int w = Math.min(setup[0], setup[1]), h = Math.max(setup[0], setup[1]);
+        for (int i = 0; i < PAPERS.length; i++) {
+            if (Math.abs(PAPERS[i][0] - w) <= 30 && Math.abs(PAPERS[i][1] - h) <= 30) return i;
+        }
+        return -1;
+    }
+
+    private static String paperName(int[] setup) {
+        int i = paperIndex(setup);
+        String name = i < 0 ? String.format(java.util.Locale.ROOT, "%.2f\" × %.2f\"", setup[0] / 1440f, setup[1] / 1440f)
+                : PAPER_NAMES[i].substring(0, PAPER_NAMES[i].indexOf(' '));
+        return name + (setup[0] > setup[1] ? ", landscape" : "");
+    }
+
+    private int marginIndex() {
+        boolean landscape = pageSetup[0] > pageSetup[1];
+        for (int i = 0; i < MARGINS.length; i++) {
+            int[] m = MARGINS[i];
+            // Wide and moderate margins are on the long sides' neighbours, so they turn with the page.
+            int[] want = landscape ? new int[] {m[1], m[0], m[3], m[2]} : m;
+            if (want[0] == pageSetup[2] && want[1] == pageSetup[3] && want[2] == pageSetup[4] && want[3] == pageSetup[5]) return i;
+        }
+        return -1;
+    }
+
+    private Page pageSetupPage() {
+        return new Page("PAGE SETUP", list -> {
+            boolean landscape = pageSetup[0] > pageSetup[1];
+            row(list, "Paper size", paperName(pageSetup).replace(", landscape", ""), () -> push(new Page("PAPER SIZE", l -> {
+                int now = paperIndex(pageSetup);
+                for (int i = 0; i < PAPERS.length; i++) {
+                    final int[] size = PAPERS[i];
+                    choice(l, PAPER_NAMES[i], now == i, () -> {
+                        int[] next = pageSetup.clone();
+                        next[0] = landscape ? size[1] : size[0];
+                        next[1] = landscape ? size[0] : size[1];
+                        changePage(next);
+                    });
+                }
+            })));
+            row(list, "Orientation", landscape ? "Landscape" : "Portrait", () -> push(new Page("ORIENTATION", l -> {
+                for (int o = 0; o < 2; o++) {
+                    final boolean wide = o == 1;
+                    choice(l, wide ? "Landscape" : "Portrait", wide == landscape, () -> {
+                        if (wide == landscape) return;
+                        // Turning the page turns its margins with it.
+                        changePage(new int[] {pageSetup[1], pageSetup[0], pageSetup[5], pageSetup[2], pageSetup[3], pageSetup[4]});
+                    });
+                }
+            })));
+            int m = marginIndex();
+            row(list, "Margins", m < 0 ? "Custom" : MARGIN_NAMES[m].substring(0, MARGIN_NAMES[m].indexOf(' ')), () -> push(new Page("MARGINS", l -> {
+                for (int i = 0; i < MARGINS.length; i++) {
+                    final int[] mm = MARGINS[i];
+                    choice(l, MARGIN_NAMES[i], marginIndex() == i, () -> {
+                        boolean turn = pageSetup[0] > pageSetup[1];
+                        int[] next = pageSetup.clone();
+                        int[] sides = turn ? new int[] {mm[1], mm[0], mm[3], mm[2]} : mm;
+                        System.arraycopy(sides, 0, next, 2, 4);
+                        changePage(next);
+                    });
+                }
+            })));
+            row(list, "Zoom", ZOOM_NAMES[prefs.getInt("zoom", 1)], () -> push(new Page("ZOOM", l -> {
+                for (int i = 0; i < ZOOMS.length; i++) {
+                    final int z = i;
+                    choice(l, ZOOM_NAMES[i], prefs.getInt("zoom", 1) == i, () -> {
+                        prefs.edit().putInt("zoom", z).apply();
+                        changePage(pageSetup);
+                    });
+                }
+            })));
+            action(list, "Use for new documents", () -> {
+                StringBuilder b = new StringBuilder();
+                for (int i = 0; i < 6; i++) b.append(i > 0 ? "," : "").append(pageSetup[i]);
+                prefs.edit().putString("defaultPage", b.toString()).apply();
+                show("New documents will use " + paperName(pageSetup));
+                closeSheet();
+            });
+        });
+    }
+
+    private void pageBreak() {
+        edit(() -> editor.setSelection(RichText.insertBlock(editor.getText(), selEnd(), new RichText.PageBreakSpan())));
+    }
+
+    private void pickImage() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        startActivityForResult(i, IMAGE);
+    }
+
+    /** Decodes the picked image (turned upright, at most 2000 pixels across) and puts it at the caret. */
+    private void insertImage(Uri uri) {
+        final int at = selEnd();
+        worker.execute(() -> {
+            try {
+                Bitmap b;
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder.createSource(getContentResolver(), uri);
+                    b = android.graphics.ImageDecoder.decodeBitmap(src, (decoder, info, source) -> {
+                        int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                        float f = Math.min(1f, 2000f / Math.max(w, h));
+                        decoder.setTargetSize(Math.max(1, Math.round(w * f)), Math.max(1, Math.round(h * f)));
+                        decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                    });
+                } else {
+                    try (InputStream in = getContentResolver().openInputStream(uri)) { b = android.graphics.BitmapFactory.decodeStream(in); }
+                }
+                if (b == null) throw new java.io.IOException("not an image");
+                boolean png = b.hasAlpha();
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                b.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 90, bytes);
+                RichText.Picture picture = new RichText.Picture(bytes.toByteArray(), png ? "png" : "jpeg", b);
+                // Docs inserts at 96 pixels per inch, no wider than the page.
+                float w = b.getWidth() * 0.75f, h = b.getHeight() * 0.75f;
+                handler.post(() -> edit(() -> {
+                    Editable e = editor.getText();
+                    int caret = RichText.insertBlock(e, Math.min(at, e.length()), new RichText.PictureSpan(picture, w, h, RichText.pxPerPt));
+                    RichText.fitBlocks(e, RichText.pxPerPt, contentWidth(), contentHeight());
+                    editor.setSelection(caret);
+                }));
+            } catch (Exception | OutOfMemoryError e) {
+                handler.post(() -> show("Could not add this image: " + e.getMessage()));
+            }
+        });
+    }
+
+    private Page imagePage(RichText.PictureSpan picked) {
+        final RichText.PictureSpan[] span = {picked};
+        return new Page("IMAGE", list -> {
+            String[] sizes = {"Small", "Medium", "Large", "Full width"};
+            float[] fractions = {0.25f, 0.5f, 0.75f, 1f};
+            for (int i = 0; i < sizes.length; i++) {
+                final float f = fractions[i];
+                action(list, sizes[i], () -> {
+                    RichText.PictureSpan p = span[0];
+                    float w = contentWidth() * f / RichText.pxPerPt;
+                    RichText.PictureSpan next = new RichText.PictureSpan(p.picture, w, p.heightPt * w / p.widthPt, RichText.pxPerPt);
+                    edit(() -> {
+                        RichText.replace(editor.getText(), p, next);
+                        RichText.fitBlocks(editor.getText(), RichText.pxPerPt, contentWidth(), contentHeight());
+                    });
+                    closeSheet();
+                });
+            }
+            int ps = RichText.paragraph(editor.getText(), Math.max(0, editor.getText().getSpanStart(span[0])))[0];
+            int now = RichText.alignAt(editor.getText(), ps);
+            String[] aligns = {"Left", "Centre", "Right"};
+            row(list, "Position", aligns[now], () -> push(new Page("POSITION", l -> {
+                for (int a = 0; a < 3; a++) {
+                    final int align = a;
+                    choice(l, aligns[a], now == a, () -> edit(() -> RichText.setAlign(editor.getText(), ps, align)));
+                }
+            })));
+            danger(list, "Delete image", () -> {
+                deleteObject(span[0]);
+                closeSheet();
+            });
+        });
+    }
+
+    /** Removes an image or table with its line. */
+    private void deleteObject(Object span) {
+        Editable e = editor.getText();
+        int a = e.getSpanStart(span);
+        if (a < 0) return;
+        int b = a + 1 < e.length() && e.charAt(a + 1) == '\n' ? a + 2 : a + 1;
+        edit(() -> {
+            e.delete(a, b);
+            RichText.normalize(e);
+            editor.setSelection(Math.min(a, e.length()));
+        });
+    }
+
+    /** Docs' grid: drag across to choose the number of rows and columns. */
+    private Page insertTablePage() {
+        return new Page("INSERT TABLE", list -> {
+            TextView size = label("1 × 1", Ui.WHITE);
+            size.setGravity(Gravity.CENTER);
+            size.setTextSize(18);
+            list.addView(size, new LinearLayout.LayoutParams(-1, Ui.dp(40)));
+            final int max = 8;
+            final int[] pick = {1, 1};
+            View grid = new View(this) {
+                final Paint on = new Paint(Paint.ANTI_ALIAS_FLAG), off = new Paint(Paint.ANTI_ALIAS_FLAG);
+                {
+                    on.setColor(Ui.RED);
+                    off.setColor(0x40FFFFFF);
+                }
+                @Override
+                protected void onDraw(Canvas c) {
+                    float cell = getWidth() / (float) max;
+                    for (int r = 0; r < max; r++) {
+                        for (int col = 0; col < max; col++) {
+                            boolean in = r < pick[0] && col < pick[1];
+                            c.drawRoundRect(col * cell + cell * 0.12f, r * cell + cell * 0.12f, (col + 1) * cell - cell * 0.12f,
+                                    (r + 1) * cell - cell * 0.12f, cell * 0.18f, cell * 0.18f, in ? on : off);
+                        }
+                    }
+                }
+            };
+            grid.setOnTouchListener((v, e) -> {
+                float cell = v.getWidth() / (float) max;
+                pick[1] = Math.max(1, Math.min(max, (int) (e.getX() / cell) + 1));
+                pick[0] = Math.max(1, Math.min(max, (int) (e.getY() / cell) + 1));
+                size.setText(pick[0] + " × " + pick[1]);
+                v.invalidate();
+                if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    String[][] cells = new String[pick[0]][pick[1]];
+                    for (String[] r : cells) Arrays.fill(r, "");
+                    RichText.TableSpan t = new RichText.TableSpan(cells, RichText.equalColumns(pick[1]), contentWidth(), RichText.pxPerPt);
+                    edit(() -> editor.setSelection(RichText.insertBlock(editor.getText(), selEnd(), t)));
+                    push(tablePage(t));
+                }
+                return true;
+            });
+            int side = Ui.dp(320);
+            LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(side, side);
+            gp.gravity = Gravity.CENTER_HORIZONTAL;
+            gp.topMargin = Ui.dp(8);
+            gp.bottomMargin = Ui.dp(8);
+            list.addView(grid, gp);
+        });
+    }
+
+    /** Edits a table's cells in a grid; changes show on the page as you type. */
+    private Page tablePage(RichText.TableSpan picked) {
+        final RichText.TableSpan[] span = {picked};
+        return new Page("TABLE", list -> {
+            RichText.TableSpan t = span[0];
+            LinearLayout grid = new LinearLayout(this);
+            grid.setOrientation(LinearLayout.VERTICAL);
+            grid.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(12));
+            for (int r = 0; r < t.rows(); r++) {
+                LinearLayout row = new LinearLayout(this);
+                for (int c = 0; c < t.columns(); c++) {
+                    final int rr = r, cc = c;
+                    EditText cell = new EditText(this);
+                    cell.setText(t.cells[r][c]);
+                    cell.setTextColor(Ui.WHITE);
+                    cell.setTextSize(15);
+                    cell.setHint("…");
+                    cell.setHintTextColor(0x40FFFFFF);
+                    cell.setMaxLines(4);
+                    cell.setBackground(new Ui.Glass(Ui.dp(10), 0x14FFFFFF));
+                    cell.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
+                    cell.addTextChangedListener(new TextWatcher() {
+                        public void beforeTextChanged(CharSequence s, int a, int b, int n) { }
+                        public void onTextChanged(CharSequence s, int a, int b, int n) { }
+                        public void afterTextChanged(Editable e) {
+                            RichText.TableSpan now = span[0];
+                            String[][] cells = new String[now.rows()][];
+                            for (int i = 0; i < cells.length; i++) cells[i] = now.cells[i].clone();
+                            cells[rr][cc] = e.toString();
+                            RichText.TableSpan next = now.with(cells, now.cols);
+                            edit(() -> RichText.replace(editor.getText(), now, next));
+                            span[0] = next;
+                        }
+                    });
+                    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(150), -2);
+                    cp.setMargins(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
+                    row.addView(cell, cp);
+                }
+                grid.addView(row);
+            }
+            HorizontalScrollView across = new HorizontalScrollView(this);
+            across.setHorizontalScrollBarEnabled(false);
+            across.addView(grid);
+            list.addView(across);
+            action(list, "Add row", () -> reshape(span, 1, 0));
+            action(list, "Add column", () -> reshape(span, 0, 1));
+            if (t.rows() > 1) action(list, "Remove last row", () -> reshape(span, -1, 0));
+            if (t.columns() > 1) action(list, "Remove last column", () -> reshape(span, 0, -1));
+            danger(list, "Delete table", () -> {
+                deleteObject(span[0]);
+                closeSheet();
+            });
+        });
+    }
+
+    private void reshape(RichText.TableSpan[] span, int addRows, int addCols) {
+        RichText.TableSpan t = span[0];
+        int rows = t.rows() + addRows, cols = t.columns() + addCols;
+        String[][] cells = new String[rows][cols];
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) cells[r][c] = r < t.rows() && c < t.columns() ? t.cells[r][c] : "";
+        }
+        float[] widths = new float[cols];
+        if (addCols == 0) widths = t.cols.clone();
+        else {
+            // Keep the existing proportions and give a new column an even share.
+            float share = addCols > 0 ? 1f / cols : 0;
+            float rest = 0;
+            for (int c = 0; c < Math.min(cols, t.columns()); c++) rest += t.cols[c];
+            for (int c = 0; c < cols; c++) widths[c] = c < t.columns() ? t.cols[c] / rest * (1 - share * Math.max(0, addCols)) : share;
+        }
+        RichText.TableSpan next = t.with(cells, widths);
+        edit(() -> RichText.replace(editor.getText(), t, next));
+        span[0] = next;
+        refreshSheet();
+    }
+
     private Page settings() {
         return new Page("DOCUMENT", list -> {
             row(list, "Save as", "", () -> push(savePage()));
             action(list, "Open", () -> confirmThen(this::openFile));
             action(list, "New document", () -> confirmThen(this::newDocument));
-            toggle(list, "Paper page on tablet", prefs.getBoolean("paperTablet", false), on -> {
-                prefs.edit().putBoolean("paperTablet", on).apply();
-                applyPageStyle();
-            });
-            toggle(list, "Paper page on monitor", prefs.getBoolean("paper", false), on -> {
-                prefs.edit().putBoolean("paper", on).apply();
-                if (StageService.showing(WriteActivity.class)) stage();
-            });
+            row(list, "Page setup", paperName(pageSetup), () -> push(pageSetupPage()));
             row(list, "Text size on monitor", new String[] {"Small", "Medium", "Large"}[prefs.getInt("size", 1)],
                     () -> push(new Page("MONITOR TEXT", l -> {
                         String[] names = {"Small", "Medium", "Large"};
@@ -1298,6 +1890,8 @@ public class WriteActivity extends GlassActivity {
 
     @Override
     protected boolean onKey(KeyEvent e) {
+        // Keys typed into a table cell or a sheet are not for the page.
+        if (getCurrentFocus() instanceof EditText && getCurrentFocus() != editor) return false;
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         Editable text = editor.getText();
@@ -1345,6 +1939,7 @@ public class WriteActivity extends GlassActivity {
                 case KeyEvent.KEYCODE_RIGHT_BRACKET: action = () -> indent(1); break;
                 case KeyEvent.KEYCODE_LEFT_BRACKET: action = () -> indent(-1); break;
                 case KeyEvent.KEYCODE_BACKSLASH: action = this::clearFormatting; break;
+                case KeyEvent.KEYCODE_ENTER: action = this::pageBreak; break;
                 default: break;
             }
         } else if (ctrl) {

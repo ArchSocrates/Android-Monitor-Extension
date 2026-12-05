@@ -15,7 +15,8 @@ final class GlyphIcon extends View {
             STOP = 7, BACK = 8, NEXT = 9, CHECK = 10, PREV_PAGE = 11, NEXT_PAGE = 12, PHOTO = 13, DOC = 14,
             WRITE = 15, PEN = 16, HIGHLIGHT = 17, UNDO = 18, REDO = 19, SAVE = 20, BULLETS = 21, NUMBERS = 22,
             CLEAR = 23, TEXT = 24, ALIGN_LEFT = 25, ALIGN_CENTER = 26, ALIGN_RIGHT = 27, CHECKLIST = 28,
-            INDENT = 29, OUTDENT = 30, CLEAR_FORMAT = 31, KEYBOARD = 32, OUTLINE = 33, MONITOR = 34;
+            INDENT = 29, OUTDENT = 30, CLEAR_FORMAT = 31, KEYBOARD = 32, OUTLINE = 33, MONITOR = 34,
+            TABLE = 35, PAGE_BREAK = 36;
     static final int DECO_NONE = 0, DECO_UNDERLINE = 1, DECO_STRIKE = 2, DECO_BAR = 3;
     private String text = "";
     private int deco;
@@ -300,6 +301,21 @@ final class GlyphIcon extends View {
                 }
                 break;
             }
+            case TABLE:
+                for (int i = 0; i < 5; i++) {
+                    for (int j = 0; j < 5; j++) {
+                        if (i % 2 == 0 || j % 2 == 0) c.drawCircle(cx + (i - 2) * 0.19f * s, cy + (j - 2) * 0.19f * s, dot(s), dotsOn);
+                    }
+                }
+                break;
+            case PAGE_BREAK:
+                for (int side = -1; side <= 1; side += 2) {
+                    for (int i = 0; i < 4; i++) c.drawCircle(cx + (i - 1.5f) * 0.2f * s, cy + side * 0.22f * s, dot(s), dotsOn);
+                    c.drawCircle(cx - 0.3f * s, cy + side * 0.4f * s, dot(s), dotsOn);
+                    c.drawCircle(cx + 0.3f * s, cy + side * 0.4f * s, dot(s), dotsOn);
+                    c.drawCircle(cx + side * 0.1f * s, cy, dot(s) * 0.7f, dotsOn);
+                }
+                break;
             case MONITOR:
                 frame(c, s, cx, cy - 0.1f * s, 6, 4, 0.19f);
                 c.drawCircle(cx, cy + 0.32f * s, dot(s), dotsOn);
