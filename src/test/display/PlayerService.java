@@ -46,6 +46,8 @@ public class PlayerService extends Service {
     int videoWidth, videoHeight;
     float speed = 1;
     boolean looping;
+    static final String[] FITS = {"Fit (whole picture)", "Fill (crop edges)", "Stretch"};
+    int screenFit;
     Subtitles subtitles;
     int subtitleSize = 5; // text height as a percentage of the monitor height
     private TextView caption;
@@ -99,6 +101,11 @@ public class PlayerService extends Service {
         if (player != null) player.setLooping(value);
     }
 
+    void setScreenFit(int value) {
+        screenFit = value;
+        fit();
+    }
+
     void setSubtitleSize(int percent) {
         subtitleSize = percent;
         sizeCaption();
@@ -112,9 +119,11 @@ public class PlayerService extends Service {
 
     private void fit() {
         if (frame == null || videoWidth == 0 || videoHeight == 0 || frame.getWidth() == 0) return;
-        float scale = Math.min((float) frame.getWidth() / videoWidth, (float) frame.getHeight() / videoHeight);
-        int w = Math.round(videoWidth * scale);
-        int h = Math.round(videoHeight * scale);
+        float across = (float) frame.getWidth() / videoWidth;
+        float down = (float) frame.getHeight() / videoHeight;
+        float scale = screenFit == 1 ? Math.max(across, down) : Math.min(across, down);
+        int w = screenFit == 2 ? frame.getWidth() : Math.round(videoWidth * scale);
+        int h = screenFit == 2 ? frame.getHeight() : Math.round(videoHeight * scale);
         if (surface.getLayoutParams().width != w || surface.getLayoutParams().height != h) {
             surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
         }
@@ -227,9 +236,25 @@ public class PlayerService extends Service {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.OPAQUE);
         params.preferredDisplayModeId = best.getModeId();
+        // Cover the whole monitor. By default the window is kept clear of system bars,
+        // which can push the picture off centre.
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowManager.LayoutParams.class.getMethod("setFitInsetsTypes", int.class).invoke(params, 0);
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            // 1 = also draw into display cutout areas.
+            WindowManager.LayoutParams.class.getField("layoutInDisplayCutoutMode").setInt(params, 1);
+        }
+        root.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
 
         final MediaPlayer p = new MediaPlayer();
         player = p;

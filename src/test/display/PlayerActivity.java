@@ -48,8 +48,8 @@ public class PlayerActivity extends Activity {
     private boolean previewFailed;
     private Uri previewVideo;
     private Uri currentVideo;
-    /** null means automatic: on up to 1080p, off above it. */
-    private Boolean previewWanted;
+    /** Off by default: it is a second decoder and drifts out of step. */
+    private boolean previewWanted;
     private float previewSpeed = 1;
     private long lastSync;
     private boolean dragging;
@@ -281,13 +281,17 @@ public class PlayerActivity extends Activity {
                 "Playback speed: " + s.speed + "x",
                 "Subtitle size",
                 "Loop: " + (s.looping ? "on" : "off"),
-                "Tablet preview: " + (previewOn(s) ? "on" : "off")
+                "Tablet preview: " + (previewOn(s) ? "on" : "off"),
+                "Screen fit: " + PlayerService.FITS[s.screenFit]
         }, new Choice() {
             public void chosen(int i) {
                 if (i == 0) modeMenu(s);
                 else if (i == 1) speedMenu(s);
                 else if (i == 2) sizeMenu(s);
                 else if (i == 3) s.setLooping(!s.looping);
+                else if (i == 5) menu("Screen fit", PlayerService.FITS, new Choice() {
+                    public void chosen(int fit) { s.setScreenFit(fit); }
+                });
                 else {
                     previewWanted = !previewOn(s);
                     previewFailed = false;
@@ -345,8 +349,7 @@ public class PlayerActivity extends Activity {
     }
 
     private boolean previewOn(PlayerService s) {
-        return previewWanted != null ? previewWanted
-                : (long) s.videoWidth * s.videoHeight <= 1920L * 1088;
+        return previewWanted;
     }
 
     private void refresh() {
@@ -367,7 +370,6 @@ public class PlayerActivity extends Activity {
         if (!s.video.equals(currentVideo)) {
             currentVideo = s.video;
             previewFailed = false;
-            previewWanted = null;
             releasePreview();
             showControls();
         }
@@ -383,7 +385,7 @@ public class PlayerActivity extends Activity {
         if (!previewOn(s) || previewFailed) {
             releasePreview();
             message.setText(previewFailed ? "Preview unavailable for this video"
-                    : "Preview off to reduce lag. Turn it on in Settings.");
+                    : "Playing on the monitor");
             return;
         }
         message.setText("");
