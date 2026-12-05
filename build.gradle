@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+android {
+    namespace 'test.display'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'test.display'
+        minSdk 26
+        // 34 would also require a foreground service type.
+        targetSdk 33
+        // versionCode and versionName come from AndroidManifest.xml.
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+        }
+    }
+    signingConfigs {
+        release {
+            storeFile file('key.jks')
+            storePassword 'android'
+            keyAlias 'k'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        release { signingConfig signingConfigs.release }
+    }
+    lint { checkReleaseBuilds false }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'org.videolan.android:libvlc-all:3.6.0'
+}

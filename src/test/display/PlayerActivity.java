@@ -5,19 +5,15 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
-import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Display;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -25,10 +21,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
+import org.videolan.libvlc.MediaPlayer;
 
-/** Tablet-side remote: full-screen preview with controls laid over it. */
+/** Tablet-side remote for the video on the monitor. */
 public class PlayerActivity extends Activity {
     private static final int PICK_VIDEO = 1;
     private static final int PICK_SUBTITLES = 2;
@@ -36,22 +31,12 @@ public class PlayerActivity extends Activity {
 
     private FrameLayout stage;
     private FrameLayout controls;
-    private SurfaceView surface;
-    private SurfaceHolder holder;
     private TextView message;
     private TextView info;
     private TextView time;
     private TextView toggle;
     private SeekBar bar;
-    private MediaPlayer preview;
-    private boolean previewReady;
-    private boolean previewFailed;
-    private Uri previewVideo;
     private Uri currentVideo;
-    /** Off by default: it is a second decoder and drifts out of step. */
-    private boolean previewWanted;
-    private float previewSpeed = 1;
-    private long lastSync;
     private boolean dragging;
 
     private final Handler ticker = new Handler();
@@ -73,14 +58,6 @@ public class PlayerActivity extends Activity {
         super.onCreate(state);
         stage = new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
-        surface = new SurfaceView(this);
-        stage.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-        surface.getHolder().addCallback(new SurfaceHolder.Callback() {
-            public void surfaceCreated(SurfaceHolder h) { holder = h; }
-            public void surfaceChanged(SurfaceHolder h, int format, int w, int height) { }
-            public void surfaceDestroyed(SurfaceHolder h) { holder = null; releasePreview(); }
-        });
-
         message = label("", 18);
         stage.addView(message, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
         message.setPadding(32, 200, 32, 0);
@@ -118,7 +95,6 @@ public class PlayerActivity extends Activity {
         control(top, "CC", 18, new Runnable() { public void run() { subtitleMenu(); } });
         control(top, "Settings", 18, new Runnable() { public void run() { settingsMenu(); } });
         control(top, "Stop", 18, new Runnable() { public void run() {
-            releasePreview();
             stopService(new Intent(PlayerActivity.this, PlayerService.class));
         } });
         controls.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
@@ -210,7 +186,6 @@ public class PlayerActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         if (result != RESULT_OK || data == null) return;
         if (request == PICK_VIDEO) {
-            releasePreview();
             Intent i = new Intent(this, PlayerService.class);
             i.setData(data.getData());
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -223,27 +198,28 @@ public class PlayerActivity extends Activity {
     private void loadSubtitles(Uri file) {
         if (PlayerService.running == null) return;
         try {
-            InputStream in = getContentResolver().openInputStream(file);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            try {
-                byte[] buffer = new byte[8192];
-                for (int n; (n = in.read(buffer)) > 0; ) {
-                    out.write(buffer, 0, n);
-                    if (out.size() > 5000000) throw new IllegalStateException("File is too large");
-                }
-            } finally {
-                in.close();
-            }
-            Subtitles parsed = Subtitles.parse(out.toString("UTF-8"));
-            if (parsed.size() == 0) {
-                toast("No subtitles found. Pick an .srt or .vtt file.");
-                return;
-            }
-            PlayerService.running.subtitles = parsed;
-            toast("Subtitles on (shown on the monitor)");
+            PlayerService.running.addSubtitles(file);
+            toast("Subtitles added");
         } catch (Exception e) {
-            toast("Could not read subtitles: " + e.getMessage());
+            toast("Could not load subtitles: " + e.getMessage());
         }
+    }
+
+    private void trackMenu(String title, final MediaPlayer.TrackDescription[] tracks, final boolean audio,
+            final boolean offerFile) {
+        int count = tracks == null ? 0 : tracks.length;
+        final String[] names = new String[count + (offerFile ? 1 : 0)];
+        for (int i = 0; i < count; i++) names[i] = tracks[i].name;
+        if (offerFile) names[count] = "Load subtitle file (.srt, .vtt)";
+        if (names.length == 0) { toast("No tracks found"); return; }
+        menu(title, names, new Choice() {
+            public void chosen(int i) {
+                PlayerService s = PlayerService.running;
+                if (offerFile && i == names.length - 1) pick("*/*", PICK_SUBTITLES);
+                else if (s != null && audio) s.setAudioTrack(tracks[i].id);
+                else if (s != null) s.setSubtitleTrack(tracks[i].id);
+            }
+        });
     }
 
     private interface Choice { void chosen(int index); }
@@ -264,13 +240,8 @@ public class PlayerActivity extends Activity {
     }
 
     private void subtitleMenu() {
-        if (service() == null) return;
-        menu("Subtitles", new String[] {"Load subtitle file (.srt, .vtt)", "Off"}, new Choice() {
-            public void chosen(int i) {
-                if (i == 0) pick("*/*", PICK_SUBTITLES);
-                else if (PlayerService.running != null) PlayerService.running.subtitles = null;
-            }
-        });
+        PlayerService s = service();
+        if (s != null) trackMenu("Subtitles", s.subtitleTracks(), false, true);
     }
 
     private void settingsMenu() {
@@ -279,24 +250,18 @@ public class PlayerActivity extends Activity {
         menu("Settings", new String[] {
                 "Monitor resolution and refresh rate",
                 "Playback speed: " + s.speed + "x",
-                "Subtitle size",
-                "Loop: " + (s.looping ? "on" : "off"),
-                "Tablet preview: " + (previewOn(s) ? "on" : "off"),
-                "Screen fit: " + PlayerService.FITS[s.screenFit]
+                "Screen fit: " + PlayerService.FITS[s.screenFit],
+                "Audio track",
+                "Loop: " + (s.looping ? "on" : "off")
         }, new Choice() {
             public void chosen(int i) {
                 if (i == 0) modeMenu(s);
                 else if (i == 1) speedMenu(s);
-                else if (i == 2) sizeMenu(s);
-                else if (i == 3) s.setLooping(!s.looping);
-                else if (i == 5) menu("Screen fit", PlayerService.FITS, new Choice() {
+                else if (i == 2) menu("Screen fit", PlayerService.FITS, new Choice() {
                     public void chosen(int fit) { s.setScreenFit(fit); }
                 });
-                else {
-                    previewWanted = !previewOn(s);
-                    previewFailed = false;
-                    if (!previewWanted) releasePreview();
-                }
+                else if (i == 3) trackMenu("Audio track", s.audioTracks(), true, false);
+                else s.setLooping(!s.looping);
             }
         });
     }
@@ -324,13 +289,6 @@ public class PlayerActivity extends Activity {
         });
     }
 
-    private void sizeMenu(final PlayerService s) {
-        final int[] sizes = {4, 5, 7};
-        menu("Subtitle size", new String[] {"Small", "Medium", "Large"}, new Choice() {
-            public void chosen(int i) { s.setSubtitleSize(sizes[i]); }
-        });
-    }
-
     private void skip(int amount) {
         if (PlayerService.running != null) jump(PlayerService.running.position() + amount);
     }
@@ -338,8 +296,6 @@ public class PlayerActivity extends Activity {
     private void jump(int position) {
         if (PlayerService.running == null) return;
         PlayerService.running.seekTo(position);
-        if (previewReady) PlayerService.seek(preview, Math.max(0, position));
-        lastSync = SystemClock.elapsedRealtime();
     }
 
     private static String clock(int ms) {
@@ -348,15 +304,10 @@ public class PlayerActivity extends Activity {
                 : String.format("%d:%02d", s / 60, s % 60);
     }
 
-    private boolean previewOn(PlayerService s) {
-        return previewWanted;
-    }
-
     private void refresh() {
         PlayerService s = PlayerService.running;
         if (s == null || !s.ready) {
             if (s == null) {
-                releasePreview();
                 currentVideo = null;
                 info.setText("");
                 message.setText("Tap Open to choose a video");
@@ -369,8 +320,6 @@ public class PlayerActivity extends Activity {
         }
         if (!s.video.equals(currentVideo)) {
             currentVideo = s.video;
-            previewFailed = false;
-            releasePreview();
             showControls();
         }
         int position = s.position();
@@ -381,75 +330,7 @@ public class PlayerActivity extends Activity {
         }
         toggle.setText(s.isPlaying() ? "❚❚" : "▶");
         info.setText(s.info());
-
-        if (!previewOn(s) || previewFailed) {
-            releasePreview();
-            message.setText(previewFailed ? "Preview unavailable for this video"
-                    : "Playing on the monitor");
-            return;
-        }
-        message.setText("");
-        if (preview == null) {
-            if (holder != null) startPreview(s.video);
-            return;
-        }
-        if (!previewReady) return;
-        if (s.isPlaying() && !preview.isPlaying()) preview.start();
-        if (s.isPlaying() && previewSpeed != s.speed) {
-            try {
-                preview.setPlaybackParams(preview.getPlaybackParams().setSpeed(s.speed));
-            } catch (RuntimeException ignored) { }
-            previewSpeed = s.speed;
-        }
-        if (!s.isPlaying() && preview.isPlaying()) preview.pause();
-        long now = SystemClock.elapsedRealtime();
-        if (Math.abs(preview.getCurrentPosition() - position) > 700 && now - lastSync > 2500) {
-            PlayerService.seek(preview, position);
-            lastSync = now;
-        }
-    }
-
-    private void startPreview(Uri video) {
-        try {
-            surface.setVisibility(View.VISIBLE);
-            previewVideo = video;
-            previewSpeed = 1;
-            preview = new MediaPlayer();
-            preview.setDataSource(this, video);
-            preview.setDisplay(holder);
-            preview.setVolume(0, 0);
-            preview.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-                public void onPrepared(MediaPlayer mp) {
-                    previewReady = true;
-                    int w = mp.getVideoWidth();
-                    int h = mp.getVideoHeight();
-                    if (w > 0 && h > 0) {
-                        float scale = Math.min((float) stage.getWidth() / w, (float) stage.getHeight() / h);
-                        surface.setLayoutParams(new FrameLayout.LayoutParams(
-                                Math.round(w * scale), Math.round(h * scale), Gravity.CENTER));
-                    }
-                    // Starting and seeking shows a frame even while the monitor is paused.
-                    mp.start();
-                    if (PlayerService.running != null) PlayerService.seek(mp, PlayerService.running.position());
-                }
-            });
-            preview.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                public boolean onError(MediaPlayer mp, int what, int extra) {
-                    previewFailed = true;
-                    releasePreview();
-                    return true;
-                }
-            });
-            preview.prepareAsync();
-        } catch (Exception e) {
-            previewFailed = true;
-            releasePreview();
-        }
-    }
-
-    private void releasePreview() {
-        previewReady = false;
-        if (preview != null) { preview.release(); preview = null; }
+        message.setText("Playing on the monitor");
     }
 
     @Override
@@ -472,7 +353,6 @@ public class PlayerActivity extends Activity {
     protected void onPause() {
         ticker.removeCallbacks(tick);
         ticker.removeCallbacks(hide);
-        releasePreview();
         super.onPause();
     }
 }

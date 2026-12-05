@@ -8,13 +8,12 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
-import android.media.AudioManager;
-import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.view.Display;
 import android.view.Gravity;
@@ -22,8 +21,19 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 import android.widget.Toast;
+
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.MediaPlayer;
+import org.videolan.libvlc.interfaces.IMedia;
+import org.videolan.libvlc.interfaces.IVLCVout;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
 
 /** Plays a video in an overlay window on the monitor, so it survives leaving the app. */
 public class PlayerService extends Service {
@@ -36,34 +46,32 @@ public class PlayerService extends Service {
 
     Uri video;
     boolean ready;
+    private LibVLC vlc;
     private MediaPlayer player;
+    private ParcelFileDescriptor file;
+    private PowerManager.WakeLock wake;
+    private boolean ended;
     private WindowManager windows;
+    private WindowManager.LayoutParams params;
     private FrameLayout frame;
+    private SurfaceView surface;
+    private SurfaceView subtitleSurface;
     private DisplayManager displays;
     private DisplayManager.DisplayListener listener;
     private int displayId;
+    private final Handler main = new Handler();
 
     int videoWidth, videoHeight;
     float speed = 1;
     boolean looping;
     static final String[] FITS = {"Fit (whole picture)", "Fill (crop edges)", "Stretch"};
     int screenFit;
-    Subtitles subtitles;
-    int subtitleSize = 5; // text height as a percentage of the monitor height
-    private TextView caption;
-    private SurfaceView surface;
-    private WindowManager.LayoutParams params;
-    private final Handler captions = new Handler();
-    private final Runnable captionTick = new Runnable() {
-        public void run() {
-            if (caption != null) {
-                String text = ready && subtitles != null ? subtitles.at(player.getCurrentPosition()) : "";
-                if (!text.contentEquals(caption.getText())) caption.setText(text);
-                caption.setVisibility(text.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
-            }
-            captions.postDelayed(this, 100);
-        }
-    };
+
+    static Display monitor(Context c) {
+        DisplayManager dm = (DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE);
+        Display[] list = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+        return list.length > 0 ? list[0] : null;
+    }
 
     Display display() { return displays == null ? null : displays.getDisplay(displayId); }
 
@@ -77,6 +85,26 @@ public class PlayerService extends Service {
         return "Video " + videoWidth + " x " + videoHeight + "  |  Monitor " + describe(d.getMode());
     }
 
+    boolean isPlaying() { return ready && player.isPlaying(); }
+    int position() { return ready ? (int) Math.max(0, player.getTime()) : 0; }
+    int duration() { return ready ? (int) Math.max(0, player.getLength()) : 0; }
+
+    void toggle() {
+        if (!ready) return;
+        if (player.isPlaying()) {
+            player.pause();
+        } else {
+            // A finished video has to be stopped before it can start again.
+            if (ended) player.stop();
+            ended = false;
+            player.play();
+        }
+    }
+
+    void seekTo(int position) {
+        if (ready) player.setTime(Math.max(0, Math.min(position, duration())));
+    }
+
     void setMode(int modeId) {
         if (frame == null) return;
         params.preferredDisplayModeId = modeId;
@@ -85,40 +113,51 @@ public class PlayerService extends Service {
 
     void setSpeed(float value) {
         if (!ready) return;
-        boolean wasPlaying = player.isPlaying();
-        try {
-            player.setPlaybackParams(player.getPlaybackParams().setSpeed(value));
-            speed = value;
-            // Changing speed starts a paused player.
-            if (!wasPlaying) player.pause();
-        } catch (RuntimeException e) {
-            Toast.makeText(this, "This speed is not supported for this video", Toast.LENGTH_SHORT).show();
-        }
+        player.setRate(value);
+        speed = value;
     }
 
-    void setLooping(boolean value) {
-        looping = value;
-        if (player != null) player.setLooping(value);
-    }
+    void setLooping(boolean value) { looping = value; }
 
     void setScreenFit(int value) {
         screenFit = value;
         fit();
     }
 
-    void setSubtitleSize(int percent) {
-        subtitleSize = percent;
-        sizeCaption();
-    }
+    MediaPlayer.TrackDescription[] subtitleTracks() { return ready ? player.getSpuTracks() : null; }
+    MediaPlayer.TrackDescription[] audioTracks() { return ready ? player.getAudioTracks() : null; }
+    void setSubtitleTrack(int id) { if (ready) player.setSpuTrack(id); }
+    void setAudioTrack(int id) { if (ready) player.setAudioTrack(id); }
 
-    private void sizeCaption() {
-        if (caption != null && frame != null && frame.getHeight() > 0) {
-            caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, frame.getHeight() * subtitleSize / 100f);
+    /** VLC cannot open a picked file's content address for subtitles, so it gets a copy. */
+    void addSubtitles(Uri source) throws Exception {
+        if (!ready) return;
+        String extension = String.valueOf(source.getLastPathSegment()).toLowerCase().endsWith(".vtt") ? ".vtt" : ".srt";
+        File copy = new File(getCacheDir(), "subtitles" + extension);
+        InputStream in = getContentResolver().openInputStream(source);
+        try {
+            OutputStream out = new FileOutputStream(copy);
+            try {
+                byte[] buffer = new byte[8192];
+                long total = 0;
+                for (int n; (n = in.read(buffer)) > 0; ) {
+                    total += n;
+                    if (total > 5000000) throw new IllegalStateException("File is too large");
+                    out.write(buffer, 0, n);
+                }
+            } finally {
+                out.close();
+            }
+        } finally {
+            in.close();
+        }
+        if (!player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(copy), true)) {
+            throw new IllegalStateException("Not a subtitle file");
         }
     }
 
     private void fit() {
-        if (frame == null || videoWidth == 0 || videoHeight == 0 || frame.getWidth() == 0) return;
+        if (frame == null || player == null || videoWidth == 0 || videoHeight == 0 || frame.getWidth() == 0) return;
         float across = (float) frame.getWidth() / videoWidth;
         float down = (float) frame.getHeight() / videoHeight;
         float scale = screenFit == 1 ? Math.max(across, down) : Math.min(across, down);
@@ -126,37 +165,11 @@ public class PlayerService extends Service {
         int h = screenFit == 2 ? frame.getHeight() : Math.round(videoHeight * scale);
         if (surface.getLayoutParams().width != w || surface.getLayoutParams().height != h) {
             surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
+            subtitleSurface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
         }
-        sizeCaption();
-    }
-
-    static Display monitor(Context c) {
-        DisplayManager dm = (DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE);
-        Display[] list = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
-        return list.length > 0 ? list[0] : null;
-    }
-
-    /** Seeks to the exact position where the system supports it. */
-    static void seek(MediaPlayer p, int position) {
-        try {
-            MediaPlayer.class.getMethod("seekTo", long.class, int.class).invoke(p, (long) position, 3);
-        } catch (Exception e) {
-            p.seekTo(position);
-        }
-    }
-
-    boolean isPlaying() { return ready && player.isPlaying(); }
-    int position() { return ready ? player.getCurrentPosition() : 0; }
-    int duration() { return ready ? player.getDuration() : 0; }
-
-    void toggle() {
-        if (!ready) return;
-        if (player.isPlaying()) player.pause(); else player.start();
-        notifyState();
-    }
-
-    void seekTo(int position) {
-        if (ready) seek(player, Math.max(0, Math.min(position, player.getDuration())));
+        player.getVLCVout().setWindowSize(w, h);
+        player.setAspectRatio(w + ":" + h);
+        player.setScale(0);
     }
 
     @Override
@@ -172,7 +185,6 @@ public class PlayerService extends Service {
         } else {
             running = this;
             video = intent.getData();
-            subtitles = null;
             speed = 1;
             videoWidth = videoHeight = 0;
             try {
@@ -214,21 +226,15 @@ public class PlayerService extends Service {
         root.setBackgroundColor(Color.BLACK);
         surface = new SurfaceView(c);
         root.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-        caption = new TextView(c);
-        caption.setTextColor(Color.WHITE);
-        caption.setShadowLayer(6, 2, 2, Color.BLACK);
-        caption.setBackgroundColor(0x99000000);
-        caption.setGravity(Gravity.CENTER);
-        caption.setPadding(16, 4, 16, 4);
-        caption.setVisibility(android.view.View.GONE);
-        FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        bottom.bottomMargin = 48;
-        root.addView(caption, bottom);
+        subtitleSurface = new SurfaceView(c);
+        subtitleSurface.setZOrderMediaOverlay(true);
+        subtitleSurface.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        root.addView(subtitleSurface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         root.addOnLayoutChangeListener(new android.view.View.OnLayoutChangeListener() {
             public void onLayoutChange(android.view.View v, int l, int t, int r, int b,
                     int ol, int ot, int or, int ob) {
                 // Posted because the layout pass is still running here.
-                captions.post(new Runnable() { public void run() { fit(); } });
+                main.post(new Runnable() { public void run() { fit(); } });
             }
         });
         params = new WindowManager.LayoutParams(-1, -1, TYPE_APPLICATION_OVERLAY,
@@ -256,52 +262,9 @@ public class PlayerService extends Service {
                 | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
 
-        final MediaPlayer p = new MediaPlayer();
-        player = p;
-        p.setAudioStreamType(AudioManager.STREAM_MUSIC);
-        p.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
-        p.setDataSource(this, video);
-        p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-            public void onPrepared(MediaPlayer mp) {
-                videoWidth = mp.getVideoWidth();
-                videoHeight = mp.getVideoHeight();
-                fit();
-                ready = true;
-                mp.setLooping(looping);
-                mp.start();
-                notifyState();
-            }
-        });
-        p.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() {
-            public void onVideoSizeChanged(MediaPlayer mp, int w, int h) {
-                videoWidth = w;
-                videoHeight = h;
-                fit();
-            }
-        });
-        p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-            public void onCompletion(MediaPlayer mp) { notifyState(); }
-        });
-        p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-            public boolean onError(MediaPlayer mp, int what, int extra) {
-                fail("Could not play this video (error " + what + ", " + extra + ")");
-                return true;
-            }
-        });
-        surface.getHolder().addCallback(new SurfaceHolder.Callback() {
-            private boolean started;
-            public void surfaceCreated(SurfaceHolder holder) {
-                if (player != p) return;
-                p.setDisplay(holder);
-                if (!started) { started = true; p.prepareAsync(); }
-            }
-            public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) { }
-            public void surfaceDestroyed(SurfaceHolder holder) {
-                if (player == p) p.setDisplay(null);
-            }
-        });
         windows.addView(root, params);
         frame = root;
+        startPlayback();
 
         displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
         listener = new DisplayManager.DisplayListener() {
@@ -309,8 +272,78 @@ public class PlayerService extends Service {
             public void onDisplayChanged(int id) { }
             public void onDisplayRemoved(int id) { if (id == displayId) stopSelf(); }
         };
-        displays.registerDisplayListener(listener, new Handler());
-        captions.post(captionTick);
+        displays.registerDisplayListener(listener, main);
+    }
+
+    private void startPlayback() throws Exception {
+        ArrayList<String> options = new ArrayList<String>();
+        options.add("--audio-time-stretch");
+        vlc = new LibVLC(this, options);
+        player = new MediaPlayer(vlc);
+
+        IVLCVout out = player.getVLCVout();
+        out.setVideoView(surface);
+        out.setSubtitlesView(subtitleSurface);
+        out.attachViews(new IVLCVout.OnNewVideoLayoutListener() {
+            public void onNewVideoLayout(IVLCVout vout, int width, int height, int visibleWidth,
+                    int visibleHeight, int sarNum, int sarDen) {
+                if (visibleWidth <= 0 || visibleHeight <= 0) return;
+                videoWidth = sarNum > 0 && sarDen > 0
+                        ? (int) ((long) visibleWidth * sarNum / sarDen) : visibleWidth;
+                videoHeight = visibleHeight;
+                main.post(new Runnable() { public void run() { fit(); } });
+            }
+        });
+
+        player.setEventListener(new MediaPlayer.EventListener() {
+            public void onEvent(MediaPlayer.Event event) {
+                if (player == null) return;
+                switch (event.type) {
+                    case MediaPlayer.Event.Playing:
+                        ready = true;
+                        ended = false;
+                        wake.acquire();
+                        fit();
+                        notifyState();
+                        break;
+                    case MediaPlayer.Event.Paused:
+                        if (wake.isHeld()) wake.release();
+                        notifyState();
+                        break;
+                    case MediaPlayer.Event.EndReached:
+                        ended = true;
+                        main.post(new Runnable() {
+                            public void run() {
+                                if (player == null) return;
+                                if (looping) {
+                                    player.stop();
+                                    ended = false;
+                                    player.play();
+                                } else {
+                                    if (wake.isHeld()) wake.release();
+                                    notifyState();
+                                }
+                            }
+                        });
+                        break;
+                    case MediaPlayer.Event.EncounteredError:
+                        fail("VLC could not play this video");
+                        break;
+                    default:
+                        break;
+                }
+            }
+        });
+
+        wake = ((PowerManager) getSystemService(Context.POWER_SERVICE))
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DisplayTest:video");
+        wake.setReferenceCounted(false);
+        file = getContentResolver().openFileDescriptor(video, "r");
+        Media media = new Media(vlc, file.getFileDescriptor());
+        media.setHWDecoderEnabled(true, false);
+        player.setMedia(media);
+        media.release();
+        player.play();
     }
 
     /** Builds the ongoing notification. Newer classes are looked up by name for the old build SDK. */
@@ -354,10 +387,22 @@ public class PlayerService extends Service {
 
     private void release() {
         ready = false;
-        captions.removeCallbacksAndMessages(null);
-        caption = null;
+        main.removeCallbacksAndMessages(null);
         if (listener != null) { displays.unregisterDisplayListener(listener); listener = null; }
-        if (player != null) { player.release(); player = null; }
+        if (player != null) {
+            MediaPlayer old = player;
+            player = null;
+            old.setEventListener(null);
+            old.stop();
+            old.getVLCVout().detachViews();
+            old.release();
+        }
+        if (vlc != null) { vlc.release(); vlc = null; }
+        if (file != null) {
+            try { file.close(); } catch (java.io.IOException ignored) { }
+            file = null;
+        }
+        if (wake != null && wake.isHeld()) wake.release();
         if (frame != null) {
             try { windows.removeView(frame); } catch (IllegalArgumentException gone) { }
             frame = null;
