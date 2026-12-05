@@ -43,7 +43,7 @@ import java.util.ArrayList;
 public class WriteActivity extends GlassActivity {
     private static final int OPEN = 1, SAVE_DOCX = 2, SAVE_MD = 3;
     private static final String DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    private static final float[] MONITOR_SIZES = {26, 32, 40};
+    private static final float[] MONITOR_SIZES = {22, 26, 32};
     private static final int[] SIZES = {8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72};
     private static final int[] COLOURS = {0xFFE53935, 0xFFFB8C00, 0xFFFDD835, 0xFF43A047, 0xFF00ACC1, 0xFF1E88E5, 0xFF8E24AA, 0xFFD81B60, 0xFF9E9E9E};
     private static final String[] COLOUR_NAMES = {"Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink", "Grey"};
@@ -86,20 +86,33 @@ public class WriteActivity extends GlassActivity {
     private final Runnable toolbarNow = this::refreshToolbar;
     private final Runnable autosaveNow = this::autosave;
 
-    /** The monitor's copy of the text, with a red caret where the tablet's cursor is. */
+    /** The monitor's copy of the text, with the selection and a red caret where the tablet's cursor is. */
     static final class MirrorText extends TextView {
         int caret = -1;
+        int selectionStart = -1;
         private final Paint caretPaint = new Paint();
+        private final Paint selectionPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path selection = new android.graphics.Path();
 
         MirrorText(Context c) {
             super(c);
             caretPaint.setColor(Ui.RED);
+            selectionPaint.setColor(0x553D7BFF);
         }
 
         @Override
         protected void onDraw(Canvas c) {
-            super.onDraw(c);
             Layout l = getLayout();
+            if (l != null && selectionStart >= 0 && selectionStart != caret && caret >= 0) {
+                int a = Math.min(selectionStart, caret), b = Math.min(Math.max(selectionStart, caret), length());
+                selection.reset();
+                l.getSelectionPath(a, b, selection);
+                c.save();
+                c.translate(getTotalPaddingLeft(), getTotalPaddingTop());
+                c.drawPath(selection, selectionPaint);
+                c.restore();
+            }
+            super.onDraw(c);
             if (l == null || caret < 0 || caret > length()) return;
             int line = l.getLineForOffset(caret);
             float x = l.getPrimaryHorizontal(caret) + getTotalPaddingLeft();
@@ -107,6 +120,23 @@ public class WriteActivity extends GlassActivity {
             c.drawRect(x - 1.5f, top + 4, x + 1.5f, bottom - 4, caretPaint);
         }
     }
+
+    // The editor as shown on the monitor; null when not showing.
+    private TextView monTitle, monStatus;
+    private DotText monStyle, monSize;
+    private GlyphIcon[] monTools;
+    private GlyphIcon monColour;
+    private View monMarker;
+    private LinearLayout monOutline;
+    private View monPointer;
+    private View monitorRoot;
+    // While the editor is on the monitor, the tablet page becomes a touchpad.
+    private boolean remote;
+    private FrameLayout touchpad;
+    private boolean manualScroll;
+    private int dragAnchor = -1;
+    private float lastScrollY;
+    private final Runnable outlineNow = this::updateOutline;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -171,6 +201,7 @@ public class WriteActivity extends GlassActivity {
         pp.topMargin = Ui.dp(176);
         root.addView(page, pp);
         applyPageStyle();
+        buildTouchpad(pp);
 
         finishLayout();
         loadDraft();
@@ -341,6 +372,90 @@ public class WriteActivity extends GlassActivity {
         row.addView(g);
     }
 
+    private void buildTouchpad(FrameLayout.LayoutParams where) {
+        touchpad = new FrameLayout(this);
+        touchpad.setBackground(new Ui.Glass(Ui.dp(18), Ui.GLASS));
+        LinearLayout hint = new LinearLayout(this);
+        hint.setOrientation(LinearLayout.VERTICAL);
+        hint.setGravity(Gravity.CENTER);
+        DotText word = new DotText(this, Ui.dp(4), Ui.WHITE, true);
+        word.setText("TOUCHPAD");
+        hint.addView(word);
+        TextView how = text(14, 0x99FFFFFF, false);
+        how.setSingleLine(false);
+        how.setText("Type on your keyboard. Tap to place the cursor, drag to select, two fingers to scroll.");
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-2, -2);
+        hp.topMargin = Ui.dp(18);
+        hint.addView(how, hp);
+        touchpad.addView(hint, at(-1, -2, Gravity.CENTER));
+        touchpad.setOnTouchListener((v, e) -> padTouch(e));
+        touchpad.setVisibility(View.GONE);
+        root.addView(touchpad, new FrameLayout.LayoutParams(where));
+    }
+
+    /** Switches the tablet between showing the page and being a touchpad for the monitor. */
+    private void setRemote(boolean on) {
+        remote = on && mirror != null;
+        page.animate().alpha(remote ? 0f : 1f).setDuration(260).start();
+        if (remote) {
+            touchpad.setAlpha(0f);
+            touchpad.setVisibility(View.VISIBLE);
+            touchpad.animate().alpha(1f).setDuration(260).start();
+        } else {
+            touchpad.setVisibility(View.GONE);
+        }
+        // The hidden editor keeps the keyboard focus, so typing still works.
+        editor.requestFocus();
+    }
+
+    private int offsetAt(float x, float y) {
+        float fx = Math.max(0, Math.min(1, x / touchpad.getWidth()));
+        float fy = Math.max(0, Math.min(1, y / touchpad.getHeight()));
+        float tx = fx * mirror.getWidth();
+        float ty = mirrorScroll.getScrollY() + fy * mirrorScroll.getHeight();
+        if (monPointer != null) {
+            monPointer.setVisibility(View.VISIBLE);
+            monPointer.setX(mirrorScroll.getX() + tx - monPointer.getWidth() / 2f);
+            monPointer.setY(mirrorScroll.getY() + fy * mirrorScroll.getHeight() - monPointer.getHeight() / 2f);
+        }
+        return Math.max(0, Math.min(editor.length(), mirror.getOffsetForPosition(tx, ty)));
+    }
+
+    private boolean padTouch(MotionEvent e) {
+        if (mirror == null) return false;
+        if (e.getPointerCount() >= 2) {
+            float y = (e.getY(0) + e.getY(1)) / 2;
+            if (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+                lastScrollY = y;
+            } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                manualScroll = true;
+                float factor = (float) mirrorScroll.getHeight() / touchpad.getHeight();
+                mirrorScroll.scrollBy(0, Math.round((lastScrollY - y) * factor * 1.5f));
+                lastScrollY = y;
+            }
+            dragAnchor = -1;
+            return true;
+        }
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                dragAnchor = offsetAt(e.getX(), e.getY());
+                manualScroll = true;
+                editor.setSelection(dragAnchor);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (dragAnchor >= 0) editor.setSelection(dragAnchor, offsetAt(e.getX(), e.getY()));
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                dragAnchor = -1;
+                if (monPointer != null) monPointer.setVisibility(View.INVISIBLE);
+                editor.requestFocus();
+                return true;
+            default:
+                return true;
+        }
+    }
+
     private void buildRail() {
         LinearLayout rail = new LinearLayout(this);
         rail.setOrientation(LinearLayout.VERTICAL);
@@ -352,6 +467,12 @@ public class WriteActivity extends GlassActivity {
         LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(s, s);
         second.topMargin = Ui.dp(8);
         rail.addView(tool(new GlyphIcon(this, GlyphIcon.OUTLINE, false, 0.48f), () -> openSheet(outlinePage())), second);
+        LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(s, s);
+        third.topMargin = Ui.dp(8);
+        rail.addView(tool(new GlyphIcon(this, GlyphIcon.DOC, false, 0.46f), () -> {
+            if (mirror == null) show("Show the document on the monitor to use the touchpad");
+            else setRemote(!remote);
+        }), third);
         FrameLayout.LayoutParams p = at(Ui.dp(64), -2, Gravity.START | Gravity.CENTER_VERTICAL);
         p.leftMargin = Ui.dp(28);
         root.addView(rail, p);
@@ -366,9 +487,10 @@ public class WriteActivity extends GlassActivity {
 
     // ---------------------------------------------------------------- editing
 
-    private int selStart() { return Math.max(0, editor.getSelectionStart()); }
+    // A selection dragged backwards has its start after its end; formatting wants them in order.
+    private int selStart() { return Math.max(0, Math.min(editor.getSelectionStart(), editor.getSelectionEnd())); }
 
-    private int selEnd() { return Math.max(0, editor.getSelectionEnd()); }
+    private int selEnd() { return Math.max(0, Math.max(editor.getSelectionStart(), editor.getSelectionEnd())); }
 
     /** Runs a change to the formatting without it counting as typing. */
     private void edit(Runnable change) {
@@ -458,6 +580,7 @@ public class WriteActivity extends GlassActivity {
     }
 
     private void changed() {
+        manualScroll = false;
         String signature = RichText.signature(editor.getText());
         if (!signature.equals(lastSignature)) {
             lastSignature = signature;
@@ -481,36 +604,45 @@ public class WriteActivity extends GlassActivity {
         saveState = state;
         int n = wordCount();
         status.setText(state + "  ·  " + n + (n == 1 ? " word" : " words"));
+        if (monStatus != null) monStatus.setText(status.getText());
     }
 
     private void setActive(View v, boolean on) {
         v.setBackground(on ? new Ui.Glass(Ui.dp(12), 0x40FFFFFF) : null);
     }
 
-    /** Makes the toolbar show the formatting where the cursor is, like Docs. */
+    /** Makes the toolbars (tablet and monitor) show the formatting where the cursor is, like Docs. */
     private void refreshToolbar() {
         Editable e = editor.getText();
         int s = selStart(), t = selEnd();
         int ps = RichText.paragraph(e, s)[0];
         int type = RichText.blockAt(e, ps);
-        styleLabel.setText(type == RichText.TITLE ? "TITLE" : type == RichText.H1 ? "HEADING 1"
-                : type == RichText.H2 ? "HEADING 2" : type == RichText.H3 ? "HEADING 3" : "NORMAL");
-        sizeLabel.setText(String.valueOf(currentSize()));
-        setActive(bold, RichText.valueAt(e, s, t, RichText.BOLD) != null);
-        setActive(italic, RichText.valueAt(e, s, t, RichText.ITALIC) != null);
-        setActive(underline, RichText.valueAt(e, s, t, RichText.UNDERLINE) != null);
-        setActive(strike, RichText.valueAt(e, s, t, RichText.STRIKE) != null);
-        Integer c = RichText.valueAt(e, s, t, RichText.COLOR);
-        colour.setBarColor(c == null ? Ui.WHITE : c);
-        Integer m = RichText.valueAt(e, s, t, RichText.HIGHLIGHT);
-        ((GradientDrawable) markerBar.getBackground()).setColor(m == null ? 0x00000000 : m);
+        String styleName = type == RichText.TITLE ? "TITLE" : type == RichText.H1 ? "HEADING 1"
+                : type == RichText.H2 ? "HEADING 2" : type == RichText.H3 ? "HEADING 3" : "NORMAL";
+        String size = String.valueOf(currentSize());
         int a = RichText.alignAt(e, ps);
-        setActive(alignLeft, a == RichText.LEFT);
-        setActive(alignCenter, a == RichText.CENTER);
-        setActive(alignRight, a == RichText.RIGHT);
-        setActive(bullets, type == RichText.BULLET);
-        setActive(checks, type == RichText.CHECK);
-        setActive(numbers, type == RichText.NUMBER);
+        boolean[] active = {
+                RichText.valueAt(e, s, t, RichText.BOLD) != null, RichText.valueAt(e, s, t, RichText.ITALIC) != null,
+                RichText.valueAt(e, s, t, RichText.UNDERLINE) != null, RichText.valueAt(e, s, t, RichText.STRIKE) != null,
+                a == RichText.LEFT, a == RichText.CENTER, a == RichText.RIGHT,
+                type == RichText.BULLET, type == RichText.CHECK, type == RichText.NUMBER};
+        Integer c = RichText.valueAt(e, s, t, RichText.COLOR);
+        Integer m = RichText.valueAt(e, s, t, RichText.HIGHLIGHT);
+        styleLabel.setText(styleName);
+        sizeLabel.setText(size);
+        GlyphIcon[] mine = {bold, italic, underline, strike, alignLeft, alignCenter, alignRight, bullets, checks, numbers};
+        for (int i = 0; i < mine.length; i++) setActive(mine[i], active[i]);
+        colour.setBarColor(c == null ? Ui.WHITE : c);
+        ((GradientDrawable) markerBar.getBackground()).setColor(m == null ? 0x00000000 : m);
+        if (monTools != null) {
+            monStyle.setText(styleName);
+            monSize.setText(size);
+            for (int i = 0; i < monTools.length; i++) {
+                monTools[i].setBackground(active[i] ? new Ui.Glass(Math.max(1, Math.round(monTools[i].getHeight() * 0.28f)), 0x40FFFFFF) : null);
+            }
+            monColour.setBarColor(c == null ? Ui.WHITE : c);
+            ((GradientDrawable) monMarker.getBackground()).setColor(m == null ? 0x00000000 : m);
+        }
     }
 
     // ---------------------------------------------------------------- undo
@@ -573,30 +705,179 @@ public class WriteActivity extends GlassActivity {
         float px = monitorTextPx();
         mirrorScale = px / editor.getTextSize();
         StageService.show(this, WriteActivity.class, ctx -> {
-            FrameLayout f = new FrameLayout(ctx);
-            f.setBackgroundColor(paper ? 0xFFF5F2EA : 0xFF111114);
-            ScrollView scroll = new ScrollView(ctx);
-            scroll.setVerticalScrollBarEnabled(false);
-            MirrorText text = new MirrorText(ctx);
-            text.setTextColor(paper ? 0xFF1A1A1A : 0xFFF2F2F2);
-            text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
-            text.setLineSpacing(0, 1.3f);
-            text.setPadding(0, size[1] / 10, 0, size[1] / 2);
-            scroll.addView(text);
-            int column = Math.min(Math.round(px * 34), size[0] * 4 / 5);
-            f.addView(scroll, new FrameLayout.LayoutParams(column, -1, Gravity.CENTER_HORIZONTAL));
-            mirror = text;
-            mirrorScroll = scroll;
-            handler.post(this::updateMirror);
-            return f;
+            buildMonitorEditor(ctx, size, px, paper);
+            handler.post(() -> {
+                updateMirror();
+                refreshToolbar();
+                updateOutline();
+                setStatus(saveState);
+                setRemote(true);
+            });
+            return monitorRoot;
         });
+    }
+
+    /** Title bar, toolbar, outline and page, laid out for the monitor and sized from its height. */
+    private void buildMonitorEditor(Context ctx, int[] size, float px, boolean paper) {
+        float u = size[1] / 1080f;
+        FrameLayout f = new FrameLayout(ctx);
+        f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xFF16161B, 0xFF08080A, 0xFF1A1416}));
+
+        LinearLayout names = new LinearLayout(ctx);
+        names.setOrientation(LinearLayout.VERTICAL);
+        monTitle = new TextView(ctx);
+        monTitle.setTextColor(Ui.WHITE);
+        monTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, 30 * u);
+        monTitle.setSingleLine(true);
+        monTitle.setText(stem(fileName));
+        monStatus = new TextView(ctx);
+        monStatus.setTextColor(0x99FFFFFF);
+        monStatus.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * u);
+        names.addView(monTitle);
+        names.addView(monStatus);
+        FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        np.leftMargin = Math.round(48 * u);
+        np.topMargin = Math.round(26 * u);
+        f.addView(names, np);
+
+        // Toolbar: the same tools as the tablet, showing what is active.
+        LinearLayout row = new LinearLayout(ctx);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        int tool = Math.round(44 * u);
+        monStyle = new DotText(ctx, 2.4f * u, Ui.WHITE, false);
+        monSize = new DotText(ctx, 2.6f * u, Ui.WHITE, false);
+        monColour = GlyphIcon.label(ctx, "A", GlyphIcon.DECO_BAR);
+        monMarker = new View(ctx);
+        GradientDrawable bar = new GradientDrawable();
+        bar.setCornerRadius(2 * u);
+        bar.setColor(0x00000000);
+        monMarker.setBackground(bar);
+        monTools = new GlyphIcon[] {
+                GlyphIcon.label(ctx, "B", GlyphIcon.DECO_NONE), GlyphIcon.label(ctx, "I", GlyphIcon.DECO_NONE),
+                GlyphIcon.label(ctx, "U", GlyphIcon.DECO_UNDERLINE), GlyphIcon.label(ctx, "S", GlyphIcon.DECO_STRIKE),
+                new GlyphIcon(ctx, GlyphIcon.ALIGN_LEFT, false, 0.44f), new GlyphIcon(ctx, GlyphIcon.ALIGN_CENTER, false, 0.44f),
+                new GlyphIcon(ctx, GlyphIcon.ALIGN_RIGHT, false, 0.44f), new GlyphIcon(ctx, GlyphIcon.BULLETS, false, 0.44f),
+                new GlyphIcon(ctx, GlyphIcon.CHECKLIST, false, 0.44f), new GlyphIcon(ctx, GlyphIcon.NUMBERS, false, 0.44f)};
+        FrameLayout stylePill = new FrameLayout(ctx);
+        stylePill.setBackground(new Ui.Glass(-1, 0x1AFFFFFF));
+        stylePill.addView(monStyle, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        FrameLayout sizeBox = new FrameLayout(ctx);
+        sizeBox.setBackground(new Ui.Glass(10 * u, 0x1AFFFFFF));
+        sizeBox.addView(monSize, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        FrameLayout marker = new FrameLayout(ctx);
+        marker.addView(new GlyphIcon(ctx, GlyphIcon.HIGHLIGHT, false, 0.44f), new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams mb = new FrameLayout.LayoutParams(Math.round(22 * u), Math.round(4 * u), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        mb.bottomMargin = Math.round(5 * u);
+        marker.addView(monMarker, mb);
+        View[][] groups = {
+                {new GlyphIcon(ctx, GlyphIcon.UNDO, false, 0.5f), new GlyphIcon(ctx, GlyphIcon.REDO, false, 0.5f)},
+                {stylePill}, {sizeBox},
+                {monTools[0], monTools[1], monTools[2], monTools[3], monColour, marker},
+                {monTools[4], monTools[5], monTools[6]},
+                {monTools[7], monTools[8], monTools[9]},
+                {new GlyphIcon(ctx, GlyphIcon.OUTDENT, false, 0.44f), new GlyphIcon(ctx, GlyphIcon.INDENT, false, 0.44f),
+                        new GlyphIcon(ctx, GlyphIcon.CLEAR_FORMAT, false, 0.44f)}};
+        for (int g = 0; g < groups.length; g++) {
+            if (g > 0) row.addView(new View(ctx), new LinearLayout.LayoutParams(Math.round(26 * u), 1));
+            for (View v : groups[g]) {
+                int w = v == stylePill ? Math.round(116 * u) : v == sizeBox ? Math.round(52 * u) : tool;
+                int h = v == stylePill || v == sizeBox ? Math.round(40 * u) : tool;
+                row.addView(v, new LinearLayout.LayoutParams(w, h));
+            }
+        }
+        FrameLayout capsule = new FrameLayout(ctx);
+        capsule.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        capsule.setPadding(Math.round(20 * u), 0, Math.round(20 * u), 0);
+        capsule.addView(row, new FrameLayout.LayoutParams(-2, -1, Gravity.CENTER));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, Math.round(60 * u), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        cp.topMargin = Math.round(104 * u);
+        f.addView(capsule, cp);
+
+        // Outline of headings on the left, like Docs' document outline.
+        monOutline = new LinearLayout(ctx);
+        monOutline.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout.LayoutParams op = new FrameLayout.LayoutParams(Math.round(300 * u), -2, Gravity.TOP | Gravity.START);
+        op.leftMargin = Math.round(48 * u);
+        op.topMargin = Math.round(200 * u);
+        f.addView(monOutline, op);
+
+        // The page.
+        int pageWidth = Math.min(Math.round(size[0] * 0.56f), Math.round(1100 * u));
+        FrameLayout pageFrame = new FrameLayout(ctx);
+        pageFrame.setBackground(new Ui.Glass(18 * u, paper ? 0xFFF7F5EF : 0xF20B0B0D));
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
+        MirrorText text = new MirrorText(ctx);
+        text.setTextColor(paper ? 0xFF1A1A1A : 0xFFF2F2F2);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
+        text.setLineSpacing(0, 1.3f);
+        int side = Math.round(72 * u);
+        text.setPadding(side, Math.round(64 * u), side, Math.round(size[1] * 0.5f));
+        scroll.addView(text);
+        pageFrame.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        monPointer = new View(ctx);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setStroke(Math.round(3 * u), Ui.RED);
+        ring.setColor(0x33E5342B);
+        monPointer.setBackground(ring);
+        monPointer.setVisibility(View.INVISIBLE);
+        int dot = Math.round(28 * u);
+        pageFrame.addView(monPointer, new FrameLayout.LayoutParams(dot, dot));
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(pageWidth, -1, Gravity.CENTER_HORIZONTAL);
+        pp.topMargin = Math.round(192 * u);
+        f.addView(pageFrame, pp);
+
+        mirror = text;
+        mirrorScroll = scroll;
+        monitorRoot = f;
+    }
+
+    /** Lists headings on the monitor and marks the one the cursor is under. */
+    private void updateOutline() {
+        if (monOutline == null) return;
+        Context ctx = monOutline.getContext();
+        float u = monitorSize()[1] / 1080f;
+        monOutline.removeAllViews();
+        DotText heading = new DotText(ctx, 2.4f * u, 0x99FFFFFF, false);
+        heading.setText("OUTLINE");
+        monOutline.addView(heading);
+        Editable e = editor.getText();
+        int caret = selStart(), current = -1, ps = 0;
+        ArrayList<int[]> found = new ArrayList<>();
+        while (true) {
+            int pe = RichText.paragraph(e, ps)[1], type = RichText.blockAt(e, ps);
+            if (type >= RichText.TITLE && type <= RichText.H3 && pe > ps) {
+                found.add(new int[] {ps, pe, type});
+                if (ps <= caret) current = found.size() - 1;
+            }
+            if (pe >= e.length()) break;
+            ps = pe + 1;
+        }
+        for (int i = 0; i < found.size(); i++) {
+            int[] h = found.get(i);
+            TextView t = new TextView(ctx);
+            t.setText(e.subSequence(h[0], h[1]).toString());
+            t.setSingleLine(true);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17 * u);
+            t.setTextColor(i == current ? Ui.WHITE : 0x88FFFFFF);
+            if (i == current) t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setPadding(Math.round(18 * u * Math.max(0, h[2] - RichText.H1)), Math.round(10 * u), 0, 0);
+            monOutline.addView(t);
+        }
     }
 
     private void updateMirror() {
         if (mirror == null) return;
         mirror.setText(RichText.scaledCopy(editor.getText(), mirrorScale));
-        mirror.caret = selEnd();
+        int a = Math.max(0, editor.getSelectionStart()), b = Math.max(0, editor.getSelectionEnd());
+        mirror.caret = b;
+        mirror.selectionStart = a == b ? -1 : a;
         mirror.invalidate();
+        handler.removeCallbacks(outlineNow);
+        handler.postDelayed(outlineNow, 300);
+        if (manualScroll) return;
         mirror.post(() -> {
             Layout l = mirror == null ? null : mirror.getLayout();
             if (l == null) return;
@@ -613,6 +894,11 @@ public class WriteActivity extends GlassActivity {
         StageService.stop(this);
         wantMonitor = false;
         mirror = null;
+        monTools = null;
+        monTitle = monStatus = null;
+        monOutline = null;
+        monPointer = null;
+        setRemote(false);
         show("Stopped showing on the monitor");
     }
 
@@ -636,6 +922,7 @@ public class WriteActivity extends GlassActivity {
         file = uri;
         ownFile = own;
         docTitle.setText(stem(name));
+        if (monTitle != null) monTitle.setText(stem(name));
         lastSignature = RichText.signature(editor.getText());
         dirty = false;
         history.clear();
@@ -854,6 +1141,7 @@ public class WriteActivity extends GlassActivity {
         }
         fileName = name + ext;
         docTitle.setText(name);
+        if (monTitle != null) monTitle.setText(name);
         saveDraft();
     }
 
