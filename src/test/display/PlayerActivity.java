@@ -1,189 +1,458 @@
 package test.display;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Display;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.videolan.libvlc.MediaPlayer;
+
+import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /** Tablet-side remote for the video on the monitor. */
 public class PlayerActivity extends Activity {
     private static final int PICK_VIDEO = 1;
     private static final int PICK_SUBTITLES = 2;
-    private static final int ACCENT = 0xFF4FC3F7;
+    private static final long HIDE_AFTER = 3500;
+    private static final long AMBIENT_EVERY = 10000;
+    private static final float TIME_CELL = 2.6f;
 
-    private FrameLayout stage;
-    private FrameLayout controls;
-    private TextView message;
-    private TextView info;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private SharedPreferences prefs;
+
+    private FrameLayout root;
+    private FrameLayout backdrop;
+    private final ImageView[] frames = new ImageView[2];
+    private int frameIndex;
+    private FrameLayout top;
+    private LinearLayout centerRow;
+    private FrameLayout bottomBar;
+    private LinearLayout empty;
+    private GlyphIcon play;
+    private DotText elapsed;
+    private DotText remaining;
+    private DotSeekBar seek;
+    private TextView title;
+    private TextView subtitle;
+    private FrameLayout statsCard;
     private TextView stats;
-    private TextView time;
-    private TextView toggle;
-    private SeekBar bar;
-    private Uri currentVideo;
-    private boolean dragging;
+    private FrameLayout noticeCard;
+    private TextView notice;
+    private FrameLayout skipBack;
+    private FrameLayout skipForward;
+    private FrameLayout sheetLayer;
+    private View scrim;
+    private FrameLayout sheet;
 
-    private final Handler ticker = new Handler();
+    private boolean controlsShown = true;
+    private boolean scrubbing;
+    private boolean lastPlaying;
+    private Uri currentVideo;
+    private String currentTitle = "";
+    private final ArrayList<Page> pages = new ArrayList<>();
+
+    // Only touched on the worker thread.
+    private MediaMetadataRetriever retriever;
+    private Uri retrieverVideo;
+
+    private static final class Page {
+        final String title;
+        final Consumer<LinearLayout> build;
+        Page(String title, Consumer<LinearLayout> build) { this.title = title; this.build = build; }
+    }
+
     private final Runnable tick = new Runnable() {
         public void run() {
             refresh();
-            ticker.postDelayed(this, 400);
+            handler.postDelayed(this, 250);
         }
     };
-    private final Runnable hide = new Runnable() {
+    private final Runnable ambientTick = new Runnable() {
         public void run() {
-            PlayerService s = PlayerService.running;
-            if (s != null && s.isPlaying() && !dragging) controls.setVisibility(View.GONE);
+            updateAmbient();
+            handler.postDelayed(this, AMBIENT_EVERY);
         }
     };
+    private final Runnable hide = () -> {
+        PlayerService s = PlayerService.running;
+        if (s != null && s.isPlaying() && !scrubbing && pages.isEmpty()) setControls(false);
+    };
+    private final Runnable hideNotice = () -> noticeCard.animate().alpha(0).translationY(Ui.dp(12))
+            .setDuration(260).setInterpolator(Ui.EASE).start();
+
+    // ---------------------------------------------------------------- layout
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        stage = new FrameLayout(this);
-        stage.setBackgroundColor(Color.BLACK);
-        message = label("", 18);
-        stage.addView(message, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
-        message.setPadding(32, 200, 32, 0);
+        Ui.init(this);
+        prefs = getSharedPreferences("ui", MODE_PRIVATE);
+        preferFastestRefresh();
 
-        // Catches taps: show or hide controls, double-tap a side to skip.
-        View touch = new View(this);
-        final GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            public boolean onDown(MotionEvent e) { return true; }
-            public boolean onSingleTapConfirmed(MotionEvent e) {
-                if (controls.getVisibility() == View.VISIBLE) controls.setVisibility(View.GONE); else showControls();
-                return true;
-            }
-            public boolean onDoubleTap(MotionEvent e) {
-                boolean left = e.getX() < stage.getWidth() / 2f;
-                skip(left ? -10000 : 10000);
-                Toast.makeText(PlayerActivity.this, left ? "-10 seconds" : "+10 seconds", Toast.LENGTH_SHORT).show();
-                return true;
-            }
-        });
-        touch.setOnTouchListener(new View.OnTouchListener() {
-            public boolean onTouch(View v, MotionEvent e) { return gestures.onTouchEvent(e); }
-        });
-        stage.addView(touch, new FrameLayout.LayoutParams(-1, -1));
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
 
-        stats = label("", 13);
-        stats.setTypeface(android.graphics.Typeface.MONOSPACE);
-        stats.setBackgroundColor(0xCC000000);
-        stats.setPadding(24, 16, 24, 16);
-        stats.setVisibility(View.GONE);
-        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        corner.topMargin = 140;
-        corner.leftMargin = 24;
-        stage.addView(stats, corner);
+        backdrop = new FrameLayout(this);
+        for (int i = 0; i < 2; i++) {
+            frames[i] = new ImageView(this);
+            frames[i].setScaleType(ImageView.ScaleType.CENTER_CROP);
+            frames[i].setAlpha(0f);
+            backdrop.addView(frames[i], match());
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            backdrop.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(36), Ui.dp(36), Shader.TileMode.CLAMP));
+        }
+        root.addView(backdrop, match());
+        View dim = new View(this);
+        dim.setBackgroundColor(0x80000000);
+        root.addView(dim, match());
 
-        controls = new FrameLayout(this);
-        controls.setBackgroundColor(0x66000000);
-        stage.addView(controls, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(touchLayer(), match());
 
-        LinearLayout top = new LinearLayout(this);
-        info = label("", 15);
-        info.setGravity(Gravity.CENTER_VERTICAL);
-        info.setPadding(32, 0, 0, 0);
-        top.addView(info, new LinearLayout.LayoutParams(0, -1, 1));
-        control(top, "Open", 18, new Runnable() { public void run() { open(); } });
-        control(top, "Stats", 18, new Runnable() { public void run() {
-            stats.setVisibility(stats.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-        } });
-        control(top, "CC", 18, new Runnable() { public void run() { subtitleMenu(); } });
-        control(top, "Settings", 18, new Runnable() { public void run() { settingsMenu(); } });
-        control(top, "Stop", 18, new Runnable() { public void run() {
-            stopService(new Intent(PlayerActivity.this, PlayerService.class));
-        } });
-        controls.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        empty = new LinearLayout(this);
+        empty.setOrientation(LinearLayout.VERTICAL);
+        empty.setGravity(Gravity.CENTER);
+        DotText hello = new DotText(this, Ui.dp(5), Ui.WHITE, true);
+        hello.setText("OPEN A VIDEO");
+        empty.addView(hello);
+        GlyphIcon bigOpen = new GlyphIcon(this, GlyphIcon.OPEN, true, 0.32f);
+        Ui.pressable(bigOpen, 0.9f, this::open);
+        LinearLayout.LayoutParams bigParams = new LinearLayout.LayoutParams(Ui.dp(96), Ui.dp(96));
+        bigParams.topMargin = Ui.dp(32);
+        empty.addView(bigOpen, bigParams);
+        root.addView(empty, match());
 
-        LinearLayout middle = new LinearLayout(this);
-        control(middle, "« 10", 28, new Runnable() { public void run() { skip(-10000); } });
-        toggle = control(middle, "▶", 56, new Runnable() { public void run() {
-            if (PlayerService.running != null) PlayerService.running.toggle();
-        } });
-        control(middle, "10 »", 28, new Runnable() { public void run() { skip(10000); } });
-        controls.addView(middle, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        buildTop();
+        buildCenter();
+        buildBottom();
+        buildSkipFeedback();
+        buildStats();
+        buildNotice();
+        buildSheetLayer();
 
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setPadding(16, 0, 16, 32);
-        time = label("0:00 / 0:00", 15);
-        time.setPadding(32, 0, 0, 0);
-        bottom.addView(time);
-        bar = new SeekBar(this);
-        bar.setPadding(32, 24, 32, 24);
-        bar.getProgressDrawable().setTint(ACCENT);
-        bar.getThumb().setTint(ACCENT);
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int position, boolean fromUser) {
-                if (fromUser) time.setText(clock(position) + " / " + clock(s.getMax()));
-            }
-            public void onStartTrackingTouch(SeekBar s) { dragging = true; }
-            public void onStopTrackingTouch(SeekBar s) { dragging = false; jump(s.getProgress()); showControls(); }
-        });
-        bottom.addView(bar);
-        controls.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-
-        setContentView(stage);
+        setContentView(root);
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
         }
     }
 
-    private TextView label(String text, int size) {
+    private static FrameLayout.LayoutParams match() { return new FrameLayout.LayoutParams(-1, -1); }
+
+    private static FrameLayout.LayoutParams at(int w, int h, int gravity) {
+        return new FrameLayout.LayoutParams(w, h, gravity);
+    }
+
+    /** Lets this screen use the tablet's highest refresh rate, for the animations. */
+    private void preferFastestRefresh() {
+        Display d = getWindowManager().getDefaultDisplay();
+        Display.Mode current = d.getMode(), best = current;
+        for (Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() == current.getPhysicalWidth()
+                    && m.getPhysicalHeight() == current.getPhysicalHeight()
+                    && m.getRefreshRate() > best.getRefreshRate()) best = m;
+        }
+        WindowManager.LayoutParams p = getWindow().getAttributes();
+        p.preferredDisplayModeId = best.getModeId();
+        getWindow().setAttributes(p);
+    }
+
+    private GlyphIcon circle(int type, float iconScale, Runnable action) {
+        GlyphIcon b = new GlyphIcon(this, type, true, iconScale);
+        Ui.pressable(b, 0.88f, action);
+        return b;
+    }
+
+    /** Two buttons on each side of a centred title: the layout mirrors itself. */
+    private void buildTop() {
+        top = new FrameLayout(this);
+        int size = Ui.dp(52), gap = Ui.dp(12), edge = Ui.dp(28);
+
+        LinearLayout left = new LinearLayout(this);
+        left.addView(circle(GlyphIcon.OPEN, 0.34f, this::open), new LinearLayout.LayoutParams(size, size));
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(size, size);
+        second.leftMargin = gap;
+        left.addView(circle(GlyphIcon.CC, 0.38f, () -> { if (service() != null) openSheet(captionsPage()); }), second);
+        top.addView(left, at(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+
+        LinearLayout right = new LinearLayout(this);
+        right.addView(circle(GlyphIcon.STATS, 0.36f, this::toggleStats), new LinearLayout.LayoutParams(size, size));
+        LinearLayout.LayoutParams last = new LinearLayout.LayoutParams(size, size);
+        last.leftMargin = gap;
+        right.addView(circle(GlyphIcon.SETTINGS, 0.34f, () -> openSheet(mainPage())), last);
+        top.addView(right, at(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
+
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.VERTICAL);
+        pill.setGravity(Gravity.CENTER);
+        pill.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        pill.setPadding(Ui.dp(28), 0, Ui.dp(28), 0);
+        title = text(15, Ui.WHITE, true);
+        title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        subtitle = text(11, 0x99FFFFFF, false);
+        pill.addView(title);
+        pill.addView(subtitle);
+        FrameLayout.LayoutParams pillParams = at(-2, size, Gravity.CENTER);
+        int sideSpace = edge + 2 * size + gap + Ui.dp(16);
+        pillParams.leftMargin = sideSpace - edge;
+        pillParams.rightMargin = sideSpace - edge;
+        top.addView(pill, pillParams);
+
+        FrameLayout.LayoutParams p = at(-1, size, Gravity.TOP);
+        p.topMargin = Ui.dp(28);
+        p.leftMargin = edge;
+        p.rightMargin = edge;
+        root.addView(top, p);
+    }
+
+    private TextView text(int sp, int color, boolean bold) {
         TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(size);
-        t.setTextColor(Color.WHITE);
-        return t;
-    }
-
-    private TextView control(LinearLayout row, String text, int size, final Runnable action) {
-        TextView t = label(text, size);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setSingleLine(true);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(40, 28, 40, 28);
-        t.setMinWidth(140);
-        t.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { showControls(); action.run(); }
-        });
-        row.addView(t);
+        t.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
         return t;
     }
 
-    private void showControls() {
-        controls.setVisibility(View.VISIBLE);
-        ticker.removeCallbacks(hide);
-        ticker.postDelayed(hide, 4000);
+    /** Back 10, play, forward 10: equal gaps, mirror images on each side. */
+    private void buildCenter() {
+        centerRow = new LinearLayout(this);
+        centerRow.setGravity(Gravity.CENTER);
+        int small = Ui.dp(68), big = Ui.dp(96), gap = Ui.dp(44);
+        centerRow.addView(circle(GlyphIcon.BACK10, 0.36f, () -> skip(-10000)), new LinearLayout.LayoutParams(small, small));
+        play = circle(GlyphIcon.PLAY, 0.3f, () -> { if (PlayerService.running != null) PlayerService.running.toggle(); });
+        LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(big, big);
+        mid.leftMargin = gap;
+        mid.rightMargin = gap;
+        centerRow.addView(play, mid);
+        centerRow.addView(circle(GlyphIcon.FWD10, 0.36f, () -> skip(10000)), new LinearLayout.LayoutParams(small, small));
+        root.addView(centerRow, at(-2, -2, Gravity.CENTER));
     }
 
-    private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
+    /** Elapsed and remaining time sit in equal-width boxes on either side of the bar. */
+    private void buildBottom() {
+        bottomBar = new FrameLayout(this);
+        bottomBar.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(20), 0, Ui.dp(20), 0);
+        float cell = Ui.dp(TIME_CELL);
+        int timeWidth = (int) Math.ceil(DotText.widthFor("-0:00:00", cell)) + Ui.dp(8);
+        elapsed = new DotText(this, cell, Ui.WHITE, false);
+        remaining = new DotText(this, cell, 0xB3FFFFFF, false);
+        seek = new DotSeekBar(this);
+        seek.setListener(new DotSeekBar.Listener() {
+            public void onScrub(float f) {
+                scrubbing = true;
+                handler.removeCallbacks(hide);
+                PlayerService s = PlayerService.running;
+                if (s != null && s.ready) elapsed.setText(clock((int) (f * s.duration())));
+            }
+            public void onSeek(float f) {
+                scrubbing = false;
+                PlayerService s = PlayerService.running;
+                if (s != null && s.ready) s.seekTo((int) (f * s.duration()));
+                scheduleHide();
+            }
+        });
+        row.addView(elapsed, new LinearLayout.LayoutParams(timeWidth, -1));
+        row.addView(seek, new LinearLayout.LayoutParams(0, -1, 1));
+        row.addView(remaining, new LinearLayout.LayoutParams(timeWidth, -1));
+        bottomBar.addView(row, match());
+        FrameLayout.LayoutParams p = at(-1, Ui.dp(64), Gravity.BOTTOM);
+        p.leftMargin = p.rightMargin = p.bottomMargin = Ui.dp(28);
+        root.addView(bottomBar, p);
+    }
+
+    private FrameLayout capsule(String label, int gravity) {
+        FrameLayout f = new FrameLayout(this);
+        f.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        DotText t = new DotText(this, Ui.dp(4), Ui.WHITE, false);
+        t.setText(label);
+        f.addView(t, at(-2, -2, Gravity.CENTER));
+        f.setAlpha(0f);
+        FrameLayout.LayoutParams p = at(Ui.dp(120), Ui.dp(64), gravity | Gravity.CENTER_VERTICAL);
+        p.leftMargin = p.rightMargin = Ui.dp(120);
+        root.addView(f, p);
+        return f;
+    }
+
+    private void buildSkipFeedback() {
+        skipBack = capsule("-10", Gravity.START);
+        skipForward = capsule("+10", Gravity.END);
+    }
+
+    private void buildStats() {
+        statsCard = new FrameLayout(this);
+        statsCard.setBackground(new Ui.Glass(Ui.dp(20), Ui.DARK_GLASS));
+        statsCard.setPadding(Ui.dp(20), Ui.dp(14), Ui.dp(20), Ui.dp(14));
+        stats = new TextView(this);
+        stats.setTextColor(Ui.WHITE);
+        stats.setTextSize(11);
+        stats.setTypeface(Typeface.MONOSPACE);
+        statsCard.addView(stats);
+        statsCard.setVisibility(prefs.getBoolean("stats", false) ? View.VISIBLE : View.GONE);
+        FrameLayout.LayoutParams p = at(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        p.topMargin = Ui.dp(100);
+        p.leftMargin = p.rightMargin = Ui.dp(28);
+        root.addView(statsCard, p);
+    }
+
+    private void buildNotice() {
+        noticeCard = new FrameLayout(this);
+        noticeCard.setBackground(new Ui.Glass(-1, Ui.DARK_GLASS));
+        noticeCard.setPadding(Ui.dp(24), Ui.dp(12), Ui.dp(24), Ui.dp(12));
+        notice = text(14, Ui.WHITE, false);
+        notice.setSingleLine(false);
+        noticeCard.addView(notice);
+        noticeCard.setAlpha(0f);
+        FrameLayout.LayoutParams p = at(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        p.bottomMargin = Ui.dp(108);
+        p.leftMargin = p.rightMargin = Ui.dp(48);
+        root.addView(noticeCard, p);
+    }
+
+    private void buildSheetLayer() {
+        sheetLayer = new FrameLayout(this);
+        scrim = new View(this);
+        scrim.setBackgroundColor(0x73000000);
+        scrim.setOnClickListener(v -> closeSheet());
+        sheetLayer.addView(scrim, match());
+        sheet = new FrameLayout(this);
+        sheet.setBackground(new Ui.Glass(Ui.dp(28), Ui.DARK_GLASS));
+        sheet.setClickable(true);
+        int width = Math.min(Ui.dp(560), getResources().getDisplayMetrics().widthPixels - Ui.dp(48));
+        FrameLayout.LayoutParams p = at(width, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        p.bottomMargin = Ui.dp(24);
+        sheetLayer.addView(sheet, p);
+        sheetLayer.setVisibility(View.GONE);
+        root.addView(sheetLayer, match());
+    }
+
+    private View touchLayer() {
+        View v = new View(this);
+        GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            public boolean onDown(MotionEvent e) { return true; }
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (controlsShown) setControls(false); else setControls(true);
+                return true;
+            }
+            public boolean onDoubleTap(MotionEvent e) {
+                if (PlayerService.running == null) return false;
+                skip(e.getX() < v.getWidth() / 2f ? -10000 : 10000);
+                return true;
+            }
+        });
+        v.setOnTouchListener((view, e) -> gestures.onTouchEvent(e));
+        return v;
+    }
+
+    // ---------------------------------------------------------------- behaviour
+
+    private PlayerService service() {
+        PlayerService s = PlayerService.running;
+        if (s == null || !s.ready) {
+            show("Open a video first");
+            return null;
+        }
+        return s;
+    }
+
+    private void show(String message) {
+        notice.setText(message);
+        handler.removeCallbacks(hideNotice);
+        noticeCard.setTranslationY(Ui.dp(12));
+        noticeCard.animate().alpha(1).translationY(0).setDuration(320).setInterpolator(Ui.EASE).start();
+        handler.postDelayed(hideNotice, 2800);
+    }
+
+    private void setControls(boolean showThem) {
+        controlsShown = showThem;
+        View[] views = {top, centerRow, bottomBar};
+        float[] slide = {-Ui.dp(18), 0, Ui.dp(18)};
+        for (int i = 0; i < views.length; i++) {
+            final View v = views[i];
+            v.animate().cancel();
+            if (showThem) v.setVisibility(View.VISIBLE);
+            v.animate().alpha(showThem ? 1 : 0)
+                    .translationY(showThem ? 0 : slide[i])
+                    .scaleX(showThem || i != 1 ? 1 : 0.9f).scaleY(showThem || i != 1 ? 1 : 0.9f)
+                    .setDuration(showThem ? 340 : 260).setInterpolator(Ui.EASE)
+                    .withEndAction(() -> { if (!controlsShown) v.setVisibility(View.INVISIBLE); })
+                    .start();
+        }
+        if (showThem) scheduleHide();
+    }
+
+    private void scheduleHide() {
+        handler.removeCallbacks(hide);
+        handler.postDelayed(hide, HIDE_AFTER);
+    }
+
+    private void skip(int amount) {
+        PlayerService s = PlayerService.running;
+        if (s == null || !s.ready) return;
+        s.seekTo(s.position() + amount);
+        FrameLayout f = amount < 0 ? skipBack : skipForward;
+        f.animate().cancel();
+        f.setScaleX(0.8f);
+        f.setScaleY(0.8f);
+        f.animate().alpha(1).scaleX(1).scaleY(1).setDuration(160).setInterpolator(Ui.EASE)
+                .withEndAction(() -> f.animate().alpha(0).setStartDelay(380).setDuration(300).start())
+                .start();
+    }
+
+    private void toggleStats() {
+        boolean on = statsCard.getVisibility() != View.VISIBLE;
+        prefs.edit().putBoolean("stats", on).apply();
+        if (on) {
+            statsCard.setAlpha(0);
+            statsCard.setVisibility(View.VISIBLE);
+            statsCard.animate().alpha(1).setDuration(260).start();
+        } else {
+            statsCard.animate().alpha(0).setDuration(200)
+                    .withEndAction(() -> statsCard.setVisibility(View.GONE)).start();
+        }
+    }
 
     private void open() {
         if (PlayerService.monitor(this) == null) {
-            toast("No monitor found. Connect it and tap Mirror.");
+            show("No monitor found. Connect it and tap Mirror.");
             return;
         }
         if (!Settings.canDrawOverlays(this)) {
-            toast("Turn on 'Display over other apps', come back, then tap Open again.");
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
+            show("Turn on 'Display over other apps', then tap Open again");
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
             return;
         }
         pick("video/*", PICK_VIDEO);
@@ -204,185 +473,439 @@ public class PlayerActivity extends Activity {
             i.setData(data.getData());
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startService(i);
-        } else if (request == PICK_SUBTITLES) {
-            loadSubtitles(data.getData());
-        }
-    }
-
-    private void loadSubtitles(Uri file) {
-        if (PlayerService.running == null) return;
-        try {
-            PlayerService.running.addSubtitles(file);
-            toast("Subtitles added");
-        } catch (Exception e) {
-            toast("Could not load subtitles: " + e.getMessage());
-        }
-    }
-
-    private void trackMenu(String title, final MediaPlayer.TrackDescription[] tracks, final boolean audio,
-            final boolean offerFile) {
-        int count = tracks == null ? 0 : tracks.length;
-        final String[] names = new String[count + (offerFile ? 1 : 0)];
-        for (int i = 0; i < count; i++) names[i] = tracks[i].name;
-        if (offerFile) names[count] = "Load subtitle file (.srt, .vtt)";
-        if (names.length == 0) { toast("No tracks found"); return; }
-        menu(title, names, new Choice() {
-            public void chosen(int i) {
-                PlayerService s = PlayerService.running;
-                if (offerFile && i == names.length - 1) pick("*/*", PICK_SUBTITLES);
-                else if (s != null && audio) s.setAudioTrack(tracks[i].id);
-                else if (s != null) s.setSubtitleTrack(tracks[i].id);
+        } else if (request == PICK_SUBTITLES && PlayerService.running != null) {
+            try {
+                PlayerService.running.addSubtitles(data.getData());
+                show("Subtitles added");
+            } catch (Exception e) {
+                show("Could not load subtitles: " + e.getMessage());
             }
-        });
-    }
-
-    private interface Choice { void chosen(int index); }
-
-    private void menu(String title, String[] items, final Choice choice) {
-        new AlertDialog.Builder(this).setTitle(title)
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) { choice.chosen(which); }
-                }).show();
-    }
-
-    private PlayerService service() {
-        if (PlayerService.running == null || !PlayerService.running.ready) {
-            toast("Open a video first");
-            return null;
         }
-        return PlayerService.running;
-    }
-
-    private void subtitleMenu() {
-        PlayerService s = service();
-        if (s != null) trackMenu("Subtitles", s.subtitleTracks(), false, true);
-    }
-
-    private void settingsMenu() {
-        final PlayerService s = service();
-        if (s == null) return;
-        menu("Settings", new String[] {
-                "Monitor resolution and refresh rate",
-                "Playback speed: " + s.speed + "x",
-                "Screen fit: " + PlayerService.FITS[s.screenFit],
-                "Audio track",
-                "Loop: " + (s.looping ? "on" : "off"),
-                "Diagnostics (stutter tests)"
-        }, new Choice() {
-            public void chosen(int i) {
-                if (i == 0) modeMenu(s);
-                else if (i == 1) speedMenu(s);
-                else if (i == 2) menu("Screen fit", PlayerService.FITS, new Choice() {
-                    public void chosen(int fit) { s.setScreenFit(fit); }
-                });
-                else if (i == 3) trackMenu("Audio track", s.audioTracks(), true, false);
-                else if (i == 4) s.setLooping(!s.looping);
-                else diagnosticsMenu(s);
-            }
-        });
-    }
-
-    private void diagnosticsMenu(final PlayerService s) {
-        final int n = PlayerService.TESTS.length;
-        String[] names = new String[n + 1];
-        for (int i = 0; i < n; i++) names[i] = (s.test(i) ? "[ON]  " : "[off] ") + PlayerService.TESTS[i];
-        names[n] = "Turn all off (v1.6 behaviour)";
-        menu("Change one at a time. Playback restarts.", names, new Choice() {
-            public void chosen(int i) {
-                if (i == n) s.resetTests(); else s.setTest(i, !s.test(i));
-                stats.setVisibility(View.VISIBLE);
-            }
-        });
-    }
-
-    private void modeMenu(final PlayerService s) {
-        Display d = s.display();
-        if (d == null) return;
-        final Display.Mode[] modes = d.getSupportedModes();
-        String[] names = new String[modes.length];
-        for (int i = 0; i < modes.length; i++) {
-            names[i] = PlayerService.describe(modes[i])
-                    + (modes[i].getModeId() == d.getMode().getModeId() ? "  (current)" : "");
-        }
-        menu("Modes your monitor offers", names, new Choice() {
-            public void chosen(int i) { s.setMode(modes[i].getModeId()); }
-        });
-    }
-
-    private void speedMenu(final PlayerService s) {
-        final float[] speeds = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
-        String[] names = new String[speeds.length];
-        for (int i = 0; i < speeds.length; i++) names[i] = speeds[i] + "x";
-        menu("Playback speed", names, new Choice() {
-            public void chosen(int i) { s.setSpeed(speeds[i]); }
-        });
-    }
-
-    private void skip(int amount) {
-        if (PlayerService.running != null) jump(PlayerService.running.position() + amount);
-    }
-
-    private void jump(int position) {
-        if (PlayerService.running == null) return;
-        PlayerService.running.seekTo(position);
     }
 
     private static String clock(int ms) {
-        int s = ms / 1000;
+        int s = Math.max(0, ms) / 1000;
         return s >= 3600 ? String.format("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
                 : String.format("%d:%02d", s / 60, s % 60);
     }
 
+    private String displayName(Uri u) {
+        try (Cursor c = getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                int dot = n.lastIndexOf('.');
+                return dot > 0 ? n.substring(0, dot) : n;
+            }
+        } catch (Exception ignored) { }
+        return "Video";
+    }
+
     private void refresh() {
         PlayerService s = PlayerService.running;
-        if (s == null || !s.ready) {
-            if (s == null) {
+        boolean none = s == null;
+        empty.setVisibility(none ? View.VISIBLE : View.GONE);
+        // Only switch between "gone" and "managed by the animations"; never cut a fade short.
+        for (View v : new View[] {centerRow, bottomBar}) {
+            if (none) v.setVisibility(View.GONE);
+            else if (v.getVisibility() == View.GONE) v.setVisibility(controlsShown ? View.VISIBLE : View.INVISIBLE);
+        }
+        if (none) {
+            if (currentVideo != null) {
                 currentVideo = null;
-                info.setText("");
-                message.setText("Tap Open to choose a video");
-                time.setText("0:00 / 0:00");
-                bar.setProgress(0);
-                toggle.setText("▶");
-                controls.setVisibility(View.VISIBLE);
+                for (ImageView f : frames) f.animate().alpha(0).setDuration(600).start();
             }
+            title.setText("Display Test");
+            subtitle.setText("Connect the monitor, then open a video");
+            if (!controlsShown) setControls(true);
+            if (lastPlaying) { lastPlaying = false; play.animateMorph(0); }
             return;
         }
+        if (!s.ready) return;
         if (!s.video.equals(currentVideo)) {
             currentVideo = s.video;
-            showControls();
+            currentTitle = displayName(s.video);
+            updateAmbient();
+            setControls(true);
         }
-        int position = s.position();
-        if (!dragging) {
-            bar.setMax(s.duration());
-            bar.setProgress(position);
-            time.setText(clock(position) + " / " + clock(s.duration()));
+        title.setText(currentTitle);
+        subtitle.setText(s.info());
+        int pos = s.position(), dur = s.duration();
+        if (!scrubbing) {
+            seek.setFraction(dur > 0 ? (float) pos / dur : 0);
+            elapsed.setText(clock(pos));
+            remaining.setText("-" + clock(dur - pos));
         }
-        toggle.setText(s.isPlaying() ? "❚❚" : "▶");
-        info.setText(s.info());
-        if (stats.getVisibility() == View.VISIBLE) stats.setText(s.stats());
-        message.setText("Playing on the monitor");
+        boolean playing = s.isPlaying();
+        if (playing != lastPlaying) {
+            lastPlaying = playing;
+            play.animateMorph(playing ? 1 : 0);
+            if (playing) scheduleHide(); else if (!controlsShown) setControls(true);
+        }
+        if (statsCard.getVisibility() == View.VISIBLE) stats.setText(s.stats());
     }
+
+    // ---------------------------------------------------------------- ambient backdrop
+
+    private boolean ambientOn() { return prefs.getBoolean("ambient", true); }
+
+    /** Grabs one still frame near the current position and fades it in behind the glass. */
+    private void updateAmbient() {
+        PlayerService s = PlayerService.running;
+        if (!ambientOn() || s == null || !s.ready) return;
+        final Uri video = s.video;
+        final long at = s.position() * 1000L;
+        worker.execute(() -> {
+            try {
+                if (!video.equals(retrieverVideo)) {
+                    releaseRetriever();
+                    retriever = new MediaMetadataRetriever();
+                    retriever.setDataSource(this, video);
+                    retrieverVideo = video;
+                }
+                Bitmap b = retriever.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 270);
+                if (b != null) handler.post(() -> crossfade(b));
+            } catch (Exception ignored) {
+                releaseRetriever();
+            }
+        });
+    }
+
+    private void releaseRetriever() {
+        if (retriever != null) {
+            try { retriever.release(); } catch (Exception ignored) { }
+            retriever = null;
+            retrieverVideo = null;
+        }
+    }
+
+    private void crossfade(Bitmap b) {
+        if (!ambientOn() || PlayerService.running == null) return;
+        ImageView next = frames[1 - frameIndex], current = frames[frameIndex];
+        next.setImageBitmap(b);
+        next.bringToFront();
+        next.setAlpha(0f);
+        next.animate().alpha(1).setDuration(1400).setInterpolator(Ui.EASE)
+                .withEndAction(() -> current.setAlpha(0f)).start();
+        frameIndex = 1 - frameIndex;
+    }
+
+    private void setAmbient(boolean on) {
+        prefs.edit().putBoolean("ambient", on).apply();
+        if (on) {
+            updateAmbient();
+        } else {
+            for (ImageView f : frames) f.animate().alpha(0).setDuration(600).start();
+        }
+    }
+
+    // ---------------------------------------------------------------- settings sheet
+
+    private void openSheet(Page page) {
+        pages.clear();
+        pages.add(page);
+        handler.removeCallbacks(hide);
+        render(0);
+        sheetLayer.setVisibility(View.VISIBLE);
+        scrim.setAlpha(0f);
+        scrim.animate().alpha(1).setDuration(260).start();
+        sheet.setTranslationY(Ui.dp(420));
+        sheet.setAlpha(0f);
+        sheet.animate().translationY(0).alpha(1).setDuration(460)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(0.7f)).start();
+    }
+
+    private void closeSheet() {
+        pages.clear();
+        scrim.animate().alpha(0).setDuration(220).start();
+        sheet.animate().translationY(Ui.dp(320)).alpha(0).setDuration(260).setInterpolator(Ui.EASE)
+                .withEndAction(() -> sheetLayer.setVisibility(View.GONE)).start();
+        scheduleHide();
+    }
+
+    private void push(Page p) {
+        pages.add(p);
+        render(1);
+    }
+
+    private void pop() {
+        if (pages.size() > 1) {
+            pages.remove(pages.size() - 1);
+            render(-1);
+        } else {
+            closeSheet();
+        }
+    }
+
+    /** Redraws the current page, sliding it in from the side given by direction. */
+    private void render(int direction) {
+        if (pages.isEmpty()) return;
+        Page page = pages.get(pages.size() - 1);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, Ui.dp(8), 0, Ui.dp(16));
+
+        // Header: back button, title, and an invisible twin of the back button so the title is centred.
+        FrameLayout header = new FrameLayout(this);
+        int size = Ui.dp(44);
+        GlyphIcon back = new GlyphIcon(this, GlyphIcon.BACK, false, 0.5f);
+        Ui.pressable(back, 0.85f, this::pop);
+        back.setVisibility(pages.size() > 1 ? View.VISIBLE : View.INVISIBLE);
+        FrameLayout.LayoutParams backParams = at(size, size, Gravity.START | Gravity.CENTER_VERTICAL);
+        backParams.leftMargin = Ui.dp(12);
+        header.addView(back, backParams);
+        View twin = new View(this);
+        FrameLayout.LayoutParams twinParams = at(size, size, Gravity.END | Gravity.CENTER_VERTICAL);
+        twinParams.rightMargin = Ui.dp(12);
+        header.addView(twin, twinParams);
+        DotText heading = new DotText(this, Ui.dp(3), Ui.WHITE, false);
+        heading.setText(page.title);
+        header.addView(heading, at(-2, -2, Gravity.CENTER));
+        content.addView(header, new LinearLayout.LayoutParams(-1, Ui.dp(60)));
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        page.build.accept(list);
+        final int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
+        ScrollView scroll = new ScrollView(this) {
+            @Override
+            protected void onMeasure(int w, int h) {
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
+            }
+        };
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(list);
+        content.addView(scroll);
+
+        View old = sheet.getChildCount() > 0 ? sheet.getChildAt(0) : null;
+        sheet.addView(content, at(-1, -2, Gravity.BOTTOM));
+        if (old != null) {
+            if (direction == 0) {
+                sheet.removeView(old);
+            } else {
+                old.animate().alpha(0).translationX(-direction * Ui.dp(32)).setDuration(200)
+                        .withEndAction(() -> sheet.removeView(old)).start();
+                content.setAlpha(0f);
+                content.setTranslationX(direction * Ui.dp(32));
+                content.animate().alpha(1).translationX(0).setDuration(320).setInterpolator(Ui.EASE).start();
+            }
+        }
+    }
+
+    private void refreshSheet() { render(0); }
+
+    private void divider(LinearLayout list) {
+        if (list.getChildCount() == 0) return;
+        View d = new View(this);
+        d.setBackgroundColor(0x14FFFFFF);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(0.5f)));
+        p.leftMargin = p.rightMargin = Ui.dp(24);
+        list.addView(d, p);
+    }
+
+    private LinearLayout rowShell(LinearLayout list) {
+        divider(list);
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui.dp(24), 0, Ui.dp(24), 0);
+        list.addView(r, new LinearLayout.LayoutParams(-1, Ui.dp(56)));
+        return r;
+    }
+
+    private TextView label(String s, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(16);
+        t.setTextColor(color);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        return t;
+    }
+
+    private void row(LinearLayout list, String name, String value, Runnable action) {
+        LinearLayout r = rowShell(list);
+        r.addView(label(name, Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView v = label(value, 0x99FFFFFF);
+        v.setTextSize(15);
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-2, -2);
+        vp.leftMargin = Ui.dp(16);
+        r.addView(v, vp);
+        r.addView(new GlyphIcon(this, GlyphIcon.NEXT, false, 0.55f), new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
+        Ui.pressable(r, 0.97f, action);
+    }
+
+    private void toggle(LinearLayout list, String name, boolean on, Consumer<Boolean> changed) {
+        LinearLayout r = rowShell(list);
+        r.addView(label(name, Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
+        GlassSwitch sw = new GlassSwitch(this, on);
+        r.addView(sw);
+        Ui.pressable(r, 0.97f, () -> {
+            sw.toggle();
+            changed.accept(sw.isOn());
+        });
+    }
+
+    private void choice(LinearLayout list, String name, boolean selected, Runnable action) {
+        LinearLayout r = rowShell(list);
+        r.addView(label(name, selected ? Ui.WHITE : 0xCCFFFFFF), new LinearLayout.LayoutParams(0, -2, 1));
+        GlyphIcon check = new GlyphIcon(this, GlyphIcon.CHECK, false, 0.6f);
+        check.setColor(Ui.RED);
+        check.setVisibility(selected ? View.VISIBLE : View.INVISIBLE);
+        r.addView(check, new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
+        Ui.pressable(r, 0.97f, () -> {
+            action.run();
+            pop();
+        });
+    }
+
+    private void danger(LinearLayout list, String name, Runnable action) {
+        LinearLayout r = rowShell(list);
+        r.setGravity(Gravity.CENTER);
+        r.addView(label(name, Ui.RED));
+        Ui.pressable(r, 0.97f, action);
+    }
+
+    private static String speed(float v) {
+        return (v == (int) v ? String.valueOf((int) v) : String.valueOf(v)) + "x";
+    }
+
+    private static String trackName(MediaPlayer.TrackDescription[] tracks, int id) {
+        if (tracks != null) for (MediaPlayer.TrackDescription t : tracks) if (t.id == id) return t.name;
+        return "Off";
+    }
+
+    private Page mainPage() {
+        return new Page("SETTINGS", list -> {
+            PlayerService s = PlayerService.running;
+            boolean ready = s != null && s.ready;
+            if (ready) {
+                Display d = s.display();
+                row(list, "Monitor", d == null ? "-" : PlayerService.describe(d.getMode()), () -> push(modesPage()));
+                row(list, "Playback speed", speed(s.speed), () -> push(speedPage()));
+                row(list, "Captions", trackName(s.subtitleTracks(), s.subtitleTrack()), () -> push(captionsPage()));
+                row(list, "Audio track", trackName(s.audioTracks(), s.audioTrack()), () -> push(audioPage()));
+                row(list, "Screen fit", PlayerService.FITS[s.screenFit].split(" ")[0], () -> push(fitPage()));
+                toggle(list, "Loop video", s.looping, s::setLooping);
+            }
+            toggle(list, "Ambient backdrop", ambientOn(), this::setAmbient);
+            toggle(list, "Stats", statsCard.getVisibility() == View.VISIBLE, on -> toggleStats());
+            if (ready) {
+                row(list, "Diagnostics", "", () -> push(diagnosticsPage()));
+                danger(list, "Stop playback", () -> {
+                    stopService(new Intent(this, PlayerService.class));
+                    closeSheet();
+                });
+            }
+        });
+    }
+
+    private Page modesPage() {
+        return new Page("MONITOR", list -> {
+            PlayerService s = PlayerService.running;
+            Display d = s == null ? null : s.display();
+            if (d == null) return;
+            int current = s.modeId();
+            for (Display.Mode m : d.getSupportedModes()) {
+                choice(list, PlayerService.describe(m), m.getModeId() == current, () -> s.setMode(m.getModeId()));
+            }
+        });
+    }
+
+    private Page speedPage() {
+        return new Page("SPEED", list -> {
+            PlayerService s = PlayerService.running;
+            if (s == null) return;
+            for (float v : new float[] {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f}) {
+                choice(list, v == 1 ? "Normal" : speed(v), s.speed == v, () -> s.setSpeed(v));
+            }
+        });
+    }
+
+    private Page tracksPage(String heading, boolean audio) {
+        return new Page(heading, list -> {
+            PlayerService s = PlayerService.running;
+            if (s == null) return;
+            MediaPlayer.TrackDescription[] tracks = audio ? s.audioTracks() : s.subtitleTracks();
+            int current = audio ? s.audioTrack() : s.subtitleTrack();
+            if (tracks != null) {
+                for (MediaPlayer.TrackDescription t : tracks) {
+                    choice(list, t.name, t.id == current, () -> {
+                        if (audio) s.setAudioTrack(t.id); else s.setSubtitleTrack(t.id);
+                    });
+                }
+            }
+            if (!audio) row(list, "Load subtitle file", ".srt  .vtt", () -> pick("*/*", PICK_SUBTITLES));
+        });
+    }
+
+    private Page captionsPage() { return tracksPage("CAPTIONS", false); }
+
+    private Page audioPage() { return tracksPage("AUDIO", true); }
+
+    private Page fitPage() {
+        return new Page("SCREEN FIT", list -> {
+            PlayerService s = PlayerService.running;
+            if (s == null) return;
+            for (int i = 0; i < PlayerService.FITS.length; i++) {
+                final int fit = i;
+                choice(list, PlayerService.FITS[i], s.screenFit == i, () -> s.setScreenFit(fit));
+            }
+        });
+    }
+
+    private Page diagnosticsPage() {
+        return new Page("DIAGNOSTICS", list -> {
+            PlayerService s = PlayerService.running;
+            if (s == null) return;
+            for (int i = 0; i < PlayerService.TESTS.length; i++) {
+                final int test = i;
+                toggle(list, PlayerService.TESTS[i], s.test(i), on -> s.setTest(test, on));
+            }
+            danger(list, "Turn all off", () -> {
+                s.resetTests();
+                refreshSheet();
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- lifecycle
 
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) {
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!pages.isEmpty()) pop(); else super.onBackPressed();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        ticker.post(tick);
-        showControls();
+        handler.post(tick);
+        handler.postDelayed(ambientTick, AMBIENT_EVERY);
+        setControls(true);
     }
 
     @Override
     protected void onPause() {
-        ticker.removeCallbacks(tick);
-        ticker.removeCallbacks(hide);
+        handler.removeCallbacks(tick);
+        handler.removeCallbacks(ambientTick);
+        handler.removeCallbacks(hide);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        worker.execute(this::releaseRetriever);
+        worker.shutdown();
+        super.onDestroy();
     }
 }

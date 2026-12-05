@@ -269,6 +269,9 @@ public class PlayerService extends Service {
 
     MediaPlayer.TrackDescription[] subtitleTracks() { return ready ? player.getSpuTracks() : null; }
     MediaPlayer.TrackDescription[] audioTracks() { return ready ? player.getAudioTracks() : null; }
+    int subtitleTrack() { return ready ? player.getSpuTrack() : -1; }
+    int audioTrack() { return ready ? player.getAudioTrack() : -1; }
+    int modeId() { Display d = display(); return d == null ? -1 : d.getMode().getModeId(); }
     void setSubtitleTrack(int id) { if (ready) player.setSpuTrack(id); }
     void setAudioTrack(int id) { if (ready) player.setAudioTrack(id); }
 

@@ -2,17 +2,15 @@
 
 A test app that checks whether a Xiaomi Pad 8 can show separate content on an external monitor without root or developer mode. It does not provide screen extension yet.
 
-## Video player (v1.7)
+## Video player (v1.8)
 
-Playback uses VLC's engine, [libVLC](https://code.videolan.org/videolan/libvlcjni) (LGPL).
+Playback uses VLC's engine, [libVLC](https://code.videolan.org/videolan/libvlcjni) (LGPL). The tablet screen is a remote with frosted-glass controls, dot-matrix type and mirror-symmetric layouts.
 
-Open **Video player**, then **Open** and allow **Display over other apps** the first time. The video keeps playing on the monitor after you leave the app.
-
-- Tap the screen to show or hide controls; double-tap the left or right side to skip 10 seconds.
-- **CC**: choose a subtitle track, or load an `.srt` or `.vtt` file.
-- **Settings**: monitor resolution and refresh rate, speed, screen fit, audio track, loop.
-- **Stats**: frames shown, decoded and dropped per second, monitor mode and modes, app and battery state.
-- **Settings → Diagnostics**: switches for stutter tests (presentation window, software decoding, frame rate hint, stereo audio). All off is the v1.6 behaviour.
+- **Top**: Open and Captions on the left, Stats and Settings on the right, title in the middle.
+- **Centre**: back 10 s, play/pause, forward 10 s. Double-tap either side to skip; tap to show or hide controls.
+- **Bottom**: dotted seek bar between elapsed and remaining time.
+- **Settings sheet**: monitor mode, speed, captions (tracks or .srt/.vtt), audio track, screen fit, loop, ambient backdrop, stats, diagnostics, stop.
+- **Ambient backdrop**: one still frame every 10 seconds, blurred behind the controls. Turn it off in Settings if playback stutters.
 
 ## Test
 
@@ -29,7 +27,7 @@ Open **Video player**, then **Open** and allow **Display over other apps** the f
 | 4. Open our own screen | A blue screen appears on the monitor and not the tablet |
 | 5. Browse | The page shows on the monitor and the touchpad controls it |
 
-v1 on a Xiaomi Pad 8 with an HP P224: 1 and 2 passed; 3 failed with a permission denial. v1.1: 4 failed with the same denial; 5 showed the page on the monitor. v1.2 played video but paused on leaving the app. v1.3 played in the background but lagged with a 4K video. v1.4 still lagged, also with the preview off. VLC plays the same scene smoothly. v1.5 still stuttered. v1.6 stuttered on a 1080p 23.976 fps H.264 movie. v1.7 adds measurements; not yet tested.
+v1 on a Xiaomi Pad 8 with an HP P224: 1 and 2 passed; 3 failed with a permission denial. v1.1: 4 failed with the same denial; 5 showed the page on the monitor. v1.2 played video but paused on leaving the app. v1.3 played in the background but lagged with a 4K video. v1.4 still lagged, also with the preview off. VLC plays the same scene smoothly. v1.5 still stuttered. v1.6 stuttered on a 1080p 23.976 fps H.264 movie. v1.7 measured 0 dropped frames. v1.8 (new interface) is not yet tested.
 
 ## Build
 
