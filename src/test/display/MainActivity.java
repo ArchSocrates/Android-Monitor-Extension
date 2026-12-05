@@ -1,0 +1,120 @@
+package test.display;
+
+import android.app.Activity;
+import android.app.ActivityOptions;
+import android.app.Presentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.hardware.display.DisplayManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+public class MainActivity extends Activity {
+    private TextView log;
+    private Presentation presentation;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(48, 96, 48, 48);
+        button(box, "1. Check for monitor", new View.OnClickListener() {
+            public void onClick(View v) { check(); }
+        });
+        button(box, "2. Show different content on monitor", new View.OnClickListener() {
+            public void onClick(View v) { present(); }
+        });
+        button(box, "3. Open Chrome on monitor", new View.OnClickListener() {
+            public void onClick(View v) { openChrome(); }
+        });
+        button(box, "Stop (back to mirroring)", new View.OnClickListener() {
+            public void onClick(View v) { stop(); say("Stopped."); }
+        });
+        log = new TextView(this);
+        log.setTextSize(16);
+        log.setTextIsSelectable(true);
+        box.addView(log);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        setContentView(scroll);
+        say("Connect the monitor, tap Mirror, then try each button in order.");
+    }
+
+    private void button(LinearLayout box, String label, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setOnClickListener(action);
+        box.addView(b);
+    }
+
+    private void say(String text) { log.append("\n" + text + "\n"); }
+
+    private Display monitor() {
+        DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        Display[] list = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+        return list.length > 0 ? list[0] : null;
+    }
+
+    private void check() {
+        DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        for (Display d : dm.getDisplays()) {
+            say("Display " + d.getDisplayId() + ": " + d.getName());
+        }
+        say(monitor() != null ? "RESULT 1: PASS, monitor usable by apps."
+                              : "RESULT 1: FAIL, no usable monitor found.");
+    }
+
+    private void present() {
+        Display d = monitor();
+        if (d == null) { say("No usable monitor found."); return; }
+        stop();
+        try {
+            presentation = new Presentation(this, d);
+            TextView t = new TextView(presentation.getContext());
+            t.setText("This is the MONITOR.\nThe tablet should show something else.");
+            t.setTextSize(36);
+            t.setTextColor(Color.WHITE);
+            t.setBackgroundColor(Color.rgb(20, 90, 60));
+            t.setGravity(Gravity.CENTER);
+            presentation.setContentView(t);
+            presentation.show();
+            say("RESULT 2: sent. PASS only if the monitor is green and the tablet is not.");
+        } catch (Exception e) {
+            say("RESULT 2: FAIL, " + e);
+        }
+    }
+
+    private void openChrome() {
+        Display d = monitor();
+        if (d == null) { say("No usable monitor found."); return; }
+        stop();
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"));
+            i.setPackage("com.android.chrome");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            ActivityOptions o = ActivityOptions.makeBasic();
+            // Looked up by name because the build SDK predates this method.
+            ActivityOptions.class.getMethod("setLaunchDisplayId", int.class).invoke(o, d.getDisplayId());
+            startActivity(i, o.toBundle());
+            say("RESULT 3: request sent. PASS only if Chrome appeared on the monitor and not the tablet.");
+        } catch (Exception e) {
+            say("RESULT 3: FAIL, " + e);
+        }
+    }
+
+    private void stop() {
+        if (presentation != null) { presentation.dismiss(); presentation = null; }
+    }
+
+    @Override
+    protected void onDestroy() { stop(); super.onDestroy(); }
+}
