@@ -2,6 +2,15 @@
 
 A test app that checks whether a Xiaomi Pad 8 can show separate content on an external monitor without root or developer mode. It does not provide screen extension yet.
 
+## Tools (v1.11)
+
+The app opens on a home screen with four tools. Each shows its content on the monitor, keeps showing it while you use other apps, and uses the same glass and dot-matrix design.
+
+- **Videos**: the video player below.
+- **Photos**: pick photos; swipe, arrow keys or the buttons change them; pinch or double-tap to zoom (the monitor follows); slideshow with crossfade.
+- **PDF**: pages on the monitor; page bar, zoom, arrow keys. Tap the pen to draw with a finger, or just draw with a stylus. Undo, pen, highlighter, clear. "Save annotated copy" writes a new PDF with pages as pictures; the original is not changed.
+- **Write**: a pageless editor. Headings, bold, italic, bullet and numbered lists, undo and redo, Google Docs keyboard shortcuts (Ctrl+B, Ctrl+I, Ctrl+Alt+1/2, Ctrl+Shift+7/8). The monitor shows the text large with a red caret. Saves .docx and .md; opens .docx, .md and .txt, keeping only text, headings, lists, bold and italic. Your draft is kept between visits.
+
 ## Video player (v1.8)
 
 Playback uses VLC's engine, [libVLC](https://code.videolan.org/videolan/libvlcjni) (LGPL). The tablet screen is a remote with frosted-glass controls, dot-matrix type and mirror-symmetric layouts.
@@ -28,7 +37,7 @@ Playback uses VLC's engine, [libVLC](https://code.videolan.org/videolan/libvlcjn
 | 4. Open our own screen | A blue screen appears on the monitor and not the tablet |
 | 5. Browse | The page shows on the monitor and the touchpad controls it |
 
-v1 on a Xiaomi Pad 8 with an HP P224: 1 and 2 passed; 3 failed with a permission denial. v1.1: 4 failed with the same denial; 5 showed the page on the monitor. v1.2 played video but paused on leaving the app. v1.3 played in the background but lagged with a 4K video. v1.4 still lagged, also with the preview off. VLC plays the same scene smoothly. v1.5 still stuttered. v1.6 stuttered on a 1080p 23.976 fps H.264 movie. v1.7 measured 0 dropped frames. v1.8 drew the picture at the bottom of the monitor and Screen fit had no effect. v1.9 placed the picture correctly. v1.10 polishes the interface and reads the video size from the track; not yet tested.
+v1 on a Xiaomi Pad 8 with an HP P224: 1 and 2 passed; 3 failed with a permission denial. v1.1: 4 failed with the same denial; 5 showed the page on the monitor. v1.2 played video but paused on leaving the app. v1.3 played in the background but lagged with a 4K video. v1.4 still lagged, also with the preview off. VLC plays the same scene smoothly. v1.5 still stuttered. v1.6 stuttered on a 1080p 23.976 fps H.264 movie. v1.7 measured 0 dropped frames. v1.8 drew the picture at the bottom of the monitor and Screen fit had no effect. v1.9 placed the picture correctly. v1.10 polished the interface. v1.11 adds the tools; not yet tested on a device.
 
 ## Build
 

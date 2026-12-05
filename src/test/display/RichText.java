@@ -499,6 +499,9 @@ final class RichText {
                         String v = String.valueOf(p.getAttributeValue(null, "w:val")).toLowerCase().replace(" ", "");
                         if (v.equals("title") || v.equals("heading1")) type = H1;
                         else if (v.startsWith("heading") || v.equals("subtitle")) type = H2;
+                        // Word often marks lists with a style rather than numbering codes.
+                        else if (v.startsWith("listnumber")) type = NUMBER;
+                        else if (v.startsWith("listbullet")) type = BULLET;
                         break;
                     }
                     case "w:numId": {
