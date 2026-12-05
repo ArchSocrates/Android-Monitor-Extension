@@ -7,17 +7,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.hardware.display.DisplayManager;
-import android.media.AudioManager;
-import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
-import android.view.WindowManager;
 import android.view.View;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -26,7 +20,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 public class MainActivity extends Activity {
@@ -35,17 +28,6 @@ public class MainActivity extends Activity {
     private WebView web;
     private View dot;
     private EditText address;
-    private static final int PICK_VIDEO = 1;
-    private MediaPlayer player;
-    private boolean ready;
-    private SeekBar seek;
-    private final Handler ticker = new Handler();
-    private final Runnable tick = new Runnable() {
-        public void run() {
-            if (player != null && ready) seek.setProgress(player.getCurrentPosition());
-            ticker.postDelayed(this, 500);
-        }
-    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -53,25 +35,12 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(48, 96, 48, 48);
-        button(box, "Play a video on monitor", new View.OnClickListener() {
-            public void onClick(View v) { pickVideo(); }
-        });
-        button(box, "Video: play / pause", new View.OnClickListener() {
+        button(box, "Video player", new View.OnClickListener() {
             public void onClick(View v) {
-                if (player == null || !ready) return;
-                if (player.isPlaying()) player.pause(); else player.start();
+                stop();
+                startActivity(new Intent(MainActivity.this, PlayerActivity.class));
             }
         });
-        seek = new SeekBar(this);
-        seek.setPadding(48, 32, 48, 32);
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int position, boolean fromUser) {
-                if (fromUser && player != null && ready) player.seekTo(position);
-            }
-            public void onStartTrackingTouch(SeekBar s) { }
-            public void onStopTrackingTouch(SeekBar s) { }
-        });
-        box.addView(seek);
         button(box, "1. Check for monitor", new View.OnClickListener() {
             public void onClick(View v) { check(); }
         });
@@ -241,123 +210,7 @@ public class MainActivity extends Activity {
         return pad;
     }
 
-    private void pickVideo() {
-        if (monitor() == null) { say("No usable monitor found."); return; }
-        stop();
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("video/*");
-        startActivityForResult(i, PICK_VIDEO);
-    }
-
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        if (request == PICK_VIDEO && result == RESULT_OK && data != null) play(data.getData());
-    }
-
-    /** The largest mode the monitor offers, preferring the refresh rate nearest 60 Hz. */
-    private Display.Mode bestMode(Display d) {
-        Display.Mode best = d.getMode();
-        for (Display.Mode m : d.getSupportedModes()) {
-            long size = (long) m.getPhysicalWidth() * m.getPhysicalHeight();
-            long bestSize = (long) best.getPhysicalWidth() * best.getPhysicalHeight();
-            if (size > bestSize || (size == bestSize
-                    && Math.abs(m.getRefreshRate() - 60) < Math.abs(best.getRefreshRate() - 60))) {
-                best = m;
-            }
-        }
-        return best;
-    }
-
-    private String describe(Display.Mode m) {
-        return m.getPhysicalWidth() + "x" + m.getPhysicalHeight() + " at " + Math.round(m.getRefreshRate()) + " Hz";
-    }
-
-    private void play(final Uri video) {
-        Display d = monitor();
-        if (d == null) { say("No usable monitor found."); return; }
-        try {
-            stop();
-            Display.Mode mode = bestMode(d);
-            presentation = new Presentation(this, d);
-            WindowManager.LayoutParams params = presentation.getWindow().getAttributes();
-            params.preferredDisplayModeId = mode.getModeId();
-            presentation.getWindow().setAttributes(params);
-            presentation.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            Context c = presentation.getContext();
-            final FrameLayout frame = new FrameLayout(c);
-            frame.setBackgroundColor(Color.BLACK);
-            final SurfaceView surface = new SurfaceView(c);
-            frame.addView(surface, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-            presentation.setContentView(frame);
-            say("Asking the monitor for " + describe(mode) + ".");
-
-            final MediaPlayer p = new MediaPlayer();
-            player = p;
-            p.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            p.setDataSource(this, video);
-            p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-                public void onPrepared(MediaPlayer mp) {
-                    ready = true;
-                    seek.setMax(mp.getDuration());
-                    mp.start();
-                    ticker.post(tick);
-                }
-            });
-            p.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() {
-                public void onVideoSizeChanged(MediaPlayer mp, int w, int h) {
-                    if (w == 0 || h == 0 || presentation == null) return;
-                    float scale = Math.min((float) frame.getWidth() / w, (float) frame.getHeight() / h);
-                    surface.setLayoutParams(new FrameLayout.LayoutParams(
-                            Math.round(w * scale), Math.round(h * scale), Gravity.CENTER));
-                    say("Video is " + w + "x" + h + ". Monitor is now "
-                            + describe(presentation.getDisplay().getMode()) + ".");
-                }
-            });
-            p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                public boolean onError(MediaPlayer mp, int what, int extra) {
-                    say("Could not play this video (error " + what + ", " + extra + ").");
-                    stop();
-                    return true;
-                }
-            });
-            surface.getHolder().addCallback(new SurfaceHolder.Callback() {
-                private boolean started;
-                public void surfaceCreated(SurfaceHolder holder) {
-                    if (player != p) return;
-                    p.setDisplay(holder);
-                    if (!started) { started = true; p.prepareAsync(); }
-                }
-                public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) { }
-                public void surfaceDestroyed(SurfaceHolder holder) {
-                    if (player == p) p.setDisplay(null);
-                }
-            });
-            presentation.show();
-        } catch (Exception e) {
-            say("Could not play this video: " + e);
-            stop();
-        }
-    }
-
-    private void releaseVideo() {
-        ticker.removeCallbacks(tick);
-        ready = false;
-        if (player != null) { player.release(); player = null; }
-        if (seek != null) seek.setProgress(0);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    }
-
-    @Override
-    protected void onStop() {
-        if (player != null && ready && player.isPlaying()) player.pause();
-        super.onStop();
-    }
-
     private void stop() {
-        releaseVideo();
         if (presentation != null) { presentation.dismiss(); presentation = null; }
         if (web != null) { web.destroy(); web = null; }
     }
