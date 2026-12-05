@@ -12,7 +12,9 @@ import android.view.View;
 /** Icons drawn from dots and rounded strokes. Every shape is mirror-symmetric. */
 final class GlyphIcon extends View {
     static final int PLAY = 0, BACK10 = 1, FWD10 = 2, CC = 3, SETTINGS = 4, STATS = 5, OPEN = 6,
-            STOP = 7, BACK = 8, NEXT = 9, CHECK = 10;
+            STOP = 7, BACK = 8, NEXT = 9, CHECK = 10, PREV_PAGE = 11, NEXT_PAGE = 12, PHOTO = 13, DOC = 14,
+            WRITE = 15, PEN = 16, HIGHLIGHT = 17, UNDO = 18, REDO = 19, SAVE = 20, BULLETS = 21, NUMBERS = 22,
+            CLEAR = 23;
 
     private final int type;
     private final float scale;
@@ -101,6 +103,116 @@ final class GlyphIcon extends View {
                 box.set(cx - 0.34f * s, cy - 0.34f * s, cx + 0.34f * s, cy + 0.34f * s);
                 c.drawRoundRect(box, 0.14f * s, 0.14f * s, fill);
                 break;
+            case PREV_PAGE:
+            case NEXT_PAGE: {
+                float d = type == NEXT_PAGE ? 1 : -1;
+                for (int i = 0; i < 3; i++) {
+                    float f = i / 2f;
+                    c.drawCircle(cx + d * (0.16f - 0.32f * f) * s, cy - 0.36f * f * s, dot(s) * 1.15f, dotsOn);
+                    if (i > 0) c.drawCircle(cx + d * (0.16f - 0.32f * f) * s, cy + 0.36f * f * s, dot(s) * 1.15f, dotsOn);
+                }
+                break;
+            }
+            case PHOTO:
+                frame(c, s, cx, cy, 5, 4, 0.25f);
+                c.drawCircle(cx, cy - 0.1f * s, dot(s), dotsOn);
+                c.drawCircle(cx - 0.12f * s, cy + 0.05f * s, dot(s), dotsOn);
+                c.drawCircle(cx + 0.12f * s, cy + 0.05f * s, dot(s), dotsOn);
+                c.drawCircle(cx - 0.24f * s, cy + 0.2f * s, dot(s), dotsOn);
+                c.drawCircle(cx, cy + 0.2f * s, dot(s), dotsOn);
+                c.drawCircle(cx + 0.24f * s, cy + 0.2f * s, dot(s), dotsOn);
+                break;
+            case DOC:
+                frame(c, s, cx, cy, 4, 5, 0.24f);
+                for (int row = -1; row <= 1; row++) {
+                    c.drawCircle(cx - 0.12f * s, cy + row * 0.24f * s, dot(s), dotsOn);
+                    c.drawCircle(cx + 0.12f * s, cy + row * 0.24f * s, dot(s), dotsOn);
+                }
+                break;
+            case WRITE: {
+                int[] lengths = {5, 3, 5};
+                for (int row = 0; row < 3; row++) {
+                    int n = lengths[row];
+                    for (int i = 0; i < n; i++) {
+                        c.drawCircle(cx + (i - (n - 1) / 2f) * 0.2f * s, cy + (row - 1) * 0.3f * s, dot(s), dotsOn);
+                    }
+                }
+                break;
+            }
+            case PEN:
+            case HIGHLIGHT: {
+                boolean wide = type == HIGHLIGHT;
+                for (int i = 0; i < 4; i++) {
+                    float y = cy + (-0.45f + i * 0.18f) * s;
+                    if (wide) {
+                        c.drawCircle(cx - 0.1f * s, y, dot(s), dotsOn);
+                        c.drawCircle(cx + 0.1f * s, y, dot(s), dotsOn);
+                    } else {
+                        c.drawCircle(cx, y, dot(s), dotsOn);
+                    }
+                }
+                path.reset();
+                if (wide) {
+                    box.set(cx - 0.18f * s, cy + 0.26f * s, cx + 0.18f * s, cy + 0.42f * s);
+                    c.drawRoundRect(box, 0.05f * s, 0.05f * s, fill);
+                } else {
+                    path.moveTo(cx - 0.12f * s, cy + 0.24f * s);
+                    path.lineTo(cx + 0.12f * s, cy + 0.24f * s);
+                    path.lineTo(cx, cy + 0.5f * s);
+                    path.close();
+                    c.drawPath(path, fill);
+                }
+                break;
+            }
+            case UNDO:
+            case REDO: {
+                c.save();
+                if (type == UNDO) c.scale(-1, 1, cx, cy);
+                float r = 0.4f * s, oy = cy + 0.12f * s;
+                for (int i = 0; i < 7; i++) {
+                    double ang = Math.PI + Math.PI * i / 6;
+                    if (i == 6) break;
+                    c.drawCircle(cx + (float) Math.cos(ang) * r, oy + (float) Math.sin(ang) * r, dot(s), dotsOn);
+                }
+                path.reset();
+                path.moveTo(cx + r, oy + 0.2f * s);
+                path.lineTo(cx + r - 0.15f * s, oy - 0.04f * s);
+                path.lineTo(cx + r + 0.15f * s, oy - 0.04f * s);
+                path.close();
+                c.drawPath(path, fill);
+                c.restore();
+                break;
+            }
+            case SAVE:
+                for (int i = 0; i < 3; i++) c.drawCircle(cx, cy + (-0.45f + i * 0.18f) * s, dot(s), dotsOn);
+                path.reset();
+                path.moveTo(cx - 0.18f * s, cy + 0.06f * s);
+                path.lineTo(cx + 0.18f * s, cy + 0.06f * s);
+                path.lineTo(cx, cy + 0.28f * s);
+                path.close();
+                c.drawPath(path, fill);
+                for (int i = -2; i <= 2; i++) c.drawCircle(cx + i * 0.2f * s, cy + 0.45f * s, dot(s), dotsOn);
+                break;
+            case BULLETS:
+            case NUMBERS:
+                for (int row = -1; row <= 1; row++) {
+                    float y = cy + row * 0.32f * s;
+                    if (type == BULLETS) {
+                        c.drawCircle(cx - 0.4f * s, y, dot(s) * 1.4f, dotsOn);
+                    } else {
+                        String n = String.valueOf(row + 2);
+                        float cell = 0.04f * s;
+                        DotFont.draw(c, n, cx - 0.4f * s - DotFont.width(n, cell) / 2, y - 3.5f * cell, cell, dotsOn, null);
+                    }
+                    for (int i = 0; i < 3; i++) c.drawCircle(cx + (-0.1f + i * 0.2f) * s, y, dot(s), dotsOn);
+                }
+                break;
+            case CLEAR:
+                for (int i = -2; i <= 2; i++) {
+                    c.drawCircle(cx + i * 0.15f * s, cy + i * 0.15f * s, dot(s), dotsOn);
+                    if (i != 0) c.drawCircle(cx + i * 0.15f * s, cy - i * 0.15f * s, dot(s), dotsOn);
+                }
+                break;
             case BACK:
             case NEXT: {
                 float d = type == NEXT ? 1 : -1;
@@ -182,6 +294,16 @@ final class GlyphIcon extends View {
         c.drawPath(path, fill);
         fill.setPathEffect(null);
         drawWord(c, "10", cx, cy, s * 0.07f);
+    }
+
+    /** A rectangle outlined with dots: columns x rows, centred. */
+    private void frame(Canvas c, float s, float cx, float cy, int cols, int rows, float step) {
+        for (int i = 0; i < cols; i++) {
+            for (int j = 0; j < rows; j++) {
+                if (i != 0 && j != 0 && i != cols - 1 && j != rows - 1) continue;
+                c.drawCircle(cx + (i - (cols - 1) / 2f) * step * s, cy + (j - (rows - 1) / 2f) * step * s, dot(s), dotsOn);
+            }
+        }
     }
 
     private void drawWord(Canvas c, String word, float cx, float cy, float cell) {

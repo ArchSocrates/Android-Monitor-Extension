@@ -365,6 +365,7 @@ public class PlayerService extends Service {
             stopSelf();
         } else {
             running = this;
+            stopService(new Intent(this, StageService.class));
             video = intent.getData();
             speed = 1;
             videoWidth = videoHeight = 0;
