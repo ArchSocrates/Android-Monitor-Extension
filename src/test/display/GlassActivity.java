@@ -424,7 +424,7 @@ public abstract class GlassActivity extends Activity {
         list.addView(d, p);
     }
 
-    private LinearLayout rowShell(LinearLayout list) {
+    protected LinearLayout rowShell(LinearLayout list) {
         divider(list);
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -433,7 +433,7 @@ public abstract class GlassActivity extends Activity {
         return r;
     }
 
-    private TextView label(String s, int color) {
+    protected TextView label(String s, int color) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(16);

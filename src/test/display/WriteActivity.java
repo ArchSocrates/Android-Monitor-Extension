@@ -1,60 +1,77 @@
 package test.display;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
-import android.text.Spanned;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 
-/** A pageless writing app: type on the tablet, read it large on the monitor. */
+/** A Google Docs-style editor: type on the tablet, read it large on the monitor. */
 public class WriteActivity extends GlassActivity {
     private static final int OPEN = 1, SAVE_DOCX = 2, SAVE_MD = 3;
     private static final String DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     private static final float[] MONITOR_SIZES = {26, 32, 40};
+    private static final int[] SIZES = {8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72};
+    private static final int[] COLOURS = {0xFFE53935, 0xFFFB8C00, 0xFFFDD835, 0xFF43A047, 0xFF00ACC1, 0xFF1E88E5, 0xFF8E24AA, 0xFFD81B60, 0xFF9E9E9E};
+    private static final String[] COLOUR_NAMES = {"Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink", "Grey"};
+    private static final int[] MARKERS = {0xFFFFF176, 0xFFA5D6A7, 0xFF90CAF9, 0xFFF48FB1, 0xFFFFCC80, 0xFFCE93D8};
+    private static final String[] MARKER_NAMES = {"Yellow", "Green", "Blue", "Pink", "Orange", "Purple"};
 
     private EditText editor;
-    private int margin;
-    private DotText words;
+    private FrameLayout page;
+    private TextView docTitle;
+    private TextView status;
     private SharedPreferences prefs;
     private boolean applying;
     private int insertAt = -1;
     private String inserted = "";
 
+    // Toolbar pieces whose look follows the cursor.
+    private DotText styleLabel;
+    private DotText sizeLabel;
+    private GlyphIcon bold, italic, underline, strike, colour, alignLeft, alignCenter, alignRight, bullets, checks, numbers;
+    private View markerBar;
+
     private Uri file;
-    private String fileName = "Untitled";
+    private String fileName = "Untitled document";
     private boolean ownFile;
     private boolean dirty;
     private boolean wantMonitor = true;
-    private long leaveArmedAt;
+    private String saveState = "";
 
-    // Monitor views; null when not showing.
     private MirrorText mirror;
     private ScrollView mirrorScroll;
     private float mirrorScale = 1;
@@ -62,16 +79,19 @@ public class WriteActivity extends GlassActivity {
     private final ArrayList<SpannableStringBuilder> history = new ArrayList<>();
     private final ArrayList<Integer> historyCaret = new ArrayList<>();
     private int historyAt = -1;
+    private String lastSignature = "";
 
     private final Runnable mirrorNow = this::updateMirror;
     private final Runnable snapshotNow = this::snapshot;
+    private final Runnable toolbarNow = this::refreshToolbar;
+    private final Runnable autosaveNow = this::autosave;
 
     /** The monitor's copy of the text, with a red caret where the tablet's cursor is. */
     static final class MirrorText extends TextView {
         int caret = -1;
         private final Paint caretPaint = new Paint();
 
-        MirrorText(android.content.Context c) {
+        MirrorText(Context c) {
             super(c);
             caretPaint.setColor(Ui.RED);
         }
@@ -92,37 +112,21 @@ public class WriteActivity extends GlassActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("write", MODE_PRIVATE);
-        margin = Ui.dp(28);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
 
-        // Formatting toolbar: four on each side of the centre line.
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER);
-        bar.setBackground(new Ui.Glass(-1, Ui.GLASS));
-        bar.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
-        View[] tools = {
-                labelCircle("H1", () -> block(RichText.H1)),
-                labelCircle("H2", () -> block(RichText.H2)),
-                labelCircle("B", () -> inline(Typeface.BOLD)),
-                labelCircle("I", () -> inline(Typeface.ITALIC)),
-                circle(GlyphIcon.BULLETS, 0.42f, () -> block(RichText.BULLET)),
-                circle(GlyphIcon.NUMBERS, 0.42f, () -> block(RichText.NUMBER)),
-                circle(GlyphIcon.UNDO, 0.42f, this::undo),
-                circle(GlyphIcon.REDO, 0.42f, this::redo)};
-        int size = Ui.dp(44);
-        for (int i = 0; i < tools.length; i++) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
-            if (i > 0) p.leftMargin = Ui.dp(i == 4 ? 28 : 8);
-            bar.addView(tools[i], p);
-        }
-        topBar(circle(GlyphIcon.BACK, 0.5f, this::leave), circle(GlyphIcon.SETTINGS, 0.44f, () -> openSheet(settings())), bar);
+        buildHeader();
+        buildToolbar();
+        buildRail();
 
-        FrameLayout card = new FrameLayout(this);
-        card.setBackground(new Ui.Glass(Ui.dp(24), Ui.DARK_GLASS));
+        // The page: a column like a Docs page, starting under the toolbar and running to the bottom.
+        page = new FrameLayout(this);
         editor = new EditText(this) {
             @Override
             protected void onSelectionChanged(int start, int end) {
                 super.onSelectionChanged(start, end);
-                if (mirrorNow != null) {
+                if (toolbarNow != null) {
+                    handler.removeCallbacks(toolbarNow);
+                    handler.postDelayed(toolbarNow, 30);
                     handler.removeCallbacks(mirrorNow);
                     handler.postDelayed(mirrorNow, 30);
                 }
@@ -130,18 +134,18 @@ public class WriteActivity extends GlassActivity {
         };
         editor.setBackground(null);
         editor.setGravity(Gravity.TOP | Gravity.START);
-        editor.setTextColor(Ui.WHITE);
-        editor.setHintTextColor(0x66FFFFFF);
-        editor.setHint("Start writing...");
-        editor.setTextSize(18);
-        editor.setLineSpacing(0, 1.25f);
-        editor.setPadding(Ui.dp(32), Ui.dp(28), Ui.dp(32), Ui.dp(28));
+        editor.setHint("Start typing...");
+        editor.setTextSize(17);
+        editor.setLineSpacing(0, 1.3f);
+        editor.setPadding(Ui.dp(64), Ui.dp(56), Ui.dp(64), Ui.dp(240));
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         editor.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         editor.setSingleLine(false);
         editor.setHorizontallyScrolling(false);
         editor.setVerticalScrollBarEnabled(false);
+        RichText.margin = Ui.dp(28);
+        RichText.pxPerPt = editor.getTextSize() / RichText.BASE_PT;
         editor.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -160,90 +164,353 @@ public class WriteActivity extends GlassActivity {
                 changed();
             }
         });
-        card.addView(editor, match());
-        int width = Math.min(Ui.dp(920), getResources().getDisplayMetrics().widthPixels - Ui.dp(56));
-        FrameLayout.LayoutParams cp = at(width, -1, Gravity.CENTER_HORIZONTAL);
-        cp.topMargin = Ui.dp(100);
-        cp.bottomMargin = Ui.dp(100);
-        root.addView(card, cp);
-
-        FrameLayout count = new FrameLayout(this);
-        count.setBackground(new Ui.Glass(-1, Ui.GLASS));
-        count.setPadding(Ui.dp(24), 0, Ui.dp(24), 0);
-        words = new DotText(this, Ui.dp(2.6f), Ui.WHITE, false);
-        count.addView(words, at(-2, -2, Gravity.CENTER));
-        FrameLayout.LayoutParams wp = at(-2, Ui.dp(44), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        wp.bottomMargin = Ui.dp(32);
-        root.addView(count, wp);
+        editor.setOnTouchListener((v, ev) -> ev.getActionMasked() == MotionEvent.ACTION_UP && tapCheckbox(ev));
+        page.addView(editor, match());
+        int width = Math.min(Ui.dp(816), screenW - Ui.dp(200));
+        FrameLayout.LayoutParams pp = at(width, -1, Gravity.CENTER_HORIZONTAL);
+        pp.topMargin = Ui.dp(176);
+        root.addView(page, pp);
+        applyPageStyle();
 
         finishLayout();
         loadDraft();
     }
 
+    // ---------------------------------------------------------------- layout
+
+    private void buildHeader() {
+        FrameLayout header = new FrameLayout(this);
+        int size = Ui.dp(52);
+        LinearLayout left = new LinearLayout(this);
+        left.setGravity(Gravity.CENTER_VERTICAL);
+        left.addView(circle(GlyphIcon.BACK, 0.5f, this::finish), new LinearLayout.LayoutParams(size, size));
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        docTitle = new TextView(this);
+        docTitle.setTextSize(22);
+        docTitle.setTextColor(Ui.WHITE);
+        docTitle.setSingleLine(true);
+        docTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        docTitle.setMaxWidth(getResources().getDisplayMetrics().widthPixels / 2);
+        status = new TextView(this);
+        status.setTextSize(12);
+        status.setTextColor(0x99FFFFFF);
+        names.addView(docTitle);
+        names.addView(status);
+        Ui.pressable(names, 0.97f, () -> openSheet(renamePage()));
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-2, -2);
+        np.leftMargin = Ui.dp(20);
+        left.addView(names, np);
+        header.addView(left, at(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+
+        LinearLayout right = new LinearLayout(this);
+        right.setGravity(Gravity.CENTER_VERTICAL);
+        int small = Ui.dp(48);
+        right.addView(circle(GlyphIcon.OPEN, 0.42f, () -> confirmThen(this::newDocument)), new LinearLayout.LayoutParams(small, small));
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(small, small);
+        mp.leftMargin = Ui.dp(14);
+        right.addView(circle(GlyphIcon.MONITOR, 0.46f, this::toggleMonitor), mp);
+        FrameLayout save = new FrameLayout(this);
+        save.setBackground(new Ui.Glass(-1, 0x40FFFFFF));
+        DotText saveText = new DotText(this, Ui.dp(3), Ui.WHITE, false);
+        saveText.setText("SAVE");
+        save.addView(saveText, at(-2, -2, Gravity.CENTER));
+        Ui.pressable(save, 0.92f, this::save);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(Ui.dp(120), small);
+        sp.leftMargin = Ui.dp(14);
+        right.addView(save, sp);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(small, small);
+        gp.leftMargin = Ui.dp(14);
+        right.addView(circle(GlyphIcon.SETTINGS, 0.44f, () -> openSheet(settings())), gp);
+        header.addView(right, at(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
+
+        FrameLayout.LayoutParams p = at(-1, size, Gravity.TOP);
+        p.topMargin = Ui.dp(24);
+        p.leftMargin = p.rightMargin = Ui.dp(28);
+        root.addView(header, p);
+    }
+
+    private GlyphIcon tool(GlyphIcon g, Runnable action) {
+        Ui.pressable(g, 0.86f, action);
+        return g;
+    }
+
+    private void buildToolbar() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
+
+        group(row,
+                tool(new GlyphIcon(this, GlyphIcon.UNDO, false, 0.5f), this::undo),
+                tool(new GlyphIcon(this, GlyphIcon.REDO, false, 0.5f), this::redo));
+
+        FrameLayout stylePill = new FrameLayout(this);
+        stylePill.setBackground(new Ui.Glass(-1, 0x1AFFFFFF));
+        styleLabel = new DotText(this, Ui.dp(2.4f), Ui.WHITE, false);
+        stylePill.addView(styleLabel, at(-2, -2, Gravity.CENTER));
+        Ui.pressable(stylePill, 0.94f, () -> openSheet(stylePage()));
+        stylePill.setMinimumWidth(Ui.dp(110));
+        LinearLayout styleGroup = new LinearLayout(this);
+        styleGroup.addView(stylePill, new LinearLayout.LayoutParams(Ui.dp(116), Ui.dp(40)));
+        addGroup(row, styleGroup);
+
+        sizeLabel = new DotText(this, Ui.dp(2.6f), Ui.WHITE, false);
+        FrameLayout sizeBox = new FrameLayout(this);
+        sizeBox.setBackground(new Ui.Glass(Ui.dp(10), 0x1AFFFFFF));
+        sizeBox.addView(sizeLabel, at(-2, -2, Gravity.CENTER));
+        Ui.pressable(sizeBox, 0.92f, () -> openSheet(sizePage()));
+        LinearLayout sizeGroup = new LinearLayout(this);
+        sizeGroup.setGravity(Gravity.CENTER_VERTICAL);
+        sizeGroup.addView(tool(GlyphIcon.label(this, "-", GlyphIcon.DECO_NONE), () -> stepSize(-1)), new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(44)));
+        sizeGroup.addView(sizeBox, new LinearLayout.LayoutParams(Ui.dp(52), Ui.dp(40)));
+        sizeGroup.addView(tool(GlyphIcon.label(this, "+", GlyphIcon.DECO_NONE), () -> stepSize(1)), new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(44)));
+        addGroup(row, sizeGroup);
+
+        bold = tool(GlyphIcon.label(this, "B", GlyphIcon.DECO_NONE), () -> inline(RichText.BOLD));
+        italic = tool(GlyphIcon.label(this, "I", GlyphIcon.DECO_NONE), () -> inline(RichText.ITALIC));
+        underline = tool(GlyphIcon.label(this, "U", GlyphIcon.DECO_UNDERLINE), () -> inline(RichText.UNDERLINE));
+        strike = tool(GlyphIcon.label(this, "S", GlyphIcon.DECO_STRIKE), () -> inline(RichText.STRIKE));
+        colour = tool(GlyphIcon.label(this, "A", GlyphIcon.DECO_BAR), () -> openSheet(colourPage(false)));
+        FrameLayout marker = new FrameLayout(this);
+        marker.addView(new GlyphIcon(this, GlyphIcon.HIGHLIGHT, false, 0.44f), match());
+        markerBar = new View(this);
+        GradientDrawable bar = new GradientDrawable();
+        bar.setCornerRadius(Ui.dp(2));
+        bar.setColor(0x00000000);
+        markerBar.setBackground(bar);
+        FrameLayout.LayoutParams mb = at(Ui.dp(22), Ui.dp(4), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        mb.bottomMargin = Ui.dp(5);
+        marker.addView(markerBar, mb);
+        Ui.pressable(marker, 0.86f, () -> openSheet(colourPage(true)));
+        group(row, bold, italic, underline, strike, colour, marker);
+
+        alignLeft = tool(new GlyphIcon(this, GlyphIcon.ALIGN_LEFT, false, 0.44f), () -> align(RichText.LEFT));
+        alignCenter = tool(new GlyphIcon(this, GlyphIcon.ALIGN_CENTER, false, 0.44f), () -> align(RichText.CENTER));
+        alignRight = tool(new GlyphIcon(this, GlyphIcon.ALIGN_RIGHT, false, 0.44f), () -> align(RichText.RIGHT));
+        group(row, alignLeft, alignCenter, alignRight);
+
+        bullets = tool(new GlyphIcon(this, GlyphIcon.BULLETS, false, 0.44f), () -> list(RichText.BULLET));
+        checks = tool(new GlyphIcon(this, GlyphIcon.CHECKLIST, false, 0.44f), () -> list(RichText.CHECK));
+        numbers = tool(new GlyphIcon(this, GlyphIcon.NUMBERS, false, 0.44f), () -> list(RichText.NUMBER));
+        group(row, bullets, checks, numbers);
+
+        group(row,
+                tool(new GlyphIcon(this, GlyphIcon.OUTDENT, false, 0.44f), () -> indent(-1)),
+                tool(new GlyphIcon(this, GlyphIcon.INDENT, false, 0.44f), () -> indent(1)),
+                tool(new GlyphIcon(this, GlyphIcon.CLEAR_FORMAT, false, 0.44f), this::clearFormatting));
+
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(row, new FrameLayout.LayoutParams(-2, -1));
+        FrameLayout capsule = new FrameLayout(this);
+        capsule.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        capsule.addView(scroll, at(-2, -1, Gravity.CENTER));
+        FrameLayout.LayoutParams p = at(-1, Ui.dp(60), Gravity.TOP);
+        p.topMargin = Ui.dp(96);
+        p.leftMargin = p.rightMargin = Ui.dp(28);
+        root.addView(capsule, p);
+    }
+
+    private void group(LinearLayout row, View... items) {
+        LinearLayout g = new LinearLayout(this);
+        g.setGravity(Gravity.CENTER_VERTICAL);
+        for (View v : items) g.addView(v, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
+        addGroup(row, g);
+    }
+
+    /** Groups are separated by a short column of three dots. */
+    private void addGroup(LinearLayout row, View g) {
+        if (row.getChildCount() > 0) {
+            LinearLayout sep = new LinearLayout(this);
+            sep.setOrientation(LinearLayout.VERTICAL);
+            sep.setGravity(Gravity.CENTER);
+            for (int i = 0; i < 3; i++) {
+                View dot = new View(this);
+                GradientDrawable d = new GradientDrawable();
+                d.setShape(GradientDrawable.OVAL);
+                d.setColor(0x40FFFFFF);
+                dot.setBackground(d);
+                LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(Ui.dp(3), Ui.dp(3));
+                dp.topMargin = dp.bottomMargin = Ui.dp(2);
+                sep.addView(dot, dp);
+            }
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Ui.dp(24), -1);
+            row.addView(sep, p);
+        }
+        row.addView(g);
+    }
+
+    private void buildRail() {
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setGravity(Gravity.CENTER);
+        rail.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        rail.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+        int s = Ui.dp(48);
+        rail.addView(tool(new GlyphIcon(this, GlyphIcon.KEYBOARD, false, 0.48f), this::toggleKeyboard), new LinearLayout.LayoutParams(s, s));
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(s, s);
+        second.topMargin = Ui.dp(8);
+        rail.addView(tool(new GlyphIcon(this, GlyphIcon.OUTLINE, false, 0.48f), () -> openSheet(outlinePage())), second);
+        FrameLayout.LayoutParams p = at(Ui.dp(64), -2, Gravity.START | Gravity.CENTER_VERTICAL);
+        p.leftMargin = Ui.dp(28);
+        root.addView(rail, p);
+    }
+
+    private void applyPageStyle() {
+        boolean paper = prefs.getBoolean("paperTablet", false);
+        page.setBackground(new Ui.Glass(Ui.dp(18), paper ? 0xFFF7F5EF : 0xF20B0B0D));
+        editor.setTextColor(paper ? 0xFF1A1A1A : Ui.WHITE);
+        editor.setHintTextColor(paper ? 0x661A1A1A : 0x66FFFFFF);
+    }
+
     // ---------------------------------------------------------------- editing
+
+    private int selStart() { return Math.max(0, editor.getSelectionStart()); }
+
+    private int selEnd() { return Math.max(0, editor.getSelectionEnd()); }
+
+    /** Runs a change to the formatting without it counting as typing. */
+    private void edit(Runnable change) {
+        applying = true;
+        try {
+            change.run();
+        } finally {
+            applying = false;
+        }
+        changed();
+        refreshToolbar();
+    }
+
+    private void inline(int kind) { edit(() -> RichText.toggle(editor.getText(), selStart(), selEnd(), kind)); }
+
+    private void setValue(int kind, Integer value) { edit(() -> RichText.setValue(editor.getText(), selStart(), selEnd(), kind, value)); }
+
+    private void list(int kind) { edit(() -> RichText.toggleList(editor.getText(), selStart(), selEnd(), kind)); }
+
+    private void style(int style) { edit(() -> RichText.setStyle(editor.getText(), selStart(), selEnd(), style)); }
+
+    private void align(int a) { edit(() -> RichText.setAlign(editor.getText(), selStart(), selEnd(), a)); }
+
+    private void indent(int delta) { edit(() -> RichText.changeIndent(editor.getText(), selStart(), selEnd(), delta)); }
+
+    private void clearFormatting() { edit(() -> RichText.clearFormatting(editor.getText(), selStart(), selEnd())); }
+
+    private int currentSize() {
+        Integer v = RichText.valueAt(editor.getText(), selStart(), selEnd(), RichText.SIZE);
+        if (v != null) return v;
+        int type = RichText.blockAt(editor.getText(), RichText.paragraph(editor.getText(), selStart())[0]);
+        return type >= RichText.TITLE && type <= RichText.H3 ? RichText.STYLE_PT[type] : RichText.BASE_PT;
+    }
+
+    private void stepSize(int direction) {
+        int now = currentSize(), next = now;
+        if (direction > 0) { for (int s : SIZES) if (s > now) { next = s; break; } }
+        else { for (int i = SIZES.length - 1; i >= 0; i--) if (SIZES[i] < now) { next = SIZES[i]; break; } }
+        setValue(RichText.SIZE, next);
+    }
 
     private void afterEdit(Editable e) {
         boolean enter = "\n".equals(inserted) && insertAt >= 0 && insertAt < e.length();
         if (enter) {
             int[] before = RichText.paragraph(e, insertAt);
             int type = RichText.blockAt(e, before[0]);
-            boolean emptyItem = before[0] == before[1] && (type == RichText.BULLET || type == RichText.NUMBER);
-            if (emptyItem) {
-                // Enter on an empty list item ends the list instead of adding another item.
+            if (before[0] == before[1] && RichText.isList(type)) {
+                // Enter on an empty list item: step out one level, or end the list.
                 e.delete(insertAt, insertAt + 1);
-                RichText.normalize(e, margin);
-                RichText.setBlock(e, before[0], RichText.NORMAL, margin);
+                RichText.normalize(e);
+                int level = RichText.indentAt(e, before[0]);
+                if (level > 0) RichText.setIndent(e, before[0], level - 1);
+                else RichText.setBlock(e, before[0], RichText.NORMAL, false);
                 editor.setSelection(Math.min(before[0], e.length()));
                 inserted = "";
                 return;
             }
         }
-        RichText.normalize(e, margin);
+        RichText.normalize(e);
         if (enter) {
-            int next = insertAt + 1;
-            int[] after = RichText.paragraph(e, next);
+            int[] after = RichText.paragraph(e, insertAt + 1);
             int type = RichText.blockAt(e, after[0]);
-            // A new line after a heading is normal text again.
-            if (after[0] == after[1] && (type == RichText.H1 || type == RichText.H2)) RichText.setBlock(e, after[0], RichText.NORMAL, margin);
+            if (after[0] == after[1]) {
+                // A new line after a heading is normal text; a new checklist item starts unticked.
+                if (type >= RichText.TITLE && type <= RichText.H3) RichText.setBlock(e, after[0], RichText.NORMAL, false);
+                else if (type == RichText.CHECK && RichText.checkedAt(e, after[0])) RichText.setBlock(e, after[0], RichText.CHECK, false);
+            }
         }
         inserted = "";
     }
 
+    /** Tapping a checkbox ticks it instead of moving the cursor. */
+    private boolean tapCheckbox(MotionEvent ev) {
+        Layout l = editor.getLayout();
+        if (l == null) return false;
+        int y = (int) ev.getY() - editor.getTotalPaddingTop() + editor.getScrollY();
+        int line = l.getLineForVertical(y);
+        int start = l.getLineStart(line);
+        Editable e = editor.getText();
+        int ps = RichText.paragraph(e, start)[0];
+        if (ps != start || RichText.blockAt(e, ps) != RichText.CHECK) return false;
+        float x = ev.getX() - editor.getTotalPaddingLeft() + editor.getScrollX();
+        float boxStart = RichText.indentAt(e, ps) * RichText.margin;
+        if (x < boxStart - Ui.dp(8) || x > boxStart + RichText.margin + Ui.dp(4)) return false;
+        edit(() -> RichText.toggleChecked(e, ps));
+        return true;
+    }
+
     private void changed() {
-        dirty = true;
+        String signature = RichText.signature(editor.getText());
+        if (!signature.equals(lastSignature)) {
+            lastSignature = signature;
+            dirty = true;
+            setStatus("Saving...");
+            handler.removeCallbacks(autosaveNow);
+            handler.postDelayed(autosaveNow, 1200);
+        }
         handler.removeCallbacks(mirrorNow);
         handler.postDelayed(mirrorNow, 40);
         handler.removeCallbacks(snapshotNow);
         handler.postDelayed(snapshotNow, 700);
-        updateWords();
     }
 
-    private void updateWords() {
+    private int wordCount() {
         String t = editor.getText().toString().trim();
-        int n = t.isEmpty() ? 0 : t.split("\\s+").length;
-        words.setText(n + (n == 1 ? " WORD" : " WORDS"));
+        return t.isEmpty() ? 0 : t.split("\\s+").length;
     }
 
-    private void inline(int style) {
-        Editable e = editor.getText();
-        applying = true;
-        try {
-            RichText.toggleInline(e, editor.getSelectionStart(), editor.getSelectionEnd(), style);
-        } finally {
-            applying = false;
-        }
-        changed();
+    private void setStatus(String state) {
+        saveState = state;
+        int n = wordCount();
+        status.setText(state + "  ·  " + n + (n == 1 ? " word" : " words"));
     }
 
-    private void block(int type) {
+    private void setActive(View v, boolean on) {
+        v.setBackground(on ? new Ui.Glass(Ui.dp(12), 0x40FFFFFF) : null);
+    }
+
+    /** Makes the toolbar show the formatting where the cursor is, like Docs. */
+    private void refreshToolbar() {
         Editable e = editor.getText();
-        applying = true;
-        try {
-            RichText.toggleBlock(e, editor.getSelectionStart(), editor.getSelectionEnd(), type, margin);
-        } finally {
-            applying = false;
-        }
-        changed();
+        int s = selStart(), t = selEnd();
+        int ps = RichText.paragraph(e, s)[0];
+        int type = RichText.blockAt(e, ps);
+        styleLabel.setText(type == RichText.TITLE ? "TITLE" : type == RichText.H1 ? "HEADING 1"
+                : type == RichText.H2 ? "HEADING 2" : type == RichText.H3 ? "HEADING 3" : "NORMAL");
+        sizeLabel.setText(String.valueOf(currentSize()));
+        setActive(bold, RichText.valueAt(e, s, t, RichText.BOLD) != null);
+        setActive(italic, RichText.valueAt(e, s, t, RichText.ITALIC) != null);
+        setActive(underline, RichText.valueAt(e, s, t, RichText.UNDERLINE) != null);
+        setActive(strike, RichText.valueAt(e, s, t, RichText.STRIKE) != null);
+        Integer c = RichText.valueAt(e, s, t, RichText.COLOR);
+        colour.setBarColor(c == null ? Ui.WHITE : c);
+        Integer m = RichText.valueAt(e, s, t, RichText.HIGHLIGHT);
+        ((GradientDrawable) markerBar.getBackground()).setColor(m == null ? 0x00000000 : m);
+        int a = RichText.alignAt(e, ps);
+        setActive(alignLeft, a == RichText.LEFT);
+        setActive(alignCenter, a == RichText.CENTER);
+        setActive(alignRight, a == RichText.RIGHT);
+        setActive(bullets, type == RichText.BULLET);
+        setActive(checks, type == RichText.CHECK);
+        setActive(numbers, type == RichText.NUMBER);
     }
 
     // ---------------------------------------------------------------- undo
@@ -251,16 +518,13 @@ public class WriteActivity extends GlassActivity {
     private void snapshot() {
         handler.removeCallbacks(snapshotNow);
         SpannableStringBuilder copy = new SpannableStringBuilder(editor.getText());
-        if (historyAt >= 0) {
-            String last = RichText.toMarkdown(history.get(historyAt), false);
-            if (last.equals(RichText.toMarkdown(copy, false))) return;
-        }
+        if (historyAt >= 0 && RichText.signature(history.get(historyAt)).equals(RichText.signature(copy))) return;
         while (history.size() > historyAt + 1) {
             history.remove(history.size() - 1);
             historyCaret.remove(historyCaret.size() - 1);
         }
         history.add(copy);
-        historyCaret.add(editor.getSelectionEnd());
+        historyCaret.add(selEnd());
         if (history.size() > 100) {
             history.remove(0);
             historyCaret.remove(0);
@@ -285,24 +549,20 @@ public class WriteActivity extends GlassActivity {
         } finally {
             applying = false;
         }
-        dirty = true;
-        updateMirror();
-        updateWords();
-    }
-
-    private void resetHistory() {
-        history.clear();
-        historyCaret.clear();
-        historyAt = -1;
-        snapshot();
+        changed();
+        refreshToolbar();
     }
 
     // ---------------------------------------------------------------- monitor
 
     private float monitorTextPx() {
         int[] size = monitorSize();
-        int level = prefs.getInt("size", 1);
-        return MONITOR_SIZES[level] * Math.min(size[0], size[1]) / 1080f;
+        return MONITOR_SIZES[prefs.getInt("size", 1)] * Math.min(size[0], size[1]) / 1080f;
+    }
+
+    private void toggleMonitor() {
+        if (StageService.showing(WriteActivity.class)) stopShowing();
+        else stage();
     }
 
     private void stage() {
@@ -335,7 +595,7 @@ public class WriteActivity extends GlassActivity {
     private void updateMirror() {
         if (mirror == null) return;
         mirror.setText(RichText.scaledCopy(editor.getText(), mirrorScale));
-        mirror.caret = editor.getSelectionEnd();
+        mirror.caret = selEnd();
         mirror.invalidate();
         mirror.post(() -> {
             Layout l = mirror == null ? null : mirror.getLayout();
@@ -356,6 +616,12 @@ public class WriteActivity extends GlassActivity {
         show("Stopped showing on the monitor");
     }
 
+    private void toggleKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        editor.requestFocus();
+        if (!imm.hideSoftInputFromWindow(editor.getWindowToken(), 0)) imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+    }
+
     // ---------------------------------------------------------------- files
 
     private void setDocument(SpannableStringBuilder text, String name, Uri uri, boolean own) {
@@ -369,10 +635,21 @@ public class WriteActivity extends GlassActivity {
         fileName = name;
         file = uri;
         ownFile = own;
+        docTitle.setText(stem(name));
+        lastSignature = RichText.signature(editor.getText());
         dirty = false;
-        resetHistory();
+        history.clear();
+        historyCaret.clear();
+        historyAt = -1;
+        snapshot();
+        setStatus(own ? "Saved to " + name : "Saved on this tablet");
         updateMirror();
-        updateWords();
+        refreshToolbar();
+    }
+
+    private void newDocument() {
+        setDocument(new SpannableStringBuilder(), "Untitled document", null, false);
+        saveDraft();
     }
 
     private String displayName(Uri u) {
@@ -403,10 +680,13 @@ public class WriteActivity extends GlassActivity {
         startActivityForResult(i, docx ? SAVE_DOCX : SAVE_MD);
     }
 
-    /** Saves over the file only if this app created it; anything opened from elsewhere gets "Save as". */
+    /** Saves to the file this app created; files opened from elsewhere are never overwritten. */
     private void save() {
-        if (file != null && ownFile) write(file, fileName.toLowerCase().endsWith(".docx"));
-        else openSheet(savePage());
+        if (file != null && ownFile) {
+            write(file, fileName.toLowerCase().endsWith(".docx"), true);
+        } else {
+            openSheet(savePage());
+        }
     }
 
     @Override
@@ -419,29 +699,33 @@ public class WriteActivity extends GlassActivity {
             fileName = displayName(uri);
             file = uri;
             ownFile = true;
-            write(uri, request == SAVE_DOCX);
+            docTitle.setText(stem(fileName));
+            write(uri, request == SAVE_DOCX, true);
         }
     }
 
     private void read(Uri uri) {
         String name = displayName(uri);
-        boolean docx = name.toLowerCase().endsWith(".docx");
+        String lower = name.toLowerCase();
+        boolean docx = lower.endsWith(".docx");
         worker.execute(() -> {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 SpannableStringBuilder text;
                 if (docx) {
-                    text = RichText.fromDocx(in, margin);
+                    text = RichText.fromDocx(in);
                 } else {
                     java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
                     byte[] chunk = new byte[16384];
                     for (int n; (n = in.read(chunk)) > 0; ) buffer.write(chunk, 0, n);
                     String body = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
-                    boolean markdown = name.toLowerCase().endsWith(".md") || name.toLowerCase().endsWith(".markdown");
-                    text = markdown ? RichText.fromMarkdown(body, true, margin) : RichText.fromMarkdown(body.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_"), false, margin);
+                    boolean markdown = lower.endsWith(".md") || lower.endsWith(".markdown");
+                    text = markdown ? RichText.fromMarkdown(body, true)
+                            : RichText.fromMarkdown(body.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("~", "\\~"), false);
                 }
                 handler.post(() -> {
                     setDocument(text, name, uri, false);
-                    if (docx) show("Opened. Only text, headings, lists, bold and italic are kept; save as a new file.");
+                    saveDraft();
+                    if (docx) show("Opened a copy. Tables, images and page layout aren't kept; Save makes a new file.");
                 });
             } catch (Exception e) {
                 handler.post(() -> show("Could not open this file: " + e.getMessage()));
@@ -449,53 +733,82 @@ public class WriteActivity extends GlassActivity {
         });
     }
 
-    private void write(Uri uri, boolean docx) {
+    private void write(Uri uri, boolean docx, boolean tell) {
         final SpannableStringBuilder copy = new SpannableStringBuilder(editor.getText());
+        final String name = fileName;
         worker.execute(() -> {
             try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
                 if (docx) RichText.toDocx(copy, out);
                 else out.write(RichText.toMarkdown(copy, true).getBytes(StandardCharsets.UTF_8));
                 handler.post(() -> {
                     dirty = false;
-                    show("Saved " + fileName);
+                    setStatus("Saved to " + name);
+                    if (tell) show("Saved " + name);
                 });
             } catch (Exception e) {
-                handler.post(() -> show("Could not save: " + e.getMessage()));
+                handler.post(() -> {
+                    setStatus("Not saved to file");
+                    show("Could not save: " + e.getMessage());
+                });
             }
         });
     }
 
-    /** Your writing is kept between visits, even if it was never saved to a file. */
+    /** Like Docs: every change is kept on the tablet, and in your file if this app created it. */
+    private void autosave() {
+        saveDraft();
+        if (file != null && ownFile) write(file, fileName.toLowerCase().endsWith(".docx"), false);
+        else {
+            dirty = false;
+            setStatus("Saved on this tablet");
+        }
+    }
+
     private void saveDraft() {
-        try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), "draft.md"))) {
-            out.write(RichText.toMarkdown(editor.getText(), false).getBytes(StandardCharsets.UTF_8));
-        } catch (Exception ignored) { }
-        prefs.edit().putString("name", fileName).putBoolean("dirty", dirty)
-                .putString("uri", file == null ? null : file.toString()).putBoolean("own", ownFile).apply();
+        final SpannableStringBuilder copy = new SpannableStringBuilder(editor.getText());
+        prefs.edit().putString("name", fileName).putString("uri", file == null ? null : file.toString())
+                .putBoolean("own", ownFile).apply();
+        worker.execute(() -> {
+            File target = new File(getFilesDir(), "draft.docx"), temp = new File(getFilesDir(), "draft.tmp");
+            try (OutputStream out = new FileOutputStream(temp)) {
+                RichText.toDocx(copy, out);
+            } catch (Exception e) {
+                return;
+            }
+            // Replace the old draft only once the new one is fully written.
+            if (!temp.renameTo(target)) {
+                target.delete();
+                temp.renameTo(target);
+            }
+        });
     }
 
     private void loadDraft() {
-        File f = new File(getFilesDir(), "draft.md");
-        String body = "";
-        if (f.exists()) {
-            try (InputStream in = new java.io.FileInputStream(f)) {
-                byte[] all = new byte[(int) f.length()];
-                int n = 0;
-                while (n < all.length) {
-                    int r = in.read(all, n, all.length - n);
-                    if (r < 0) break;
-                    n += r;
+        SpannableStringBuilder text = new SpannableStringBuilder();
+        File docx = new File(getFilesDir(), "draft.docx"), md = new File(getFilesDir(), "draft.md");
+        try {
+            if (docx.exists()) {
+                try (InputStream in = new FileInputStream(docx)) { text = RichText.fromDocx(in); }
+            } else if (md.exists()) {
+                byte[] all = new byte[(int) md.length()];
+                try (InputStream in = new FileInputStream(md)) {
+                    int n = 0;
+                    while (n < all.length) {
+                        int r = in.read(all, n, all.length - n);
+                        if (r < 0) break;
+                        n += r;
+                    }
                 }
-                body = new String(all, 0, n, StandardCharsets.UTF_8);
-            } catch (Exception ignored) { }
-        }
+                text = RichText.fromMarkdown(new String(all, StandardCharsets.UTF_8), false);
+            }
+        } catch (Exception ignored) { }
         String uri = prefs.getString("uri", null);
-        setDocument(RichText.fromMarkdown(body, false, margin), prefs.getString("name", "Untitled"),
-                uri == null ? null : Uri.parse(uri), prefs.getBoolean("own", false));
-        dirty = prefs.getBoolean("dirty", false);
+        String name = prefs.getString("name", "Untitled document");
+        if (name.equals("Untitled")) name = "Untitled document";
+        setDocument(text, name, uri == null ? null : Uri.parse(uri), prefs.getBoolean("own", false));
     }
 
-    // ---------------------------------------------------------------- settings, keys, leaving
+    // ---------------------------------------------------------------- sheets
 
     private Page savePage() {
         return new Page("SAVE AS", list -> {
@@ -510,22 +823,150 @@ public class WriteActivity extends GlassActivity {
         });
     }
 
-    private Page settings() {
-        return new Page("WRITE", list -> {
-            if (file != null && ownFile) action(list, "Save " + fileName, () -> {
+    private Page renamePage() {
+        return new Page("RENAME", list -> {
+            LinearLayout r = rowShell(list);
+            EditText input = new EditText(this);
+            input.setSingleLine(true);
+            input.setText(stem(fileName));
+            input.setTextColor(Ui.WHITE);
+            input.setBackground(null);
+            input.setSelectAllOnFocus(true);
+            r.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+            action(list, "Rename", () -> {
+                String name = input.getText().toString().trim();
+                if (!name.isEmpty()) rename(name);
                 closeSheet();
-                save();
             });
+            input.requestFocus();
+        });
+    }
+
+    private void rename(String name) {
+        String ext = fileName.contains(".") ? fileName.substring(fileName.lastIndexOf('.')) : "";
+        if (file != null && ownFile) {
+            try {
+                Uri renamed = DocumentsContract.renameDocument(getContentResolver(), file, name + ext);
+                if (renamed != null) file = renamed;
+            } catch (Exception e) {
+                show("Renamed here; the file keeps its old name");
+            }
+        }
+        fileName = name + ext;
+        docTitle.setText(name);
+        saveDraft();
+    }
+
+    private Page stylePage() {
+        return new Page("STYLE", list -> {
+            int now = RichText.blockAt(editor.getText(), RichText.paragraph(editor.getText(), selStart())[0]);
+            for (int st = RichText.NORMAL; st <= RichText.H3; st++) {
+                final int choice = st;
+                LinearLayout r = rowShell(list);
+                TextView t = label(RichText.STYLE_NAMES[st], Ui.WHITE);
+                t.setTextSize(st == RichText.TITLE ? 24 : st == RichText.H1 ? 21 : st == RichText.H2 ? 18 : 16);
+                if (st >= RichText.H1) t.setTypeface(Typeface.DEFAULT_BOLD);
+                r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+                GlyphIcon check = new GlyphIcon(this, GlyphIcon.CHECK, false, 0.6f);
+                check.setColor(Ui.RED);
+                check.setVisibility(now == st || (st == RichText.NORMAL && RichText.isList(now)) ? View.VISIBLE : View.INVISIBLE);
+                r.addView(check, new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
+                Ui.pressable(r, 0.97f, () -> {
+                    style(choice);
+                    closeSheet();
+                });
+            }
+        });
+    }
+
+    private Page sizePage() {
+        return new Page("FONT SIZE", list -> {
+            int now = currentSize();
+            for (int s : SIZES) choice(list, String.valueOf(s), s == now, () -> setValue(RichText.SIZE, s));
+        });
+    }
+
+    private Page colourPage(boolean highlight) {
+        return new Page(highlight ? "HIGHLIGHT" : "TEXT COLOUR", list -> {
+            Integer now = RichText.valueAt(editor.getText(), selStart(), selEnd(), highlight ? RichText.HIGHLIGHT : RichText.COLOR);
+            int[] colours = highlight ? MARKERS : COLOURS;
+            String[] names = highlight ? MARKER_NAMES : COLOUR_NAMES;
+            swatch(list, highlight ? "None" : "Default", 0, now == null, () -> setValue(highlight ? RichText.HIGHLIGHT : RichText.COLOR, null));
+            for (int i = 0; i < colours.length; i++) {
+                final int c = colours[i];
+                swatch(list, names[i], c, now != null && now == c, () -> setValue(highlight ? RichText.HIGHLIGHT : RichText.COLOR, c));
+            }
+        });
+    }
+
+    private void swatch(LinearLayout list, String name, int colour, boolean selected, Runnable action) {
+        LinearLayout r = rowShell(list);
+        View dot = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        if (colour == 0) d.setStroke(Ui.dp(2), 0x80FFFFFF); else d.setColor(colour);
+        dot.setBackground(d);
+        LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
+        dp.rightMargin = Ui.dp(16);
+        r.addView(dot, dp);
+        r.addView(label(name, Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
+        GlyphIcon check = new GlyphIcon(this, GlyphIcon.CHECK, false, 0.6f);
+        check.setColor(Ui.RED);
+        check.setVisibility(selected ? View.VISIBLE : View.INVISIBLE);
+        r.addView(check, new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
+        Ui.pressable(r, 0.97f, () -> {
+            action.run();
+            closeSheet();
+        });
+    }
+
+    /** Headings in the document; tapping one jumps there. */
+    private Page outlinePage() {
+        return new Page("OUTLINE", list -> {
+            Editable e = editor.getText();
+            int ps = 0, found = 0;
+            while (true) {
+                int pe = RichText.paragraph(e, ps)[1];
+                int type = RichText.blockAt(e, ps);
+                if (type >= RichText.TITLE && type <= RichText.H3 && pe > ps) {
+                    final int at = ps;
+                    LinearLayout r = rowShell(list);
+                    r.setPadding(Ui.dp(24 + 20 * Math.max(0, type - RichText.H1)), 0, Ui.dp(24), 0);
+                    TextView t = label(e.subSequence(ps, pe).toString(), type <= RichText.H1 ? Ui.WHITE : 0xCCFFFFFF);
+                    if (type <= RichText.H1) t.setTypeface(Typeface.DEFAULT_BOLD);
+                    r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+                    Ui.pressable(r, 0.97f, () -> {
+                        closeSheet();
+                        editor.requestFocus();
+                        editor.setSelection(at);
+                    });
+                    found++;
+                }
+                if (pe >= e.length()) break;
+                ps = pe + 1;
+            }
+            if (found == 0) {
+                LinearLayout r = rowShell(list);
+                r.addView(label("Headings you add appear here", 0x99FFFFFF));
+            }
+        });
+    }
+
+    private Page settings() {
+        return new Page("DOCUMENT", list -> {
             row(list, "Save as", "", () -> push(savePage()));
             action(list, "Open", () -> confirmThen(this::openFile));
-            action(list, "New document", () -> confirmThen(() ->
-                    setDocument(new SpannableStringBuilder(), "Untitled", null, false)));
-            toggle(list, "Paper style on monitor", prefs.getBoolean("paper", false), on -> {
+            action(list, "New document", () -> confirmThen(this::newDocument));
+            toggle(list, "Paper page on tablet", prefs.getBoolean("paperTablet", false), on -> {
+                prefs.edit().putBoolean("paperTablet", on).apply();
+                applyPageStyle();
+            });
+            toggle(list, "Paper page on monitor", prefs.getBoolean("paper", false), on -> {
                 prefs.edit().putBoolean("paper", on).apply();
                 if (StageService.showing(WriteActivity.class)) stage();
             });
             row(list, "Text size on monitor", new String[] {"Small", "Medium", "Large"}[prefs.getInt("size", 1)],
-                    () -> push(new Page("TEXT SIZE", l -> {
+                    () -> push(new Page("MONITOR TEXT", l -> {
                         String[] names = {"Small", "Medium", "Large"};
                         for (int i = 0; i < names.length; i++) {
                             final int level = i;
@@ -540,73 +981,98 @@ public class WriteActivity extends GlassActivity {
                     stopShowing();
                     closeSheet();
                 });
-            } else {
-                action(list, "Show on monitor", () -> {
-                    closeSheet();
-                    stage();
-                });
             }
         });
     }
 
-    /** Runs the action now, or after asking if there are unsaved changes. */
+    /** Opening or starting a document replaces this one; files this app saved are already up to date. */
     private void confirmThen(Runnable action) {
-        if (!dirty || editor.length() == 0) {
+        boolean safe = editor.length() == 0 || (file != null && ownFile && !dirty);
+        if (safe) {
             closeSheet();
             action.run();
             return;
         }
-        push(new Page("UNSAVED CHANGES", l -> {
-            danger(l, "Discard changes", () -> {
+        Page ask = new Page("REPLACE THIS DOCUMENT?", l -> {
+            danger(l, "Replace it", () -> {
                 closeSheet();
                 action.run();
             });
-            action(l, "Keep editing", this::pop);
-        }));
+            action(l, "Save it first", () -> {
+                closeSheet();
+                save();
+            });
+        });
+        if (pages.isEmpty()) openSheet(ask); else push(ask);
     }
 
-    private void leave() {
-        // The draft is kept automatically, so leaving never loses writing.
-        finish();
-    }
+    // ---------------------------------------------------------------- keys
 
     @Override
     protected boolean onKey(KeyEvent e) {
-        if (!e.isCtrlPressed()) return false;
         int code = e.getKeyCode();
-        boolean shift = e.isShiftPressed(), alt = e.isAltPressed();
-        boolean used = code == KeyEvent.KEYCODE_B || code == KeyEvent.KEYCODE_I || code == KeyEvent.KEYCODE_Z
-                || code == KeyEvent.KEYCODE_Y || code == KeyEvent.KEYCODE_S || code == KeyEvent.KEYCODE_O
-                || code == KeyEvent.KEYCODE_N || (alt && (code == KeyEvent.KEYCODE_1 || code == KeyEvent.KEYCODE_2 || code == KeyEvent.KEYCODE_0))
-                || (shift && (code == KeyEvent.KEYCODE_8 || code == KeyEvent.KEYCODE_7));
-        if (!used || e.getAction() != KeyEvent.ACTION_DOWN) return used;
-        switch (code) {
-            case KeyEvent.KEYCODE_B: inline(Typeface.BOLD); break;
-            case KeyEvent.KEYCODE_I: inline(Typeface.ITALIC); break;
-            case KeyEvent.KEYCODE_Z: if (shift) redo(); else undo(); break;
-            case KeyEvent.KEYCODE_Y: redo(); break;
-            case KeyEvent.KEYCODE_S: save(); break;
-            case KeyEvent.KEYCODE_O: confirmThen(this::openFile); break;
-            case KeyEvent.KEYCODE_N: confirmThen(() -> setDocument(new SpannableStringBuilder(), "Untitled", null, false)); break;
-            case KeyEvent.KEYCODE_1: block(RichText.H1); break;
-            case KeyEvent.KEYCODE_2: block(RichText.H2); break;
-            case KeyEvent.KEYCODE_0: setParagraphNormal(); break;
-            case KeyEvent.KEYCODE_8: block(RichText.BULLET); break;
-            case KeyEvent.KEYCODE_7: block(RichText.NUMBER); break;
-            default: break;
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        Editable text = editor.getText();
+        if (!e.isCtrlPressed() && !e.isAltPressed()) {
+            int ps = RichText.paragraph(text, selStart())[0];
+            boolean listItem = RichText.isList(RichText.blockAt(text, ps));
+            if (code == KeyEvent.KEYCODE_TAB) {
+                if (down) {
+                    if (listItem) indent(e.isShiftPressed() ? -1 : 1);
+                    else if (!e.isShiftPressed()) text.replace(selStart(), selEnd(), "\t");
+                }
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DEL && selStart() == selEnd() && selStart() == ps
+                    && (listItem || RichText.indentAt(text, ps) > 0)) {
+                // Backspace at the start of a list item removes the bullet, then the indent.
+                if (down) {
+                    if (listItem) edit(() -> RichText.setBlock(text, ps, RichText.NORMAL, false));
+                    else edit(() -> RichText.setIndent(text, ps, RichText.indentAt(text, ps) - 1));
+                }
+                return true;
+            }
+            return false;
         }
+        boolean ctrl = e.isCtrlPressed(), shift = e.isShiftPressed(), alt = e.isAltPressed();
+        Runnable action = null;
+        if (ctrl && !alt) {
+            switch (code) {
+                case KeyEvent.KEYCODE_B: action = () -> inline(RichText.BOLD); break;
+                case KeyEvent.KEYCODE_I: action = () -> inline(RichText.ITALIC); break;
+                case KeyEvent.KEYCODE_U: action = () -> inline(RichText.UNDERLINE); break;
+                case KeyEvent.KEYCODE_Z: action = shift ? this::redo : this::undo; break;
+                case KeyEvent.KEYCODE_Y: action = this::redo; break;
+                case KeyEvent.KEYCODE_S: action = this::save; break;
+                case KeyEvent.KEYCODE_O: action = () -> confirmThen(this::openFile); break;
+                case KeyEvent.KEYCODE_N: action = () -> confirmThen(this::newDocument); break;
+                case KeyEvent.KEYCODE_7: if (shift) action = () -> list(RichText.NUMBER); break;
+                case KeyEvent.KEYCODE_8: if (shift) action = () -> list(RichText.BULLET); break;
+                case KeyEvent.KEYCODE_9: if (shift) action = () -> list(RichText.CHECK); break;
+                case KeyEvent.KEYCODE_L: if (shift) action = () -> align(RichText.LEFT); break;
+                case KeyEvent.KEYCODE_E: if (shift) action = () -> align(RichText.CENTER); break;
+                case KeyEvent.KEYCODE_R: if (shift) action = () -> align(RichText.RIGHT); break;
+                case KeyEvent.KEYCODE_PERIOD: if (shift) action = () -> stepSize(1); break;
+                case KeyEvent.KEYCODE_COMMA: if (shift) action = () -> stepSize(-1); break;
+                case KeyEvent.KEYCODE_RIGHT_BRACKET: action = () -> indent(1); break;
+                case KeyEvent.KEYCODE_LEFT_BRACKET: action = () -> indent(-1); break;
+                case KeyEvent.KEYCODE_BACKSLASH: action = this::clearFormatting; break;
+                default: break;
+            }
+        } else if (ctrl) {
+            switch (code) {
+                case KeyEvent.KEYCODE_0: action = () -> style(RichText.NORMAL); break;
+                case KeyEvent.KEYCODE_1: action = () -> style(RichText.H1); break;
+                case KeyEvent.KEYCODE_2: action = () -> style(RichText.H2); break;
+                case KeyEvent.KEYCODE_3: action = () -> style(RichText.H3); break;
+                default: break;
+            }
+        } else if (alt && shift && code == KeyEvent.KEYCODE_5) {
+            action = () -> inline(RichText.STRIKE);
+        }
+        if (action == null) return false;
+        if (down && e.getRepeatCount() == 0) action.run();
         return true;
-    }
-
-    private void setParagraphNormal() {
-        Editable e = editor.getText();
-        applying = true;
-        try {
-            RichText.setBlock(e, RichText.paragraph(e, editor.getSelectionStart())[0], RichText.NORMAL, margin);
-        } finally {
-            applying = false;
-        }
-        changed();
     }
 
     @Override
@@ -621,7 +1087,8 @@ public class WriteActivity extends GlassActivity {
 
     @Override
     protected void onPause() {
-        saveDraft();
+        handler.removeCallbacks(autosaveNow);
+        if (dirty) autosave();
         super.onPause();
     }
 }

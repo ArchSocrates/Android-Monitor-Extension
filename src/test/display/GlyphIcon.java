@@ -14,7 +14,13 @@ final class GlyphIcon extends View {
     static final int PLAY = 0, BACK10 = 1, FWD10 = 2, CC = 3, SETTINGS = 4, STATS = 5, OPEN = 6,
             STOP = 7, BACK = 8, NEXT = 9, CHECK = 10, PREV_PAGE = 11, NEXT_PAGE = 12, PHOTO = 13, DOC = 14,
             WRITE = 15, PEN = 16, HIGHLIGHT = 17, UNDO = 18, REDO = 19, SAVE = 20, BULLETS = 21, NUMBERS = 22,
-            CLEAR = 23;
+            CLEAR = 23, TEXT = 24, ALIGN_LEFT = 25, ALIGN_CENTER = 26, ALIGN_RIGHT = 27, CHECKLIST = 28,
+            INDENT = 29, OUTDENT = 30, CLEAR_FORMAT = 31, KEYBOARD = 32, OUTLINE = 33, MONITOR = 34;
+    static final int DECO_NONE = 0, DECO_UNDERLINE = 1, DECO_STRIKE = 2, DECO_BAR = 3;
+    private String text = "";
+    private int deco;
+    private int barColor = Ui.WHITE;
+    private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final int type;
     private final float scale;
@@ -38,6 +44,19 @@ final class GlyphIcon extends View {
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
         dotsOn.setColor(Ui.WHITE);
+    }
+
+    /** A dot-matrix letter button, optionally underlined, struck through or with a colour bar. */
+    static GlyphIcon label(Context c, String text, int deco) {
+        GlyphIcon g = new GlyphIcon(c, TEXT, false, 0.5f);
+        g.text = text;
+        g.deco = deco;
+        return g;
+    }
+
+    void setBarColor(int color) {
+        barColor = color;
+        invalidate();
     }
 
     void setColor(int color) {
@@ -206,6 +225,85 @@ final class GlyphIcon extends View {
                     }
                     for (int i = 0; i < 3; i++) c.drawCircle(cx + (-0.1f + i * 0.2f) * s, y, dot(s), dotsOn);
                 }
+                break;
+            case TEXT: {
+                float cell = 0.13f * s;
+                float w = DotFont.width(text, cell), top = cy - 3.5f * cell - (deco == DECO_NONE || deco == DECO_STRIKE ? 0 : 0.1f * s);
+                DotFont.draw(c, text, cx - w / 2, top, cell, dotsOn, null);
+                if (deco == DECO_STRIKE) {
+                    for (int i = -2; i <= 2; i++) c.drawCircle(cx + i * 0.14f * s, cy, dot(s) * 0.9f, dotsOn);
+                } else if (deco == DECO_UNDERLINE) {
+                    for (int i = -2; i <= 2; i++) c.drawCircle(cx + i * 0.14f * s, cy + 0.5f * s, dot(s) * 0.9f, dotsOn);
+                } else if (deco == DECO_BAR) {
+                    barPaint.setColor(barColor);
+                    box.set(cx - 0.36f * s, cy + 0.42f * s, cx + 0.36f * s, cy + 0.56f * s);
+                    c.drawRoundRect(box, 0.07f * s, 0.07f * s, barPaint);
+                }
+                break;
+            }
+            case ALIGN_LEFT:
+            case ALIGN_CENTER:
+            case ALIGN_RIGHT: {
+                int[] lengths = {5, 3, 5, 3};
+                for (int row = 0; row < 4; row++) {
+                    int n = lengths[row];
+                    float startX = type == ALIGN_LEFT ? -0.4f : type == ALIGN_RIGHT ? 0.4f - (n - 1) * 0.2f : -(n - 1) * 0.1f;
+                    for (int i = 0; i < n; i++) c.drawCircle(cx + (startX + i * 0.2f) * s, cy + (-0.3f + row * 0.2f) * s, dot(s), dotsOn);
+                }
+                break;
+            }
+            case CHECKLIST:
+                for (int row = 0; row < 2; row++) {
+                    float y = cy + (row == 0 ? -0.22f : 0.22f) * s;
+                    box.set(cx - 0.5f * s, y - 0.13f * s, cx - 0.24f * s, y + 0.13f * s);
+                    stroke.setStrokeWidth(s * 0.06f);
+                    c.drawRoundRect(box, 0.05f * s, 0.05f * s, stroke);
+                    for (int i = 0; i < 3; i++) c.drawCircle(cx + (-0.05f + i * 0.2f) * s, y, dot(s), dotsOn);
+                }
+                break;
+            case INDENT:
+            case OUTDENT: {
+                for (int row = 0; row < 4; row++) {
+                    boolean shortRow = row == 1 || row == 2;
+                    for (int i = shortRow ? 2 : 0; i < 5; i++) c.drawCircle(cx + (-0.4f + i * 0.2f) * s, cy + (-0.3f + row * 0.2f) * s, dot(s), dotsOn);
+                }
+                float d = type == INDENT ? 1 : -1, ax = cx - 0.38f * s;
+                path.reset();
+                path.moveTo(ax + d * 0.1f * s, cy);
+                path.lineTo(ax - d * 0.08f * s, cy - 0.12f * s);
+                path.lineTo(ax - d * 0.08f * s, cy + 0.12f * s);
+                path.close();
+                c.drawPath(path, fill);
+                break;
+            }
+            case CLEAR_FORMAT: {
+                float cell = 0.12f * s;
+                DotFont.draw(c, "T", cx - DotFont.width("T", cell) / 2, cy - 3.5f * cell, cell, dotsOn, null);
+                stroke.setStrokeWidth(s * 0.08f);
+                stroke.setColor(Ui.RED);
+                c.drawLine(cx - 0.42f * s, cy + 0.42f * s, cx + 0.42f * s, cy - 0.42f * s, stroke);
+                stroke.setColor(dotsOn.getColor());
+                break;
+            }
+            case KEYBOARD:
+                frame(c, s, cx, cy, 6, 4, 0.2f);
+                for (int i = 0; i < 3; i++) c.drawCircle(cx + (i - 1) * 0.2f * s, cy + 0.1f * s, dot(s), dotsOn);
+                c.drawCircle(cx - 0.1f * s, cy - 0.1f * s, dot(s), dotsOn);
+                c.drawCircle(cx + 0.1f * s, cy - 0.1f * s, dot(s), dotsOn);
+                break;
+            case OUTLINE: {
+                float[] offsets = {0, 0.2f, 0.2f, 0};
+                for (int row = 0; row < 4; row++) {
+                    for (int i = 0; i < 4; i++) {
+                        c.drawCircle(cx + (-0.35f + offsets[row] + i * 0.18f) * s, cy + (-0.3f + row * 0.2f) * s, dot(s), dotsOn);
+                    }
+                }
+                break;
+            }
+            case MONITOR:
+                frame(c, s, cx, cy - 0.1f * s, 6, 4, 0.19f);
+                c.drawCircle(cx, cy + 0.32f * s, dot(s), dotsOn);
+                for (int i = -1; i <= 1; i++) c.drawCircle(cx + i * 0.16f * s, cy + 0.48f * s, dot(s), dotsOn);
                 break;
             case CLEAR:
                 for (int i = -2; i <= 2; i++) {
