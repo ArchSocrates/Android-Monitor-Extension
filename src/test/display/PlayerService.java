@@ -207,7 +207,7 @@ public class PlayerService extends Service {
             }
             b.append('\n');
         }
-        b.append("Window: ").append(windowNote).append(". Decoder setting: ")
+        b.append("Window: ").append(windowNote).append(' ').append(windowSize()).append(". Decoder setting: ")
                 .append(test(1) ? "software only" : "automatic (hardware if possible)").append('\n');
         b.append("Frame rate hint: ").append(hintNote).append(". Audio: ")
                 .append(test(3) ? "stereo downmix" : "as file").append(optionNote).append('\n');
@@ -302,22 +302,34 @@ public class PlayerService extends Service {
         }
     }
 
+    private String lastFit = "";
+
+    /**
+     * Tells VLC the full size of the monitor window and lets it place and scale the picture,
+     * as the VLC app does. VLC is only told again when something actually changed.
+     */
     private void fit() {
-        if (frame == null || player == null || videoWidth == 0 || videoHeight == 0 || frame.getWidth() == 0) return;
-        float across = (float) frame.getWidth() / videoWidth;
-        float down = (float) frame.getHeight() / videoHeight;
-        float scale = screenFit == 1 ? Math.max(across, down) : Math.min(across, down);
-        int w = screenFit == 2 ? frame.getWidth() : Math.round(videoWidth * scale);
-        int h = screenFit == 2 ? frame.getHeight() : Math.round(videoHeight * scale);
-        if (surface.getLayoutParams().width != w || surface.getLayoutParams().height != h) {
-            surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
-            subtitleSurface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
-        }
-        player.getVLCVout().setWindowSize(w, h);
+        if (frame == null || player == null || frame.getWidth() == 0) return;
+        int fw = frame.getWidth(), fh = frame.getHeight();
+        String key = fw + "x" + fh + " " + screenFit + " " + videoWidth + "x" + videoHeight;
+        if (key.equals(lastFit)) return;
+        lastFit = key;
         aspectSets++;
-        player.setAspectRatio(w + ":" + h);
-        player.setScale(0);
+        player.getVLCVout().setWindowSize(fw, fh);
+        if (screenFit == 1 && videoWidth > 0 && videoHeight > 0) {
+            // Fill: enlarge until both sides are covered; the overflow is cropped.
+            player.setAspectRatio(null);
+            player.setScale(Math.max((float) fw / videoWidth, (float) fh / videoHeight));
+        } else if (screenFit == 2) {
+            player.setAspectRatio(fw + ":" + fh);
+            player.setScale(0);
+        } else {
+            player.setAspectRatio(null);
+            player.setScale(0);
+        }
     }
+
+    String windowSize() { return frame == null ? "-" : frame.getWidth() + " x " + frame.getHeight(); }
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -334,6 +346,7 @@ public class PlayerService extends Service {
             video = intent.getData();
             speed = 1;
             videoWidth = videoHeight = 0;
+            lastFit = "";
             try {
                 notifyState();
                 show();
@@ -445,6 +458,7 @@ public class PlayerService extends Service {
 
     private void startPlayback() throws Exception {
         layoutCallbacks = aspectSets = voutEvents = 0;
+        lastFit = "";
         lastDisplayed = -1;
         rates = "measuring...";
         optionNote = "";
