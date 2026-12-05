@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.display"
-    android:versionCode="4" android:versionName="1.3">
+    android:versionCode="5" android:versionName="1.4">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
@@ -16,7 +16,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".MonitorActivity" android:exported="false" android:taskAffinity="test.display.monitor"/>
-    <activity android:name=".PlayerActivity" android:exported="false" android:launchMode="singleTop"
+    <activity android:name=".PlayerActivity" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:exported="false" android:launchMode="singleTop"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
     <service android:name=".PlayerService" android:exported="false"/>
   </application>

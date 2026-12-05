@@ -22,6 +22,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 /** Plays a video in an overlay window on the monitor, so it survives leaving the app. */
@@ -35,13 +36,90 @@ public class PlayerService extends Service {
 
     Uri video;
     boolean ready;
-    String info = "Loading...";
     private MediaPlayer player;
     private WindowManager windows;
     private FrameLayout frame;
     private DisplayManager displays;
     private DisplayManager.DisplayListener listener;
     private int displayId;
+
+    int videoWidth, videoHeight;
+    float speed = 1;
+    boolean looping;
+    Subtitles subtitles;
+    int subtitleSize = 5; // text height as a percentage of the monitor height
+    private TextView caption;
+    private SurfaceView surface;
+    private WindowManager.LayoutParams params;
+    private final Handler captions = new Handler();
+    private final Runnable captionTick = new Runnable() {
+        public void run() {
+            if (caption != null) {
+                String text = ready && subtitles != null ? subtitles.at(player.getCurrentPosition()) : "";
+                if (!text.contentEquals(caption.getText())) caption.setText(text);
+                caption.setVisibility(text.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            }
+            captions.postDelayed(this, 100);
+        }
+    };
+
+    Display display() { return displays == null ? null : displays.getDisplay(displayId); }
+
+    static String describe(Display.Mode m) {
+        return m.getPhysicalWidth() + " x " + m.getPhysicalHeight() + " at " + Math.round(m.getRefreshRate()) + " Hz";
+    }
+
+    String info() {
+        Display d = display();
+        if (!ready || d == null) return "Loading...";
+        return "Video " + videoWidth + " x " + videoHeight + "  |  Monitor " + describe(d.getMode());
+    }
+
+    void setMode(int modeId) {
+        if (frame == null) return;
+        params.preferredDisplayModeId = modeId;
+        windows.updateViewLayout(frame, params);
+    }
+
+    void setSpeed(float value) {
+        if (!ready) return;
+        boolean wasPlaying = player.isPlaying();
+        try {
+            player.setPlaybackParams(player.getPlaybackParams().setSpeed(value));
+            speed = value;
+            // Changing speed starts a paused player.
+            if (!wasPlaying) player.pause();
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "This speed is not supported for this video", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    void setLooping(boolean value) {
+        looping = value;
+        if (player != null) player.setLooping(value);
+    }
+
+    void setSubtitleSize(int percent) {
+        subtitleSize = percent;
+        sizeCaption();
+    }
+
+    private void sizeCaption() {
+        if (caption != null && frame != null && frame.getHeight() > 0) {
+            caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, frame.getHeight() * subtitleSize / 100f);
+        }
+    }
+
+    private void fit() {
+        if (frame == null || videoWidth == 0 || videoHeight == 0 || frame.getWidth() == 0) return;
+        float scale = Math.min((float) frame.getWidth() / videoWidth, (float) frame.getHeight() / videoHeight);
+        int w = Math.round(videoWidth * scale);
+        int h = Math.round(videoHeight * scale);
+        if (surface.getLayoutParams().width != w || surface.getLayoutParams().height != h) {
+            surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
+        }
+        sizeCaption();
+    }
 
     static Display monitor(Context c) {
         DisplayManager dm = (DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE);
@@ -85,6 +163,9 @@ public class PlayerService extends Service {
         } else {
             running = this;
             video = intent.getData();
+            subtitles = null;
+            speed = 1;
+            videoWidth = videoHeight = 0;
             try {
                 notifyState();
                 show();
@@ -122,9 +203,26 @@ public class PlayerService extends Service {
 
         final FrameLayout root = new FrameLayout(c);
         root.setBackgroundColor(Color.BLACK);
-        final SurfaceView surface = new SurfaceView(c);
+        surface = new SurfaceView(c);
         root.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-        WindowManager.LayoutParams params = new WindowManager.LayoutParams(-1, -1, TYPE_APPLICATION_OVERLAY,
+        caption = new TextView(c);
+        caption.setTextColor(Color.WHITE);
+        caption.setShadowLayer(6, 2, 2, Color.BLACK);
+        caption.setBackgroundColor(0x99000000);
+        caption.setGravity(Gravity.CENTER);
+        caption.setPadding(16, 4, 16, 4);
+        caption.setVisibility(android.view.View.GONE);
+        FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        bottom.bottomMargin = 48;
+        root.addView(caption, bottom);
+        root.addOnLayoutChangeListener(new android.view.View.OnLayoutChangeListener() {
+            public void onLayoutChange(android.view.View v, int l, int t, int r, int b,
+                    int ol, int ot, int or, int ob) {
+                // Posted because the layout pass is still running here.
+                captions.post(new Runnable() { public void run() { fit(); } });
+            }
+        });
+        params = new WindowManager.LayoutParams(-1, -1, TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -140,22 +238,20 @@ public class PlayerService extends Service {
         p.setDataSource(this, video);
         p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
             public void onPrepared(MediaPlayer mp) {
+                videoWidth = mp.getVideoWidth();
+                videoHeight = mp.getVideoHeight();
+                fit();
                 ready = true;
+                mp.setLooping(looping);
                 mp.start();
                 notifyState();
             }
         });
         p.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() {
             public void onVideoSizeChanged(MediaPlayer mp, int w, int h) {
-                if (w == 0 || h == 0 || root.getWidth() == 0) return;
-                float scale = Math.min((float) root.getWidth() / w, (float) root.getHeight() / h);
-                surface.setLayoutParams(new FrameLayout.LayoutParams(
-                        Math.round(w * scale), Math.round(h * scale), Gravity.CENTER));
-                Display now = displays.getDisplay(displayId);
-                if (now == null) return;
-                Display.Mode m = now.getMode();
-                info = "Video " + w + "x" + h + ", monitor " + m.getPhysicalWidth() + "x"
-                        + m.getPhysicalHeight() + " at " + Math.round(m.getRefreshRate()) + " Hz";
+                videoWidth = w;
+                videoHeight = h;
+                fit();
             }
         });
         p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
@@ -189,6 +285,7 @@ public class PlayerService extends Service {
             public void onDisplayRemoved(int id) { if (id == displayId) stopSelf(); }
         };
         displays.registerDisplayListener(listener, new Handler());
+        captions.post(captionTick);
     }
 
     /** Builds the ongoing notification. Newer classes are looked up by name for the old build SDK. */
@@ -232,6 +329,8 @@ public class PlayerService extends Service {
 
     private void release() {
         ready = false;
+        captions.removeCallbacksAndMessages(null);
+        caption = null;
         if (listener != null) { displays.unregisterDisplayListener(listener); listener = null; }
         if (player != null) { player.release(); player = null; }
         if (frame != null) {
