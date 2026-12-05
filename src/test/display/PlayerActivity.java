@@ -33,6 +33,7 @@ public class PlayerActivity extends Activity {
     private FrameLayout controls;
     private TextView message;
     private TextView info;
+    private TextView stats;
     private TextView time;
     private TextView toggle;
     private SeekBar bar;
@@ -82,6 +83,16 @@ public class PlayerActivity extends Activity {
         });
         stage.addView(touch, new FrameLayout.LayoutParams(-1, -1));
 
+        stats = label("", 13);
+        stats.setTypeface(android.graphics.Typeface.MONOSPACE);
+        stats.setBackgroundColor(0xCC000000);
+        stats.setPadding(24, 16, 24, 16);
+        stats.setVisibility(View.GONE);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        corner.topMargin = 140;
+        corner.leftMargin = 24;
+        stage.addView(stats, corner);
+
         controls = new FrameLayout(this);
         controls.setBackgroundColor(0x66000000);
         stage.addView(controls, new FrameLayout.LayoutParams(-1, -1));
@@ -92,6 +103,9 @@ public class PlayerActivity extends Activity {
         info.setPadding(32, 0, 0, 0);
         top.addView(info, new LinearLayout.LayoutParams(0, -1, 1));
         control(top, "Open", 18, new Runnable() { public void run() { open(); } });
+        control(top, "Stats", 18, new Runnable() { public void run() {
+            stats.setVisibility(stats.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        } });
         control(top, "CC", 18, new Runnable() { public void run() { subtitleMenu(); } });
         control(top, "Settings", 18, new Runnable() { public void run() { settingsMenu(); } });
         control(top, "Stop", 18, new Runnable() { public void run() {
@@ -252,7 +266,8 @@ public class PlayerActivity extends Activity {
                 "Playback speed: " + s.speed + "x",
                 "Screen fit: " + PlayerService.FITS[s.screenFit],
                 "Audio track",
-                "Loop: " + (s.looping ? "on" : "off")
+                "Loop: " + (s.looping ? "on" : "off"),
+                "Diagnostics (stutter tests)"
         }, new Choice() {
             public void chosen(int i) {
                 if (i == 0) modeMenu(s);
@@ -261,7 +276,21 @@ public class PlayerActivity extends Activity {
                     public void chosen(int fit) { s.setScreenFit(fit); }
                 });
                 else if (i == 3) trackMenu("Audio track", s.audioTracks(), true, false);
-                else s.setLooping(!s.looping);
+                else if (i == 4) s.setLooping(!s.looping);
+                else diagnosticsMenu(s);
+            }
+        });
+    }
+
+    private void diagnosticsMenu(final PlayerService s) {
+        final int n = PlayerService.TESTS.length;
+        String[] names = new String[n + 1];
+        for (int i = 0; i < n; i++) names[i] = (s.test(i) ? "[ON]  " : "[off] ") + PlayerService.TESTS[i];
+        names[n] = "Turn all off (v1.6 behaviour)";
+        menu("Change one at a time. Playback restarts.", names, new Choice() {
+            public void chosen(int i) {
+                if (i == n) s.resetTests(); else s.setTest(i, !s.test(i));
+                stats.setVisibility(View.VISIBLE);
             }
         });
     }
@@ -330,6 +359,7 @@ public class PlayerActivity extends Activity {
         }
         toggle.setText(s.isPlaying() ? "❚❚" : "▶");
         info.setText(s.info());
+        if (stats.getVisibility() == View.VISIBLE) stats.setText(s.stats());
         message.setText("Playing on the monitor");
     }
 

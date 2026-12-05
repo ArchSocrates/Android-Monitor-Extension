@@ -4,7 +4,9 @@ import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.app.ActivityManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
@@ -17,6 +19,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowManager;
@@ -35,11 +38,17 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 
-/** Plays a video in an overlay window on the monitor, so it survives leaving the app. */
+/** Plays a video in a window on the monitor (an overlay by default), so it survives leaving the app. */
 public class PlayerService extends Service {
     static final String TOGGLE = "test.display.TOGGLE";
     static final String STOP = "test.display.STOP";
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
+    private static final int TYPE_PRESENTATION = 2037;
+
+    /** Diagnostic switches. Each changes one thing; all off is the v1.6 behaviour. */
+    static final String[] TESTS = {"Video window: presentation instead of overlay",
+            "Decoder: software only", "Frame rate hint to Android", "Audio: stereo downmix"};
+    static final String[] TEST_KEYS = {"presentation", "software", "rateHint", "stereo"};
 
     /** The running service, or null. Only touched on the main thread. */
     static PlayerService running;
@@ -60,6 +69,24 @@ public class PlayerService extends Service {
     private DisplayManager.DisplayListener listener;
     private int displayId;
     private final Handler main = new Handler();
+    private Media media;
+    private int resumeAt = -1;
+
+    // Measurements shown under Stats.
+    private String windowNote = "";
+    private String optionNote = "";
+    private String hintNote = "off";
+    private int layoutCallbacks, aspectSets, voutEvents;
+    private int lastDisplayed = -1, lastLost, lastDecoded;
+    private long lastSample;
+    private String rates = "measuring...";
+    private String statsText = "";
+    private final Runnable sampler = new Runnable() {
+        public void run() {
+            sample();
+            main.postDelayed(this, 1000);
+        }
+    };
 
     int videoWidth, videoHeight;
     float speed = 1;
@@ -119,6 +146,122 @@ public class PlayerService extends Service {
 
     void setLooping(boolean value) { looping = value; }
 
+    private SharedPreferences prefs() { return getSharedPreferences("diagnostics", MODE_PRIVATE); }
+    boolean test(int i) { return prefs().getBoolean(TEST_KEYS[i], false); }
+
+    /** Flips one diagnostic switch and restarts playback where it was. */
+    void setTest(int i, boolean on) {
+        prefs().edit().putBoolean(TEST_KEYS[i], on).apply();
+        restart();
+    }
+
+    void resetTests() {
+        prefs().edit().clear().apply();
+        restart();
+    }
+
+    private void restart() {
+        int at = position();
+        try {
+            show();
+            resumeAt = at;
+        } catch (Exception e) {
+            fail("Could not restart playback: " + e);
+        }
+    }
+
+    String stats() { return statsText; }
+
+    private void sample() {
+        StringBuilder b = new StringBuilder();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (media != null) {
+            var s = media.getStats();
+            if (s != null) {
+                if (lastDisplayed >= 0 && now > lastSample) {
+                    float seconds = (now - lastSample) / 1000f;
+                    rates = String.format("shown %.1f/s, decoded %.1f/s, dropped %.1f/s",
+                            (s.displayedPictures - lastDisplayed) / seconds,
+                            (s.decodedVideo - lastDecoded) / seconds,
+                            (s.lostPictures - lastLost) / seconds);
+                }
+                lastDisplayed = s.displayedPictures;
+                lastDecoded = s.decodedVideo;
+                lastLost = s.lostPictures;
+                lastSample = now;
+                b.append("Frames: ").append(isPlaying() ? rates : "paused").append('\n');
+                b.append("Totals: shown ").append(s.displayedPictures).append(", dropped ").append(s.lostPictures)
+                        .append(", audio buffers lost ").append(s.lostAbuffers).append(" of ")
+                        .append(s.playedAbuffers + s.lostAbuffers).append('\n');
+            }
+        }
+        float fps = videoFps();
+        Display d = display();
+        if (d != null) {
+            b.append("Monitor: ").append(describe(d.getMode())).append(", video ")
+                    .append(fps > 0 ? String.format("%.3f fps", fps) : "fps unknown").append('\n');
+            b.append("Monitor modes:");
+            for (Display.Mode m : d.getSupportedModes()) {
+                b.append(' ').append(m.getPhysicalWidth()).append('x').append(m.getPhysicalHeight())
+                        .append('@').append(String.format("%.2f", m.getRefreshRate()));
+            }
+            b.append('\n');
+        }
+        b.append("Window: ").append(windowNote).append(". Decoder setting: ")
+                .append(test(1) ? "software only" : "automatic (hardware if possible)").append('\n');
+        b.append("Frame rate hint: ").append(hintNote).append(". Audio: ")
+                .append(test(3) ? "stereo downmix" : "as file").append(optionNote).append('\n');
+        b.append("Layout callbacks ").append(layoutCallbacks).append(", aspect sets ").append(aspectSets)
+                .append(", video outputs ").append(voutEvents).append('\n');
+        b.append(systemState());
+        statsText = b.toString();
+        applyFrameRateHint(fps);
+    }
+
+    private float videoFps() {
+        if (!ready) return 0;
+        try {
+            var t = player.getCurrentVideoTrack();
+            if (t != null && t.frameRateDen > 0) return (float) t.frameRateNum / t.frameRateDen;
+        } catch (RuntimeException ignored) { }
+        return 0;
+    }
+
+    /** What VLC's Match Display Frame Rate does: tell Android the video's frame rate. */
+    private void applyFrameRateHint(float fps) {
+        if (!test(2) || !hintNote.equals("waiting for video") || fps <= 0 || surface == null) return;
+        if (Build.VERSION.SDK_INT < 30) { hintNote = "needs Android 11"; return; }
+        Surface s = surface.getHolder().getSurface();
+        if (s == null || !s.isValid()) return;
+        try {
+            s.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+            hintNote = String.format("sent %.3f", fps);
+        } catch (RuntimeException e) {
+            hintNote = "failed: " + e.getMessage();
+        }
+    }
+
+    private String systemState() {
+        StringBuilder b = new StringBuilder("App state: ");
+        ActivityManager.RunningAppProcessInfo me = new ActivityManager.RunningAppProcessInfo();
+        ActivityManager.getMyMemoryState(me);
+        b.append(me.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ? "foreground"
+                : me.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+                ? "foreground service" : "background (" + me.importance + ")");
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        b.append(", battery saver ").append(power.isPowerSaveMode() ? "ON" : "off");
+        b.append(", battery limits ").append(power.isIgnoringBatteryOptimizations(getPackageName()) ? "none" : "normal");
+        if (Build.VERSION.SDK_INT >= 28) {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am.isBackgroundRestricted()) b.append(", BACKGROUND RESTRICTED");
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            int heat = power.getCurrentThermalStatus();
+            b.append(", heat ").append(heat == 0 ? "normal" : "THROTTLING level " + heat);
+        }
+        return b.toString();
+    }
+
     void setScreenFit(int value) {
         screenFit = value;
         fit();
@@ -168,6 +311,7 @@ public class PlayerService extends Service {
             subtitleSurface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
         }
         player.getVLCVout().setWindowSize(w, h);
+        aspectSets++;
         player.setAspectRatio(w + ":" + h);
         player.setScale(0);
     }
@@ -204,13 +348,6 @@ public class PlayerService extends Service {
         if (d == null) throw new IllegalStateException("No monitor found");
         displayId = d.getDisplayId();
 
-        Context c = createDisplayContext(d);
-        if (Build.VERSION.SDK_INT >= 30) {
-            c = (Context) Context.class.getMethod("createWindowContext", int.class, Bundle.class)
-                    .invoke(c, TYPE_APPLICATION_OVERLAY, null);
-        }
-        windows = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
-
         // Largest mode the monitor offers, preferring the refresh rate nearest 60 Hz.
         Display.Mode best = d.getMode();
         for (Display.Mode m : d.getSupportedModes()) {
@@ -221,6 +358,36 @@ public class PlayerService extends Service {
                 best = m;
             }
         }
+
+        if (test(0)) {
+            try {
+                addWindow(d, best, TYPE_PRESENTATION);
+                windowNote = "presentation (test)";
+            } catch (Exception e) {
+                removeWindow();
+                windowNote = "presentation refused (" + e.getClass().getSimpleName() + "), using overlay";
+                addWindow(d, best, TYPE_APPLICATION_OVERLAY);
+            }
+        } else {
+            addWindow(d, best, TYPE_APPLICATION_OVERLAY);
+            windowNote = "overlay";
+        }
+        startPlayback();
+
+        displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        listener = new DisplayManager.DisplayListener() {
+            public void onDisplayAdded(int id) { }
+            public void onDisplayChanged(int id) { }
+            public void onDisplayRemoved(int id) { if (id == displayId) stopSelf(); }
+        };
+        displays.registerDisplayListener(listener, main);
+        main.post(sampler);
+    }
+
+    private void addWindow(Display d, Display.Mode best, int type) throws Exception {
+        Context c = createDisplayContext(d);
+        if (Build.VERSION.SDK_INT >= 30) c = c.createWindowContext(type, null);
+        windows = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
 
         final FrameLayout root = new FrameLayout(c);
         root.setBackgroundColor(Color.BLACK);
@@ -237,7 +404,7 @@ public class PlayerService extends Service {
                 main.post(new Runnable() { public void run() { fit(); } });
             }
         });
-        params = new WindowManager.LayoutParams(-1, -1, TYPE_APPLICATION_OVERLAY,
+        params = new WindowManager.LayoutParams(-1, -1, type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -264,21 +431,32 @@ public class PlayerService extends Service {
 
         windows.addView(root, params);
         frame = root;
-        startPlayback();
+    }
 
-        displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
-        listener = new DisplayManager.DisplayListener() {
-            public void onDisplayAdded(int id) { }
-            public void onDisplayChanged(int id) { }
-            public void onDisplayRemoved(int id) { if (id == displayId) stopSelf(); }
-        };
-        displays.registerDisplayListener(listener, main);
+    private void removeWindow() {
+        if (frame != null) {
+            try { windows.removeView(frame); } catch (RuntimeException gone) { }
+            frame = null;
+        }
     }
 
     private void startPlayback() throws Exception {
+        layoutCallbacks = aspectSets = voutEvents = 0;
+        lastDisplayed = -1;
+        rates = "measuring...";
+        optionNote = "";
+        hintNote = test(2) ? "waiting for video" : "off";
         ArrayList<String> options = new ArrayList<String>();
         options.add("--audio-time-stretch");
-        vlc = new LibVLC(this, options);
+        options.add("--stats");
+        if (test(3)) options.add("--stereo-mode=1");
+        try {
+            vlc = new LibVLC(this, options);
+        } catch (RuntimeException e) {
+            options.remove("--stereo-mode=1");
+            optionNote = " (stereo option not supported by this VLC engine)";
+            vlc = new LibVLC(this, options);
+        }
         player = new MediaPlayer(vlc);
 
         IVLCVout out = player.getVLCVout();
@@ -287,6 +465,7 @@ public class PlayerService extends Service {
         out.attachViews(new IVLCVout.OnNewVideoLayoutListener() {
             public void onNewVideoLayout(IVLCVout vout, int width, int height, int visibleWidth,
                     int visibleHeight, int sarNum, int sarDen) {
+                layoutCallbacks++;
                 if (visibleWidth <= 0 || visibleHeight <= 0) return;
                 videoWidth = sarNum > 0 && sarDen > 0
                         ? (int) ((long) visibleWidth * sarNum / sarDen) : visibleWidth;
@@ -299,8 +478,12 @@ public class PlayerService extends Service {
             public void onEvent(MediaPlayer.Event event) {
                 if (player == null) return;
                 switch (event.type) {
+                    case MediaPlayer.Event.Vout:
+                        voutEvents++;
+                        break;
                     case MediaPlayer.Event.Playing:
                         ready = true;
+                        if (resumeAt > 0) { player.setTime(resumeAt); resumeAt = -1; }
                         ended = false;
                         wake.acquire();
                         fit();
@@ -339,10 +522,10 @@ public class PlayerService extends Service {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DisplayTest:video");
         wake.setReferenceCounted(false);
         file = getContentResolver().openFileDescriptor(video, "r");
-        Media media = new Media(vlc, file.getFileDescriptor());
-        media.setHWDecoderEnabled(true, false);
+        // Kept until release() so its statistics can be read.
+        media = new Media(vlc, file.getFileDescriptor());
+        media.setHWDecoderEnabled(!test(1), false);
         player.setMedia(media);
-        media.release();
         player.play();
     }
 
@@ -397,16 +580,14 @@ public class PlayerService extends Service {
             old.getVLCVout().detachViews();
             old.release();
         }
+        if (media != null) { media.release(); media = null; }
         if (vlc != null) { vlc.release(); vlc = null; }
         if (file != null) {
             try { file.close(); } catch (java.io.IOException ignored) { }
             file = null;
         }
         if (wake != null && wake.isHeld()) wake.release();
-        if (frame != null) {
-            try { windows.removeView(frame); } catch (IllegalArgumentException gone) { }
-            frame = null;
-        }
+        removeWindow();
     }
 
     @Override
