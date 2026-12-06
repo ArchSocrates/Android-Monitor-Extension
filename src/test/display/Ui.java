@@ -31,7 +31,21 @@ final class Ui {
 
     private static float density = 1;
 
-    static void init(Context c) { density = c.getResources().getDisplayMetrics().density; }
+    /**
+     * The layouts are drawn for a tablet. On a phone everything is scaled down together, by the
+     * phone's short side against 560 dp, so rows of buttons still fit across the screen.
+     */
+    static void init(Context c) {
+        android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
+        float shortSide = Math.min(m.widthPixels, m.heightPixels) / m.density;
+        density = m.density * Math.max(0.68f, Math.min(1f, shortSide / 560f));
+    }
+
+    /** True on a phone-sized screen, where some screens use a narrower layout. */
+    static boolean compact(Context c) {
+        android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
+        return Math.min(m.widthPixels, m.heightPixels) / m.density < 600;
+    }
 
     static int dp(float v) { return Math.round(v * density); }
 

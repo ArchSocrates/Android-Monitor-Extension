@@ -8,7 +8,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Start screen: five equal glass tiles, one per tool. */
+/** Start screen: equal glass tiles, one per tool, in as many columns as fit. */
 public class HomeActivity extends GlassActivity {
     private TextView status;
     private final Runnable tick = new Runnable() {
@@ -44,13 +44,35 @@ public class HomeActivity extends GlassActivity {
         sp.topMargin = Ui.dp(16);
         column.addView(status, sp);
 
+        // Tiles in as many columns as fit across the screen; a short last row is centred.
+        Object[][] tools = {
+                {GlyphIcon.PLAY, "VIDEOS", PlayerActivity.class},
+                {GlyphIcon.PHOTO, "PHOTOS", PhotoActivity.class},
+                {GlyphIcon.DOC, "PDF", PdfActivity.class},
+                {GlyphIcon.WRITE, "WRITE", WriteActivity.class},
+                {GlyphIcon.ADD, "MAKE PDF", PdfMakerActivity.class}};
+        int tile = Ui.dp(176), gap = Ui.dp(24);
+        int width = getResources().getDisplayMetrics().widthPixels - 2 * Ui.dp(24);
+        int columns = Math.max(1, Math.min(tools.length, (width + gap) / (tile + gap)));
+        if (columns < tools.length && columns > 1) {
+            // Rows as even as possible: 5 tiles on 4 columns become 3 + 2.
+            int rows = (tools.length + columns - 1) / columns;
+            columns = (tools.length + rows - 1) / rows;
+        }
         LinearLayout tiles = new LinearLayout(this);
-        tiles.setGravity(Gravity.CENTER);
-        tile(tiles, GlyphIcon.PLAY, "VIDEOS", PlayerActivity.class, false);
-        tile(tiles, GlyphIcon.PHOTO, "PHOTOS", PhotoActivity.class, true);
-        tile(tiles, GlyphIcon.DOC, "PDF", PdfActivity.class, true);
-        tile(tiles, GlyphIcon.WRITE, "WRITE", WriteActivity.class, true);
-        tile(tiles, GlyphIcon.ADD, "MAKE PDF", PdfMakerActivity.class, true);
+        tiles.setOrientation(LinearLayout.VERTICAL);
+        tiles.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout line = null;
+        for (int i = 0; i < tools.length; i++) {
+            if (i % columns == 0) {
+                line = new LinearLayout(this);
+                line.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                if (i > 0) lp.topMargin = gap;
+                tiles.addView(line, lp);
+            }
+            tile(line, (int) tools[i][0], (String) tools[i][1], (Class<?>) tools[i][2], i % columns != 0);
+        }
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
         tp.topMargin = Ui.dp(56);
         column.addView(tiles, tp);
@@ -63,7 +85,13 @@ public class HomeActivity extends GlassActivity {
         lp.topMargin = Ui.dp(40);
         column.addView(tests, lp);
 
-        root.addView(column, match());
+        // Scrolls when the screen is too short, like a phone on its side.
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        column.setPadding(0, Ui.dp(40), 0, Ui.dp(40));
+        scroll.addView(column, new FrameLayout.LayoutParams(-1, -2));
+        root.addView(scroll, match());
         finishLayout();
     }
 

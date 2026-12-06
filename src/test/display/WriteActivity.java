@@ -70,6 +70,7 @@ public class WriteActivity extends GlassActivity {
     private EditText editor;
     private View page;
     private PaperView paper;
+    private int pageLeft, pageRight;
     private Fonts fonts;
     /** Width, height, top, right, bottom, left margins in twips. */
     private int[] pageSetup = RichText.LETTER.clone();
@@ -268,7 +269,11 @@ public class WriteActivity extends GlassActivity {
         page = scroll;
         FrameLayout.LayoutParams pp = at(-1, -1, Gravity.TOP);
         pp.topMargin = Ui.dp(176);
-        pp.leftMargin = pp.rightMargin = Ui.dp(104);
+        // The left rail needs room beside the page; on a phone the right side only needs a small gap.
+        pageLeft = Ui.dp(104);
+        pageRight = Ui.compact(this) ? Ui.dp(16) : Ui.dp(104);
+        pp.leftMargin = pageLeft;
+        pp.rightMargin = pageRight;
         root.addView(scroll, pp);
         buildTouchpad(pp);
 
@@ -281,7 +286,7 @@ public class WriteActivity extends GlassActivity {
     /** Page size in pixels on the tablet: Docs' 100% is 96 pixels per inch. */
     private void setGeometry(int[] setup) {
         pageSetup = setup.clone();
-        int avail = getResources().getDisplayMetrics().widthPixels - 2 * Ui.dp(104) - 2 * Ui.dp(10);
+        int avail = getResources().getDisplayMetrics().widthPixels - pageLeft - pageRight - 2 * Ui.dp(10);
         float zoom = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, prefs.getInt("zoom", 1)))];
         int width = zoom == 0 ? avail : Math.min(avail, Math.round(setup[0] / 15f * Ui.dp(1) * zoom));
         pxPerTwip = width / (float) setup[0];
@@ -422,7 +427,9 @@ public class WriteActivity extends GlassActivity {
         docTitle.setTextColor(Ui.WHITE);
         docTitle.setSingleLine(true);
         docTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        docTitle.setMaxWidth(getResources().getDisplayMetrics().widthPixels / 2);
+        // Leave room for the buttons on the right (new, monitor, save, settings).
+        docTitle.setMaxWidth(Math.max(Ui.dp(80), Math.min(getResources().getDisplayMetrics().widthPixels / 2,
+                getResources().getDisplayMetrics().widthPixels - Ui.dp(28 * 2 + 52 + 20 + 306 + 24))));
         status = new TextView(this);
         status.setTextSize(12);
         status.setTextColor(0x99FFFFFF);
