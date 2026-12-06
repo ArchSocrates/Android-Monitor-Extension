@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="16" android:versionName="1.15">
+    android:versionCode="17" android:versionName="1.16">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -24,6 +24,8 @@
     <activity android:name=".PhotoActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
     <activity android:name=".PdfActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
+    <activity android:name=".PdfMakerActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
     <activity android:name=".WriteActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>

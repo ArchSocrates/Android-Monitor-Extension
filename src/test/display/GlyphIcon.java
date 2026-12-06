@@ -16,7 +16,7 @@ final class GlyphIcon extends View {
             WRITE = 15, PEN = 16, HIGHLIGHT = 17, UNDO = 18, REDO = 19, SAVE = 20, BULLETS = 21, NUMBERS = 22,
             CLEAR = 23, TEXT = 24, ALIGN_LEFT = 25, ALIGN_CENTER = 26, ALIGN_RIGHT = 27, CHECKLIST = 28,
             INDENT = 29, OUTDENT = 30, CLEAR_FORMAT = 31, KEYBOARD = 32, OUTLINE = 33, MONITOR = 34,
-            TABLE = 35, PAGE_BREAK = 36;
+            TABLE = 35, PAGE_BREAK = 36, ROTATE = 37, CROP = 38, ADD = 39, FILTER = 40;
     static final int DECO_NONE = 0, DECO_UNDERLINE = 1, DECO_STRIKE = 2, DECO_BAR = 3;
     private String text = "";
     private int deco;
@@ -297,6 +297,53 @@ final class GlyphIcon extends View {
                 for (int row = 0; row < 4; row++) {
                     for (int i = 0; i < 4; i++) {
                         c.drawCircle(cx + (-0.35f + offsets[row] + i * 0.18f) * s, cy + (-0.3f + row * 0.2f) * s, dot(s), dotsOn);
+                    }
+                }
+                break;
+            }
+            case ROTATE: {
+                // Three quarters of a ring of dots, ending in an arrow head at the top.
+                float r = 0.36f * s;
+                for (int i = 0; i <= 9; i++) {
+                    double ang = -Math.PI / 2 + Math.PI * 0.18 + i * (Math.PI * 1.5 / 9);
+                    c.drawCircle(cx + (float) Math.cos(ang) * r, cy + (float) Math.sin(ang) * r, dot(s), dotsOn);
+                }
+                float ax = cx + (float) Math.cos(-Math.PI / 2 + Math.PI * 0.18) * r, ay = cy + (float) Math.sin(-Math.PI / 2 + Math.PI * 0.18) * r;
+                path.reset();
+                path.moveTo(ax - 0.2f * s, ay);
+                path.lineTo(ax + 0.04f * s, ay - 0.16f * s);
+                path.lineTo(ax + 0.04f * s, ay + 0.16f * s);
+                path.close();
+                c.drawPath(path, fill);
+                break;
+            }
+            case CROP:
+                // Two L-shaped corners, turned half a turn from each other.
+                for (int i = 0; i < 6; i++) {
+                    float t = -0.45f + i * 0.15f;
+                    c.drawCircle(cx - 0.3f * s, cy + Math.min(t, 0.3f) * s, dot(s), dotsOn);
+                    c.drawCircle(cx + Math.max(-0.3f, -t) * s, cy + 0.3f * s, dot(s), dotsOn);
+                    c.drawCircle(cx + 0.3f * s, cy - Math.min(t, 0.3f) * s, dot(s), dotsOn);
+                    c.drawCircle(cx - Math.max(-0.3f, -t) * s, cy - 0.3f * s, dot(s), dotsOn);
+                }
+                break;
+            case ADD:
+                for (int i = -2; i <= 2; i++) {
+                    c.drawCircle(cx + i * 0.18f * s, cy, dot(s), dotsOn);
+                    if (i != 0) c.drawCircle(cx, cy + i * 0.18f * s, dot(s), dotsOn);
+                }
+                break;
+            case FILTER: {
+                // A ring with its left half filled in.
+                float r = 0.38f * s;
+                for (int i = 0; i < 14; i++) {
+                    double ang = i * Math.PI * 2 / 14;
+                    c.drawCircle(cx + (float) Math.cos(ang) * r, cy + (float) Math.sin(ang) * r, dot(s), dotsOn);
+                }
+                for (int gx = -2; gx <= 0; gx++) {
+                    for (int gy = -2; gy <= 2; gy++) {
+                        float px = gx * 0.13f, py = gy * 0.13f;
+                        if (px * px + py * py < 0.26f * 0.26f) c.drawCircle(cx + px * s, cy + py * s, dot(s), dotsOn);
                     }
                 }
                 break;

@@ -137,6 +137,8 @@ public class PdfActivity extends GlassActivity {
         setFading(new View[] {top, row, bottom}, new float[] {-Ui.dp(18), Ui.dp(18), Ui.dp(18)});
         finishLayout();
         updateEmpty();
+        // Opened from the PDF maker with the file it just made.
+        if (getIntent().getData() != null) load(getIntent().getData());
     }
 
     private int pageFor(float f) { return Math.round(f * Math.max(0, pageCount - 1)); }

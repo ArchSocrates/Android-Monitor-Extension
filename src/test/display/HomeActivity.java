@@ -8,7 +8,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Start screen: four equal glass tiles, one per tool. */
+/** Start screen: five equal glass tiles, one per tool. */
 public class HomeActivity extends GlassActivity {
     private TextView status;
     private final Runnable tick = new Runnable() {
@@ -50,6 +50,7 @@ public class HomeActivity extends GlassActivity {
         tile(tiles, GlyphIcon.PHOTO, "PHOTOS", PhotoActivity.class, true);
         tile(tiles, GlyphIcon.DOC, "PDF", PdfActivity.class, true);
         tile(tiles, GlyphIcon.WRITE, "WRITE", WriteActivity.class, true);
+        tile(tiles, GlyphIcon.ADD, "MAKE PDF", PdfMakerActivity.class, true);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
         tp.topMargin = Ui.dp(56);
         column.addView(tiles, tp);
