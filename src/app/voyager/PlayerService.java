@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import android.app.Notification;
 import android.app.PendingIntent;
@@ -42,8 +42,8 @@ import java.util.ArrayList;
 
 /** Plays a video in a window on the monitor (an overlay by default), so it survives leaving the app. */
 public class PlayerService extends Service {
-    static final String TOGGLE = "test.display.TOGGLE";
-    static final String STOP = "test.display.STOP";
+    static final String TOGGLE = "app.voyager.TOGGLE";
+    static final String STOP = "app.voyager.STOP";
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
 
     /** Diagnostic switches. Each changes one thing; all off is the v1.6 behaviour. */
@@ -553,7 +553,7 @@ public class PlayerService extends Service {
         });
 
         wake = ((PowerManager) getSystemService(Context.POWER_SERVICE))
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DisplayTest:video");
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Voyager:video");
         wake.setReferenceCounted(false);
         file = getContentResolver().openFileDescriptor(video, "r");
         // Kept until release() so its statistics can be read.
@@ -565,7 +565,7 @@ public class PlayerService extends Service {
 
     private void startSession() {
         if (session != null) return;
-        session = new MediaSession(this, "DisplayTest");
+        session = new MediaSession(this, "Voyager");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { if (ready && !player.isPlaying()) toggle(); }
             @Override public void onPause() { if (ready && player.isPlaying()) toggle(); }

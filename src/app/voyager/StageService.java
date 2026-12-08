@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -26,7 +26,7 @@ import android.widget.Toast;
 public class StageService extends Service {
     interface Scene { View create(Context monitor); }
 
-    private static final String STOP = "test.display.STAGE_STOP";
+    private static final String STOP = "app.voyager.STAGE_STOP";
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
 
     static StageService running;

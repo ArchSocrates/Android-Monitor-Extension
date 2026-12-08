@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import android.content.Intent;
 import android.os.Bundle;
@@ -37,7 +37,7 @@ public class HomeActivity extends GlassActivity {
         column.setGravity(Gravity.CENTER);
 
         DotText name = new DotText(this, Ui.dp(6), Ui.WHITE, true);
-        name.setText("DISPLAY");
+        name.setText("VOYAGER");
         column.addView(name);
         status = text(13, 0x99FFFFFF, false);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
@@ -78,9 +78,9 @@ public class HomeActivity extends GlassActivity {
         column.addView(tiles, tp);
 
         TextView tests = text(13, 0x80FFFFFF, false);
-        tests.setText("Display tests");
+        tests.setText("Diagnostics");
         tests.setPadding(Ui.dp(20), Ui.dp(12), Ui.dp(20), Ui.dp(12));
-        Ui.pressable(tests, 0.94f, () -> startActivity(new Intent(this, MainActivity.class)));
+        Ui.pressable(tests, 0.94f, () -> startActivity(new Intent(this, DisplayDiagnosticsActivity.class)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.topMargin = Ui.dp(40);
         column.addView(tests, lp);

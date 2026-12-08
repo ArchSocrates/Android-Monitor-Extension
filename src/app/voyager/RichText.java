@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;

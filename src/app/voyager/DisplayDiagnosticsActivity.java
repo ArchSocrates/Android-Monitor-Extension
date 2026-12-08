@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
@@ -22,7 +22,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-public class MainActivity extends Activity {
+public class DisplayDiagnosticsActivity extends Activity {
     private TextView log;
     private Presentation presentation;
     private WebView web;
@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
         button(box, "Video player", new View.OnClickListener() {
             public void onClick(View v) {
                 stop();
-                startActivity(new Intent(MainActivity.this, PlayerActivity.class));
+                startActivity(new Intent(DisplayDiagnosticsActivity.this, PlayerActivity.class));
             }
         });
         button(box, "1. Check for monitor", new View.OnClickListener() {

@@ -3,3 +3,4 @@ key.jks
 *.idsig
 *.apk
 .gradle/
+local.properties

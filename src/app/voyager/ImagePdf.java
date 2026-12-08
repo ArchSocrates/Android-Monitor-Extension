@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import java.io.IOException;
 import java.io.OutputStream;

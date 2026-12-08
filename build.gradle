@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'test.display'
+    namespace 'app.voyager'
     compileSdk 34
 
     defaultConfig {
-        applicationId 'test.display'
+        applicationId 'app.voyager'
         minSdk 26
         // 34 would also require a foreground service type.
         targetSdk 33

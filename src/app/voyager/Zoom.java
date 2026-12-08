@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 /**
  * Zoom shared by the tablet preview and the monitor: a scale on top of "fit" (or "fill")

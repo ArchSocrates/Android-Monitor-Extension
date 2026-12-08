@@ -47,5 +47,5 @@ jobs:
         if: steps.ver.outputs.new == 'true' && github.ref == 'refs/heads/main'
         run: |
           tag=${{ steps.ver.outputs.tag }}
-          gh release create "$tag" "DisplayTest-$tag.apk" --target "$GITHUB_SHA" \
+          gh release create "$tag" "Voyager-$tag.apk" --target "$GITHUB_SHA" \
             --title "$tag" --generate-notes --prerelease

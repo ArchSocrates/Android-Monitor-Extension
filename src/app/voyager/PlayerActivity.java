@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -619,7 +619,7 @@ public class PlayerActivity extends Activity {
                 currentVideo = null;
                 for (ImageView f : frames) f.animate().alpha(0).setDuration(600).start();
             }
-            title.setText("Display Test");
+            title.setText("Videos");
             subtitle.setText("Connect the monitor, then open a video");
             if (!controlsShown) setControls(true);
             if (lastPlaying) { lastPlaying = false; play.animateMorph(0); }

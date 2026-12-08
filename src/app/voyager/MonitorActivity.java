@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import android.app.Activity;
 import android.graphics.Color;

@@ -1,4 +1,4 @@
-package test.display;
+package app.voyager;
 
 import android.content.Context;
 import android.content.res.AssetManager;
