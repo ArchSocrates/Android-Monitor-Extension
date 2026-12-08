@@ -247,9 +247,11 @@ final class RichText {
     /**
      * Lays the text out on pages: spaces lines 1.15 apart like Docs, and moves a line that would
      * cross the bottom margin to the top of the next page. Positions are in layout pixels, where
-     * page k's writing area runs from k * stride to k * stride + content.
+     * page k's writing area runs from k * stride to k * stride + content. It is an UpdateLayout
+     * span, so adding or removing it lays the whole text out again; without that, the editor kept
+     * lines laid out before it was added, unspaced.
      */
-    static final class PageSpan implements LineHeightSpan {
+    static final class PageSpan implements LineHeightSpan, android.text.style.UpdateLayout {
         final int stride, content, cap;
         final float spacing;
         /** For the editor: where an already laid-out line starts, as the layout redoes only part of the text. */
@@ -265,8 +267,30 @@ final class RichText {
         PageSpan scaled(float f) {
             return new PageSpan(Math.round(stride * f), Math.round(content * f), spacing, Math.round(cap * f));
         }
+        // Android hands the next line of a paragraph the metrics this span returned for the line
+        // before, so the spacing would pile up down a long paragraph. The last line's metrics, as
+        // given and as returned, let the next line start again from its own.
+        private int lastEnd = -1, inAscent, inDescent, inTop, inBottom, outAscent, outDescent, outTop, outBottom;
         @Override
         public void chooseHeight(CharSequence text, int start, int end, int spanstartv, int v, Paint.FontMetricsInt fm) {
+            if (start == lastEnd && fm.ascent == outAscent && fm.descent == outDescent && fm.top == outTop && fm.bottom == outBottom) {
+                fm.ascent = inAscent;
+                fm.descent = inDescent;
+                fm.top = inTop;
+                fm.bottom = inBottom;
+            }
+            inAscent = fm.ascent;
+            inDescent = fm.descent;
+            inTop = fm.top;
+            inBottom = fm.bottom;
+            choose(text, start, end, v, fm);
+            lastEnd = end;
+            outAscent = fm.ascent;
+            outDescent = fm.descent;
+            outTop = fm.top;
+            outBottom = fm.bottom;
+        }
+        private void choose(CharSequence text, int start, int end, int v, Paint.FontMetricsInt fm) {
             // A layout pass starts at v = 0; when it starts mid-text, it is redoing part of the editor's layout.
             if (v == 0) base = start == 0 || tops == null ? 0 : tops.topOf(start);
             int abs = base + v;

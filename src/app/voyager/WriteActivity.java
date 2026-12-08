@@ -47,7 +47,7 @@ import java.util.Arrays;
 
 /** A Google Docs-style editor: type on the tablet, read it large on the monitor. */
 public class WriteActivity extends GlassActivity {
-    private static final int OPEN = 1, SAVE_DOCX = 2, SAVE_MD = 3, IMAGE = 4;
+    private static final int OPEN = 1, SAVE_DOCX = 2, SAVE_MD = 3, IMAGE = 4, SAVE_PDF = 5;
     /** Paper sizes in twips (1/1440 inch), portrait, with Docs' names. */
     private static final String[] PAPER_NAMES = {"Letter (8.5\" × 11\")", "Legal (8.5\" × 14\")", "Tabloid (11\" × 17\")",
             "Statement (5.5\" × 8.5\")", "Executive (7.25\" × 10.5\")", "A3 (29.7 × 42 cm)", "A4 (21 × 29.7 cm)",
@@ -224,6 +224,9 @@ public class WriteActivity extends GlassActivity {
         editor.setHighlightColor(0x00000000);
         editor.setIncludeFontPadding(false);
         editor.setLineSpacing(0, 1);
+        // Set, not left to defaults, so an exported PDF (DocPdf) breaks lines exactly like this.
+        editor.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+        editor.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             // The caret is drawn by onDraw, so it stays off the space between pages.
             GradientDrawable none = new GradientDrawable();
@@ -839,6 +842,11 @@ public class WriteActivity extends GlassActivity {
         return t.isEmpty() ? 0 : t.split("\\s+").length;
     }
 
+    /** For tests. */
+    EditText editor() { return editor; }
+    int[] pageSetup() { return pageSetup.clone(); }
+    ArrayList<String> wordGaps() { return wordGaps; }
+
     private void setStatus(String state) {
         saveState = state;
         int n = wordCount();
@@ -1170,6 +1178,7 @@ public class WriteActivity extends GlassActivity {
 
     /** @param page page size and margins in twips; the text was read at the current scale */
     private void setDocument(SpannableStringBuilder text, String name, Uri uri, boolean own, int[] page) {
+        wordGaps = new ArrayList<>();
         float before = RichText.pxPerPt;
         setGeometry(page);
         SpannableStringBuilder scaled = RichText.scaledCopy(text, RichText.pxPerPt / before);
@@ -1216,7 +1225,9 @@ public class WriteActivity extends GlassActivity {
         } catch (Exception e) {
             Ui.warn("No file name for " + u, e);
         }
-        return "Document";
+        // A file link (some file managers send one) carries its name in the path.
+        String last = u.getLastPathSegment();
+        return last != null && last.contains(".") ? last : "Document";
     }
 
     private static String stem(String name) {
@@ -1230,6 +1241,78 @@ public class WriteActivity extends GlassActivity {
         i.setType("*/*");
         i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {DOCX, "text/markdown", "text/plain", "text/x-markdown", "application/octet-stream"});
         startActivityForResult(i, OPEN);
+    }
+
+    /** What the open Word file has that Write can't show; empty for other documents. */
+    private ArrayList<String> wordGaps = new ArrayList<>();
+    /** Set while a PDF is being made, for tests. */
+    volatile boolean exporting;
+
+    private void savePdf() {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/pdf");
+        i.putExtra(Intent.EXTRA_TITLE, stem(fileName) + ".pdf");
+        startActivityForResult(i, SAVE_PDF);
+    }
+
+    /** Writes the pages as they look on screen into a PDF, with real text. */
+    void exportPdf(Uri uri) {
+        final SpannableStringBuilder copy = new SpannableStringBuilder(editor.getText());
+        final int[] page = pageSetup.clone();
+        final float scale = RichText.pxPerPt;
+        final Typeface face = fonts.variant(0, false, false);
+        final String name = displayName(uri);
+        final String was = saveState;
+        exporting = true;
+        setStatus("Making PDF…");
+        worker.execute(() -> {
+            try {
+                DocPdf pdf = new DocPdf(copy, scale, page, face);
+                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    pdf.write(out);
+                }
+                handler.post(() -> {
+                    exporting = false;
+                    setStatus(was);
+                    Recents.add(this, Recents.PDF, name, uri);
+                    openSheet(pdfSaved(uri, name, pdf.pages()));
+                });
+            } catch (Exception e) {
+                Ui.warn("PDF export failed", e);
+                handler.post(() -> {
+                    exporting = false;
+                    setStatus(was);
+                    show("Could not make the PDF: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private Page pdfSaved(Uri uri, String name, int pages) {
+        return new Page("SAVED", list -> {
+            LinearLayout info = rowShell(list);
+            info.addView(label(name, Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
+            info.addView(label(pages == 1 ? "1 page" : pages + " pages", 0x99FFFFFF));
+            if (!wordGaps.isEmpty()) note(list, "Not in this PDF, as Write doesn't show them: " + DocPdf.join(wordGaps) + ".");
+            action(list, "Open", () -> {
+                closeSheet();
+                startActivity(new Intent(this, PdfActivity.class).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            });
+            action(list, "Share", () -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("application/pdf")
+                    .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share PDF")));
+            action(list, "Done", this::closeSheet);
+        });
+    }
+
+    /** A few lines of small print in a sheet. */
+    private void note(LinearLayout list, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(14);
+        t.setTextColor(0x99FFFFFF);
+        t.setPadding(Ui.dp(24), Ui.dp(12), Ui.dp(24), Ui.dp(12));
+        list.addView(t, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void saveAs(boolean docx) {
@@ -1257,6 +1340,8 @@ public class WriteActivity extends GlassActivity {
             insertImage(uri);
         } else if (request == OPEN) {
             read(uri);
+        } else if (request == SAVE_PDF) {
+            exportPdf(uri);
         } else {
             fileName = displayName(uri);
             file = uri;
@@ -1275,8 +1360,14 @@ public class WriteActivity extends GlassActivity {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 SpannableStringBuilder text;
                 int[] page = defaultPage();
+                ArrayList<String> gaps = new ArrayList<>();
                 if (docx) {
-                    text = RichText.fromDocx(in, page);
+                    java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                    byte[] chunk = new byte[16384];
+                    for (int n; (n = in.read(chunk)) > 0; ) buffer.write(chunk, 0, n);
+                    byte[] bytes = buffer.toByteArray();
+                    text = RichText.fromDocx(new java.io.ByteArrayInputStream(bytes), page);
+                    gaps = DocPdf.wordGaps(bytes);
                 } else {
                     java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
                     byte[] chunk = new byte[16384];
@@ -1286,11 +1377,14 @@ public class WriteActivity extends GlassActivity {
                     text = markdown ? RichText.fromMarkdown(body, true)
                             : RichText.fromMarkdown(body.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("~", "\\~"), false);
                 }
+                final ArrayList<String> missing = gaps;
                 handler.post(() -> {
                     setDocument(text, name, uri, false, page);
+                    wordGaps = missing;
                     saveDraft();
                     Recents.add(this, Recents.WRITE, name, uri);
-                    show("Opened a copy; your file stays as it is. Save makes a new file.");
+                    show(missing.isEmpty() ? "Opened a copy; your file stays as it is. Save makes a new file."
+                            : "Opened a copy. Write doesn't show this file's " + DocPdf.join(missing) + ".");
                 });
             } catch (Exception e) {
                 handler.post(() -> show("Could not open this file: " + e.getMessage()));
@@ -1391,6 +1485,10 @@ public class WriteActivity extends GlassActivity {
 
     private Page savePage() {
         return new Page("SAVE AS", list -> {
+            action(list, "PDF (.pdf)", () -> {
+                closeSheet();
+                savePdf();
+            });
             action(list, "Word document (.docx)", () -> {
                 closeSheet();
                 saveAs(true);
