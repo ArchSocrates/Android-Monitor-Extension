@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="21" android:versionName="1.20">
+    android:versionCode="22" android:versionName="1.21">
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -24,6 +24,8 @@
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
     <activity android:name=".PdfActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
+    <activity android:name=".EditorActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:windowSoftInputMode="adjustPan" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
     <activity android:name=".PdfMakerActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
     <activity android:name=".WriteActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"

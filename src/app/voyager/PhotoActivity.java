@@ -180,12 +180,8 @@ public class PhotoActivity extends GlassActivity {
 
     private Bitmap decode(Uri uri, int boxW, int boxH) {
         try {
-            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (decoder, info, src) -> {
-                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                float r = Math.min(1f, Math.max((float) boxW / w, (float) boxH / h));
-                if (r < 1) decoder.setTargetSize(Math.max(1, Math.round(w * r)), Math.max(1, Math.round(h * r)));
-            });
-        } catch (Exception e) {
+            return Images.decodeToCover(this, uri, boxW, boxH);
+        } catch (Exception | OutOfMemoryError e) {
             Ui.warn("Could not read photo " + uri, e);
             return null;
         }
@@ -359,6 +355,10 @@ public class PhotoActivity extends GlassActivity {
 
     private Page settings() {
         return new Page("PHOTOS", list -> {
+            if (index >= 0 && index < photos.size()) action(list, "Edit this photo", () -> {
+                closeSheet();
+                editCurrent();
+            });
             row(list, "Slideshow speed", (interval() / 1000) + " s", () -> push(new Page("SLIDESHOW", l -> {
                 for (int s : new int[] {3, 5, 10, 20, 30}) {
                     choice(l, s + " seconds", interval() == s * 1000, () -> prefs.edit().putInt("interval", s * 1000).apply());
@@ -382,6 +382,12 @@ public class PhotoActivity extends GlassActivity {
         });
     }
 
+    /** Opens the photo on screen in the editor; the original file is never changed. */
+    private void editCurrent() {
+        if (index < 0 || index >= photos.size()) return;
+        startActivity(new Intent(this, EditorActivity.class).setData(photos.get(index)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+    }
+
     private void setFill(boolean fill) {
         zoom.fill = fill;
         prefs.edit().putBoolean("fill", fill).apply();
@@ -395,7 +401,7 @@ public class PhotoActivity extends GlassActivity {
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_SPACE:
             case KeyEvent.KEYCODE_PLUS: case KeyEvent.KEYCODE_EQUALS: case KeyEvent.KEYCODE_MINUS: case KeyEvent.KEYCODE_0:
-            case KeyEvent.KEYCODE_S: case KeyEvent.KEYCODE_O: case KeyEvent.KEYCODE_F:
+            case KeyEvent.KEYCODE_S: case KeyEvent.KEYCODE_O: case KeyEvent.KEYCODE_F: case KeyEvent.KEYCODE_E:
             case KeyEvent.KEYCODE_PAGE_UP: case KeyEvent.KEYCODE_PAGE_DOWN:
                 used = true;
                 break;
@@ -413,6 +419,7 @@ public class PhotoActivity extends GlassActivity {
             case KeyEvent.KEYCODE_S: stopShowing(); break;
             case KeyEvent.KEYCODE_O: open(); break;
             case KeyEvent.KEYCODE_F: setFill(!zoom.fill); break;
+            case KeyEvent.KEYCODE_E: editCurrent(); break;
             default: break;
         }
         wake();

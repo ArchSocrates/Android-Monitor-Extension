@@ -9,7 +9,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
-import android.graphics.ImageDecoder;
 import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -47,7 +46,7 @@ import java.util.concurrent.Executors;
 public class PdfMakerActivity extends GlassActivity {
     /** Off when Send to monitor was off at the start, until Show on monitor is switched on here. */
     private boolean wantMonitor;
-    private static final int PICK = 1, SAVE = 2;
+    private static final int PICK = 1, SAVE = 2, SAVE_FOLDER = 3;
     private static final String[] FILTERS = {"Original", "Enhance", "Grayscale", "Black & white (document)"};
     private static final String[] ORIENTATIONS = {"Auto (match each picture)", "Portrait", "Landscape"};
     private static final String[] FITS = {"Fit (whole picture)", "Fill page (crop edges)"};
@@ -78,7 +77,7 @@ public class PdfMakerActivity extends GlassActivity {
     private View top, row, strip, empty;
     private CropView cropper;
     private View cropLayer;
-    private boolean busy;
+    boolean busy;
     private Item dragging;
     private final ExecutorService thumbWorker = Executors.newSingleThreadExecutor();
 
@@ -114,7 +113,7 @@ public class PdfMakerActivity extends GlassActivity {
 
         row = fiveRow(circle(GlyphIcon.CLEAR, 0.36f, this::remove),
                 circle(GlyphIcon.ROTATE, 0.42f, () -> rotate(1)),
-                labelCircle("PDF", this::makePdf),
+                labelCircle("SAVE", () -> { if (ready()) openSheet(saveAs()); }),
                 circle(GlyphIcon.CROP, 0.42f, this::openCrop),
                 circle(GlyphIcon.ADD, 0.4f, this::pick));
         FrameLayout.LayoutParams rp = at(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -167,8 +166,9 @@ public class PdfMakerActivity extends GlassActivity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (result != RESULT_OK || data == null) return;
-        if (request == SAVE && data.getData() != null) {
-            write(data.getData());
+        if ((request == SAVE || request == SAVE_FOLDER) && data.getData() != null) {
+            if (loaded()) write(data.getData(), request == SAVE_FOLDER);
+            else show("Pictures are still opening; save again in a moment");
             return;
         }
         if (request != PICK) return;
@@ -218,12 +218,7 @@ public class PdfMakerActivity extends GlassActivity {
 
     private Bitmap decode(Uri uri, int longest) {
         try {
-            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (decoder, info, src) -> {
-                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                float r = Math.min(1f, longest / (float) Math.max(w, h));
-                if (r < 1) decoder.setTargetSize(Math.max(1, Math.round(w * r)), Math.max(1, Math.round(h * r)));
-                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-            });
+            return Images.decode(this, uri, longest);
         } catch (Exception | OutOfMemoryError e) {
             Ui.warn("Could not read picture " + uri, e);
             return null;
@@ -306,7 +301,7 @@ public class PdfMakerActivity extends GlassActivity {
             handler.post(() -> {
                 it.edited = edited;
                 it.thumb = thumb;
-                if (it.thumbView != null) it.thumbView.setImageBitmap(thumb);
+                shapeThumb(it);
                 if (it == current()) showCurrent();
             });
         });
@@ -384,16 +379,15 @@ public class PdfMakerActivity extends GlassActivity {
             Item it = items.get(i);
             ImageView v = new ImageView(this);
             v.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            v.setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+            v.setBackground(new Ui.Glass(Ui.dp(6), Ui.GLASS));
             v.setOutlineProvider(new ViewOutlineProvider() {
                 @Override
                 public void getOutline(View view, Outline o) {
-                    o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), Ui.dp(14));
+                    o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), Ui.dp(6));
                 }
             });
             v.setClipToOutline(true);
             v.setAlpha(0.55f);
-            if (it.thumb != null) v.setImageBitmap(it.thumb);
             it.thumbView = v;
             // Tap to select; hold and drag to change the order.
             final float[] down = new float[2];
@@ -429,7 +423,38 @@ public class PdfMakerActivity extends GlassActivity {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
             if (i > 0) p.leftMargin = Ui.dp(10);
             thumbs.addView(v, p);
+            shapeThumb(it);
         }
+    }
+
+    /** Draws a thumbnail as its page: the page's shape, with the picture where it will be. */
+    private void shapeThumb(Item it) {
+        if (it.thumb == null || it.thumbView == null) return;
+        Layout l = layout(it.thumb.getWidth(), it.thumb.getHeight());
+        int h = Ui.dp(60), w = Math.max(Ui.dp(34), Math.min(Ui.dp(106), Math.round(h * l.pageW / l.pageH)));
+        Bitmap page = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(page);
+        float s = Math.min(w / l.pageW, h / l.pageH);
+        float x = (w - l.pageW * s) / 2, y = (h - l.pageH * s) / 2;
+        Paint white = new Paint();
+        white.setColor(0xFFFFFFFF);
+        c.drawRect(x, y, x + l.pageW * s, y + l.pageH * s, white);
+        drawPicture(c, it.thumb, l, x, y, s, new Paint(Paint.FILTER_BITMAP_FLAG));
+        it.thumbView.setImageBitmap(page);
+        LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) it.thumbView.getLayoutParams();
+        if (p != null && (p.width != w || p.height != h)) {
+            p.width = w;
+            p.height = h;
+            it.thumbView.setLayoutParams(p);
+        }
+    }
+
+    /** The picture drawn into its box on a page whose top left is (x, y), at s pixels per point. */
+    static void drawPicture(Canvas c, Bitmap image, Layout l, float x, float y, float s, Paint pic) {
+        float[] b = l.box, f = l.source;
+        Rect src = new Rect(Math.round(f[0] * image.getWidth()), Math.round(f[1] * image.getHeight()),
+                Math.round(f[2] * image.getWidth()), Math.round(f[3] * image.getHeight()));
+        c.drawBitmap(image, src, new RectF(x + b[0] * s, y + b[1] * s, x + (b[0] + b[2]) * s, y + (b[1] + b[3]) * s), pic);
     }
 
     private boolean onDrag(View v, DragEvent e) {
@@ -500,7 +525,7 @@ public class PdfMakerActivity extends GlassActivity {
             GradientDrawable rim = null;
             if (on) {
                 rim = new GradientDrawable();
-                rim.setCornerRadius(Ui.dp(14));
+                rim.setCornerRadius(Ui.dp(6));
                 rim.setStroke(Ui.dp(2), Ui.WHITE);
             }
             t.setForeground(rim);
@@ -569,8 +594,7 @@ public class PdfMakerActivity extends GlassActivity {
         private Bitmap image;
         private Layout layout;
         private final Paint sheet = new Paint(Paint.ANTI_ALIAS_FLAG), pic = new Paint(Paint.FILTER_BITMAP_FLAG);
-        private final RectF page = new RectF(), dst = new RectF();
-        private final Rect src = new Rect();
+        private final RectF page = new RectF();
 
         PagePreview(Context c) {
             super(c);
@@ -593,12 +617,7 @@ public class PdfMakerActivity extends GlassActivity {
             float x = getPaddingLeft() + (aw - w) / 2, y = getPaddingTop() + (ah - h) / 2;
             page.set(x, y, x + w, y + h);
             c.drawRect(page, sheet);
-            float[] b = layout.box;
-            dst.set(x + b[0] * s, y + b[1] * s, x + (b[0] + b[2]) * s, y + (b[1] + b[3]) * s);
-            float[] f = layout.source;
-            src.set(Math.round(f[0] * image.getWidth()), Math.round(f[1] * image.getHeight()),
-                    Math.round(f[2] * image.getWidth()), Math.round(f[3] * image.getHeight()));
-            c.drawBitmap(image, src, dst, pic);
+            drawPicture(c, image, layout, x, y, s, pic);
         }
     }
 
@@ -683,73 +702,127 @@ public class PdfMakerActivity extends GlassActivity {
     private void setPref(String key, int value) {
         prefs.edit().putInt(key, value).apply();
         showCurrent();
+        for (Item it : items) shapeThumb(it);
     }
 
-    // ---------------------------------------------------------------- making the PDF
+    // ---------------------------------------------------------------- saving
 
-    private void makePdf() {
-        if (items.isEmpty() || busy) return;
-        for (Item it : items) {
-            if (it.source == null) {
-                show("Still opening pictures; try again in a moment");
-                return;
+    /** The format chosen in Save as, waiting for the file or folder picker. */
+    Export.Format pending = Export.Format.PDF;
+
+    /** Every picture is open and has its preview, so its page can be laid out. */
+    boolean loaded() {
+        for (Item it : items) if (it.source == null || it.edited == null) return false;
+        return !items.isEmpty();
+    }
+
+    private boolean ready() {
+        if (items.isEmpty() || busy) return false;
+        if (!loaded()) show("Still opening pictures; try again in a moment");
+        return loaded();
+    }
+
+    /** Save as: every format, each page keeping its own shape (PowerPoint has one slide size). */
+    private Page saveAs() {
+        return new Page("SAVE AS", list -> {
+            boolean mixed = false;
+            Layout first = null;
+            for (Item it : items) {
+                if (it.edited == null) continue;
+                Layout l = layout(it.edited.getWidth(), it.edited.getHeight());
+                if (first == null) first = l;
+                else if (Math.abs(l.pageW / l.pageH - first.pageW / first.pageH) > 0.01f) mixed = true;
             }
+            for (Export.Format f : Export.Format.values()) {
+                String note = f.note;
+                if (f == Export.Format.PDF) note = QUALITIES[Math.min(2, prefs.getInt("quality", 1))] + " · change in settings";
+                if (f.picture() && items.size() > 1) note = "One picture per page, into a folder";
+                if (f == Export.Format.PPTX && mixed) note = "One slide shape: the first page's; others fit inside";
+                row(list, f.label, note, () -> {
+                    closeSheet();
+                    save(f);
+                });
+            }
+        });
+    }
+
+    private void save(Export.Format f) {
+        if (!ready()) return;
+        pending = f;
+        String stamp = "Pictures " + new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.ROOT).format(new Date());
+        if (f.picture() && items.size() > 1) {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), SAVE_FOLDER);
+            return;
         }
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("application/pdf");
-        i.putExtra(Intent.EXTRA_TITLE, "Pictures " + new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.ROOT).format(new Date()) + ".pdf");
+        i.setType(f.mime);
+        i.putExtra(Intent.EXTRA_TITLE, stamp + (f == Export.Format.PRINT_PDF ? " (print)" : "") + "." + f.extension);
         startActivityForResult(i, SAVE);
     }
 
-    /** Renders each picture at the chosen quality and writes the pages one at a time. */
-    private void write(Uri uri) {
+    /** One page for Export: the picture placed on its page, drawn at whatever size is asked. */
+    private final class MakerPage implements Export.Page {
+        final Item it;
+        final Layout l;
+        MakerPage(Item it) {
+            this.it = it;
+            l = layout(it.edited.getWidth(), it.edited.getHeight());
+        }
+        public float widthPt() { return l.pageW; }
+        public float heightPt() { return l.pageH; }
+        public Bitmap render(int w, int h) throws java.io.IOException {
+            float s = w / l.pageW;
+            int longest = Math.round(Math.max(l.box[2] / (l.source[2] - l.source[0]), l.box[3] / (l.source[3] - l.source[1])) * s);
+            float cropSide = Math.min(it.crop[2] - it.crop[0], it.crop[3] - it.crop[1]);
+            Bitmap full = decode(it.uri, Math.min(5000, Math.round(longest / Math.max(0.2f, cropSide))));
+            if (full == null) throw new java.io.IOException("could not read " + (it.name.isEmpty() ? "a picture" : it.name));
+            Bitmap edited = PdfMakerActivity.render(full, it.rotation, it.crop, it.filter, Math.max(1, longest));
+            full.recycle();
+            Bitmap page = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(page);
+            c.drawColor(0xFFFFFFFF);
+            drawPicture(c, edited, l, 0, 0, s, new Paint(Paint.FILTER_BITMAP_FLAG));
+            edited.recycle();
+            return page;
+        }
+    }
+
+    /** Writes the chosen format, a page at a time, on the worker thread. */
+    private void write(Uri uri, boolean folder) {
         busy = true;
-        final ArrayList<Item> pages = new ArrayList<>(items);
-        final int quality = prefs.getInt("quality", 1);
-        final int paper = prefs.getInt("paper", 1);
-        final String docTitle = name(uri).replaceAll("\\.pdf$", "");
+        final Export.Format f = pending;
+        final ArrayList<Item> chosen = new ArrayList<>(items);
+        final ArrayList<MakerPage> pages = new ArrayList<>();
+        for (Item it : chosen) pages.add(new MakerPage(it));
+        final String docTitle = folder ? "Pictures" : name(uri).replaceAll("\\.[A-Za-z]+$", "");
+        final String stamp = "Pictures " + new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.ROOT).format(new Date());
+        Export.Progress progress = (done, total) -> handler.post(() -> subtitle.setText("Saved page " + done + " of " + total + "…"));
+        handler.post(() -> subtitle.setText("Making page 1 of " + pages.size() + "…"));
         worker.execute(() -> {
             String error = null;
             long size = 0;
-            try (OutputStream raw = getContentResolver().openOutputStream(uri, "wt")) {
-                java.io.BufferedOutputStream out = new java.io.BufferedOutputStream(raw, 1 << 16);
-                ImagePdf pdf = new ImagePdf(out);
-                for (int n = 0; n < pages.size(); n++) {
-                    final int shown = n + 1;
-                    handler.post(() -> subtitle.setText("Making page " + shown + " of " + pages.size() + "…"));
-                    Item it = pages.get(n);
-                    // Pixels needed: the printed size at the chosen resolution, or a fixed size for "Fit to image".
-                    int longest;
-                    if (paper == 0) longest = new int[] {1600, 2400, 3600}[quality];
-                    else longest = Math.round(Math.max(ImagePdf.PAPERS[paper][0], ImagePdf.PAPERS[paper][1]) * DPI[quality]);
-                    float cropSide = Math.min(it.crop[2] - it.crop[0], it.crop[3] - it.crop[1]);
-                    Bitmap full = decode(it.uri, Math.min(5000, Math.round(longest / Math.max(0.2f, cropSide))));
-                    if (full == null) throw new java.io.IOException("could not read picture " + shown);
-                    Bitmap edited = render(full, it.rotation, it.crop, it.filter, longest);
-                    full.recycle();
-                    Layout l = layout(edited.getWidth(), edited.getHeight());
-                    Bitmap part = edited;
-                    if (l.source[0] > 0 || l.source[1] > 0 || l.source[2] < 1 || l.source[3] < 1) {
-                        int x = Math.round(l.source[0] * edited.getWidth()), y = Math.round(l.source[1] * edited.getHeight());
-                        int w = Math.max(1, Math.round(l.source[2] * edited.getWidth()) - x), h = Math.max(1, Math.round(l.source[3] * edited.getHeight()) - y);
-                        part = Bitmap.createBitmap(edited, x, y, Math.min(w, edited.getWidth() - x), Math.min(h, edited.getHeight() - y));
+            try {
+                if (folder) {
+                    Export.writePictures(f, pages, getContentResolver(), uri, stamp, progress);
+                } else {
+                    try (OutputStream raw = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (raw == null) throw new java.io.IOException("could not open the file");
+                        java.io.BufferedOutputStream out = new java.io.BufferedOutputStream(raw, 1 << 16);
+                        if (f == Export.Format.PDF || f == Export.Format.PRINT_PDF) writePdf(chosen, out, docTitle, f == Export.Format.PRINT_PDF);
+                        else Export.write(f, pages, out, docTitle, progress);
+                        out.flush();
                     }
-                    java.io.ByteArrayOutputStream jpeg = new java.io.ByteArrayOutputStream();
-                    part.compress(Bitmap.CompressFormat.JPEG, JPEG[quality], jpeg);
-                    pdf.addPage(l.pageW, l.pageH, jpeg.toByteArray(), part.getWidth(), part.getHeight(), l.box[0], l.box[1], l.box[2], l.box[3]);
-                    if (part != edited) part.recycle();
-                    edited.recycle();
                 }
-                pdf.finish(docTitle);
-                out.flush();
             } catch (Exception | OutOfMemoryError e) {
                 error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             }
-            try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
-                if (c != null && c.moveToFirst()) size = c.getLong(0);
-            } catch (Exception e) {
-                Ui.warn("No file size for " + uri, e);
+            if (!folder) {
+                try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
+                    if (c != null && c.moveToFirst()) size = c.getLong(0);
+                } catch (Exception e) {
+                    Ui.warn("No file size for " + uri, e);
+                }
             }
             final String failed = error;
             final long bytes = size;
@@ -757,29 +830,101 @@ public class PdfMakerActivity extends GlassActivity {
                 busy = false;
                 updateTitle();
                 if (failed != null) {
-                    show("Could not make the PDF: " + failed);
+                    show("Could not save: " + failed);
                     return;
                 }
-                Recents.add(this, Recents.PDF, name(uri), uri);
-                openSheet(donePage(uri, pages.size(), bytes));
+                if (!folder && (f == Export.Format.PDF || f == Export.Format.PRINT_PDF)) Recents.add(this, Recents.PDF, name(uri), uri);
+                else if (!folder && f.picture()) Recents.add(this, Recents.PHOTOS, name(uri), uri);
+                openSheet(donePage(f, uri, folder, pages, bytes));
             });
         });
     }
 
-    private Page donePage(Uri uri, int count, long bytes) {
-        return new Page("PDF SAVED", list -> {
+    /**
+     * PDF pages hold only the picture as a JPEG, placed on the page; margins stay plain white
+     * so the file is smaller than a full-page picture. Print uses 300 dpi and finer JPEG.
+     */
+    private void writePdf(ArrayList<Item> pages, OutputStream out, String docTitle, boolean print) throws java.io.IOException {
+        final int quality = print ? 2 : prefs.getInt("quality", 1);
+        final int jpegQuality = print ? 95 : JPEG[quality];
+        final int paper = prefs.getInt("paper", 1);
+        ImagePdf pdf = new ImagePdf(out);
+        for (int n = 0; n < pages.size(); n++) {
+            final int shown = n + 1;
+            handler.post(() -> subtitle.setText("Making page " + shown + " of " + pages.size() + "…"));
+            Item it = pages.get(n);
+            // Pixels needed: the printed size at the chosen resolution, or a fixed size for "Fit to image".
+            int longest;
+            if (paper == 0) longest = new int[] {1600, 2400, 3600}[quality];
+            else longest = Math.round(Math.max(ImagePdf.PAPERS[paper][0], ImagePdf.PAPERS[paper][1]) * DPI[quality]);
+            float cropSide = Math.min(it.crop[2] - it.crop[0], it.crop[3] - it.crop[1]);
+            Bitmap full = decode(it.uri, Math.min(5000, Math.round(longest / Math.max(0.2f, cropSide))));
+            if (full == null) throw new java.io.IOException("could not read picture " + shown);
+            Bitmap edited = render(full, it.rotation, it.crop, it.filter, longest);
+            full.recycle();
+            Layout l = layout(edited.getWidth(), edited.getHeight());
+            Bitmap part = edited;
+            if (l.source[0] > 0 || l.source[1] > 0 || l.source[2] < 1 || l.source[3] < 1) {
+                int x = Math.round(l.source[0] * edited.getWidth()), y = Math.round(l.source[1] * edited.getHeight());
+                int w = Math.max(1, Math.round(l.source[2] * edited.getWidth()) - x), h = Math.max(1, Math.round(l.source[3] * edited.getHeight()) - y);
+                part = Bitmap.createBitmap(edited, x, y, Math.min(w, edited.getWidth() - x), Math.min(h, edited.getHeight() - y));
+            }
+            java.io.ByteArrayOutputStream jpeg = new java.io.ByteArrayOutputStream();
+            part.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpeg);
+            pdf.addPage(l.pageW, l.pageH, jpeg.toByteArray(), part.getWidth(), part.getHeight(), l.box[0], l.box[1], l.box[2], l.box[3]);
+            if (part != edited) part.recycle();
+            edited.recycle();
+        }
+        pdf.finish(docTitle);
+    }
+
+    /** "2 portrait, 1 landscape": so the page shapes can be checked without opening the file. */
+    static String shapes(java.util.List<? extends Export.Page> pages) {
+        int portrait = 0, landscape = 0, square = 0;
+        for (Export.Page p : pages) {
+            float r = p.widthPt() / p.heightPt();
+            if (r > 1.02f) landscape++;
+            else if (r < 0.98f) portrait++;
+            else square++;
+        }
+        ArrayList<String> parts = new ArrayList<>();
+        if (portrait > 0) parts.add(portrait + " portrait");
+        if (landscape > 0) parts.add(landscape + " landscape");
+        if (square > 0) parts.add(square + " square");
+        return android.text.TextUtils.join(", ", parts);
+    }
+
+    private Page donePage(Export.Format f, Uri uri, boolean folder, ArrayList<MakerPage> pages, long bytes) {
+        boolean pdf = f == Export.Format.PDF || f == Export.Format.PRINT_PDF;
+        return new Page(pdf ? "PDF SAVED" : "SAVED", list -> {
             String size = bytes <= 0 ? "" : bytes < 1 << 20 ? Math.max(1, bytes >> 10) + " KB" : String.format(Locale.ROOT, "%.1f MB", bytes / 1048576f);
+            int count = pages.size();
             LinearLayout info = rowShell(list);
-            info.addView(label(name(uri), Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
-            info.addView(label(count + (count == 1 ? " page" : " pages") + (size.isEmpty() ? "" : " · " + size), 0x99FFFFFF));
-            action(list, "Open in PDF viewer", () -> {
+            info.addView(label(folder ? count + " pictures" : name(uri), Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
+            info.addView(label(f.picture() && folder ? f.label : count + (count == 1 ? " page" : " pages") + (size.isEmpty() ? "" : " · " + size), 0x99FFFFFF));
+            LinearLayout shape = rowShell(list);
+            shape.addView(label("Pages", Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
+            shape.addView(label(shapes(pages), 0x99FFFFFF));
+            if (folder) {
+                action(list, "Done", this::closeSheet);
+                return;
+            }
+            if (pdf) action(list, "Open in PDF viewer", () -> {
                 closeSheet();
                 startActivity(new Intent(this, PdfActivity.class).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
             });
+            else action(list, "Open", () -> {
+                Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, f.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(view, "Open with"));
+                } catch (Exception e) {
+                    show("No app here opens " + f.label);
+                }
+            });
             action(list, "Share", () -> {
-                Intent send = new Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri)
+                Intent send = new Intent(Intent.ACTION_SEND).setType(f.mime).putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(send, "Share PDF"));
+                startActivity(Intent.createChooser(send, "Share"));
             });
             action(list, "Done", this::closeSheet);
         });
@@ -877,6 +1022,56 @@ public class PdfMakerActivity extends GlassActivity {
             invalidate();
         }
 
+        /** Width ÷ height the frame keeps, in the picture's pixels; 0 lets it be any shape. */
+        float ratio;
+        /** Called when a drag ends, with the new crop. */
+        Runnable changed;
+
+        /** Locks the frame to a shape and makes it as big as fits, around its current centre. */
+        void setRatio(float r) {
+            ratio = r;
+            if (r > 0) {
+                float iw = image.getWidth(), ih = image.getHeight();
+                float w = Math.min(iw, ih * r), h = w / r;
+                float cx = (crop[0] + crop[2]) / 2 * iw, cy = (crop[1] + crop[3]) / 2 * ih;
+                float l = Math.max(0, Math.min(iw - w, cx - w / 2)), t = Math.max(0, Math.min(ih - h, cy - h / 2));
+                crop = new float[] {l / iw, t / ih, (l + w) / iw, (t + h) / ih};
+            }
+            invalidate();
+        }
+
+        /** A resize with the shape locked: the side or corner held moves; the opposite one stays. */
+        private float[] resizeLocked(float x, float y) {
+            float W = shown.width(), H = shown.height(), r = ratio;
+            float l = crop[0] * W, t = crop[1] * H, rt = crop[2] * W, b = crop[3] * H;
+            boolean horizontal = (grab & 5) != 0, vertical = (grab & 10) != 0;
+            float px = x - shown.left, py = y - shown.top;
+            float min = Math.min(W, H) * 0.08f;
+            float w, h, nl, nt;
+            if (horizontal && vertical) {
+                float ax = (grab & 1) != 0 ? rt : l, ay = (grab & 2) != 0 ? b : t;
+                float roomX = (grab & 1) != 0 ? ax : W - ax, roomY = (grab & 2) != 0 ? ay : H - ay;
+                w = (Math.abs(px - ax) + Math.abs(py - ay) * r) / 2;
+                w = Math.max(min, Math.min(w, Math.min(roomX, roomY * r)));
+                h = w / r;
+                nl = (grab & 1) != 0 ? ax - w : ax;
+                nt = (grab & 2) != 0 ? ay - h : ay;
+            } else if (horizontal) {
+                float ax = (grab & 1) != 0 ? rt : l, cy = (t + b) / 2;
+                w = Math.max(min, Math.min(Math.abs(px - ax), Math.min((grab & 1) != 0 ? ax : W - ax, H * r)));
+                h = w / r;
+                nl = (grab & 1) != 0 ? ax - w : ax;
+                nt = Math.max(0, Math.min(H - h, cy - h / 2));
+            } else {
+                float ay = (grab & 2) != 0 ? b : t, cx = (l + rt) / 2;
+                h = Math.max(min / r, Math.min(Math.abs(py - ay), Math.min((grab & 2) != 0 ? ay : H - ay, W / r)));
+                w = h * r;
+                nt = (grab & 2) != 0 ? ay - h : ay;
+                nl = Math.max(0, Math.min(W - w, cx - w / 2));
+            }
+            return new float[] {nl / W, nt / H, (nl + w) / W, (nt + h) / H};
+        }
+
         private void measureShown() {
             float aw = getWidth() - getPaddingLeft() - getPaddingRight(), ah = getHeight() - getPaddingTop() - getPaddingBottom();
             float s = Math.min(aw / image.getWidth(), ah / image.getHeight());
@@ -946,6 +1141,9 @@ public class PdfMakerActivity extends GlassActivity {
                         c[2] += dx;
                         c[1] += dy;
                         c[3] += dy;
+                    } else if (ratio > 0) {
+                        // The ratio was set in picture pixels; the frame is drawn at the same scale both ways.
+                        c = resizeLocked(x, y);
                     } else {
                         if ((grab & 1) != 0) c[0] = Math.max(0, Math.min(c[2] - min, c[0] + dx));
                         if ((grab & 4) != 0) c[2] = Math.min(1, Math.max(c[0] + min, c[2] + dx));
@@ -957,6 +1155,7 @@ public class PdfMakerActivity extends GlassActivity {
                     return true;
                 }
                 default:
+                    if (grab >= 0 && changed != null) changed.run();
                     grab = -1;
                     return true;
             }
@@ -980,7 +1179,7 @@ public class PdfMakerActivity extends GlassActivity {
             case KeyEvent.KEYCODE_DPAD_RIGHT: go(1); return true;
             case KeyEvent.KEYCODE_R: rotate(e.isShiftPressed() ? -1 : 1); return true;
             case KeyEvent.KEYCODE_FORWARD_DEL: case KeyEvent.KEYCODE_DEL: remove(); return true;
-            case KeyEvent.KEYCODE_S: if (e.isCtrlPressed()) { makePdf(); return true; } return false;
+            case KeyEvent.KEYCODE_S: if (e.isCtrlPressed() && ready()) { openSheet(saveAs()); return true; } return false;
             default: return false;
         }
     }

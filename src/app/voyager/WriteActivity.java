@@ -1656,18 +1656,7 @@ public class WriteActivity extends GlassActivity {
         final int at = selEnd();
         worker.execute(() -> {
             try {
-                Bitmap b;
-                if (android.os.Build.VERSION.SDK_INT >= 28) {
-                    android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder.createSource(getContentResolver(), uri);
-                    b = android.graphics.ImageDecoder.decodeBitmap(src, (decoder, info, source) -> {
-                        int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                        float f = Math.min(1f, 2000f / Math.max(w, h));
-                        decoder.setTargetSize(Math.max(1, Math.round(w * f)), Math.max(1, Math.round(h * f)));
-                        decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
-                    });
-                } else {
-                    b = decodeSampled(uri, 2000);
-                }
+                Bitmap b = Images.decode(this, uri, 2000);
                 if (b == null) throw new java.io.IOException("not an image");
                 boolean png = b.hasAlpha();
                 java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
@@ -1687,43 +1676,7 @@ public class WriteActivity extends GlassActivity {
         });
     }
 
-    /**
-     * Android 8 fallback for ImageDecoder: reads the size first, decodes at a power-of-two
-     * sample so the long side is at most about 2 × max, scales down to max and turns the
-     * picture upright from its EXIF orientation. Never decodes the full-size image.
-     */
-    private Bitmap decodeSampled(Uri uri, int max) throws java.io.IOException {
-        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
-        o.inJustDecodeBounds = true;
-        try (InputStream in = getContentResolver().openInputStream(uri)) { android.graphics.BitmapFactory.decodeStream(in, null, o); }
-        if (o.outWidth <= 0 || o.outHeight <= 0) return null;
-        int sample = 1;
-        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= max) sample *= 2;
-        o = new android.graphics.BitmapFactory.Options();
-        o.inSampleSize = sample;
-        Bitmap b;
-        try (InputStream in = getContentResolver().openInputStream(uri)) { b = android.graphics.BitmapFactory.decodeStream(in, null, o); }
-        if (b == null) return null;
-        int degrees = 0;
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            switch (new android.media.ExifInterface(in).getAttributeInt(
-                    android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
-                case android.media.ExifInterface.ORIENTATION_ROTATE_90: degrees = 90; break;
-                case android.media.ExifInterface.ORIENTATION_ROTATE_180: degrees = 180; break;
-                case android.media.ExifInterface.ORIENTATION_ROTATE_270: degrees = 270; break;
-            }
-        } catch (java.io.IOException e) {
-            android.util.Log.w("Voyager", "No EXIF orientation for " + uri, e);
-        }
-        float f = Math.min(1f, (float) max / Math.max(b.getWidth(), b.getHeight()));
-        if (f >= 1f && degrees == 0) return b;
-        android.graphics.Matrix m = new android.graphics.Matrix();
-        m.postScale(f, f);
-        m.postRotate(degrees);
-        Bitmap turned = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
-        if (turned != b) b.recycle();
-        return turned;
-    }
+
 
     private Page imagePage(RichText.PictureSpan picked) {
         final RichText.PictureSpan[] span = {picked};

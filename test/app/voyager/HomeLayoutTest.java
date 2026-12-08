@@ -85,7 +85,7 @@ public class HomeLayoutTest {
         int width = decor.getWidth();
         ArrayList<View> views = new ArrayList<>();
         find(decor, View.class, views);
-        java.util.List<String> tools = java.util.Arrays.asList("Photos", "PDF", "Make PDF", "Write", "Videos");
+        java.util.List<String> tools = java.util.Arrays.asList("Photos", "Edit photo", "PDF", "Make PDF", "Write", "Videos");
         ArrayList<Rect> tiles = new ArrayList<>();
         for (View tile : views) {
             if (tile.getContentDescription() == null || !tools.contains(tile.getContentDescription().toString())) continue;
@@ -96,7 +96,7 @@ public class HomeLayoutTest {
             for (Rect other : tiles) assertTrue("tiles overlap: " + r + " " + other, !Rect.intersects(r, other));
             tiles.add(r);
         }
-        assertEquals("all five tools have a tile", 5, tiles.size());
+        assertEquals("every tool has a tile", 6, tiles.size());
     }
 
     /** Saves the screen as shown, and the whole scrolling page (content below the fold too). */
@@ -115,6 +115,15 @@ public class HomeLayoutTest {
             column.draw(c);
             save(page, name + "-full");
         }
+    }
+
+    /** Saves any screen as shown, into build/screenshots. */
+    static void shot(android.app.Activity a, String name) throws Exception {
+        shadowOf(android.os.Looper.getMainLooper()).idle();   // lets the screen lay out what just changed
+        View decor = a.getWindow().getDecorView();
+        Bitmap screen = Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
+        decor.draw(new Canvas(screen));
+        save(screen, name);
     }
 
     private static void save(Bitmap b, String name) throws Exception {

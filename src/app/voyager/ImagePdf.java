@@ -85,7 +85,7 @@ final class ImagePdf {
         begin(1);
         write("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
         int info = begin();
-        write("<< /Title " + pdfString(title) + " /Producer (Display) >>\nendobj\n");
+        write("<< /Title " + pdfString(title) + " /Producer (Voyager) >>\nendobj\n");
         long xref = position;
         StringBuilder x = new StringBuilder("xref\n0 " + (offsets.size() + 1) + "\n0000000000 65535 f \n");
         for (long o : offsets) x.append(String.format(Locale.ROOT, "%010d 00000 n \n", o));

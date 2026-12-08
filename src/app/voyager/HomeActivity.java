@@ -24,6 +24,7 @@ import java.util.List;
 public class HomeActivity extends GlassActivity {
     private static final Object[][] TOOLS = {
             {GlyphIcon.PHOTO, "PHOTOS", PhotoActivity.class},
+            {GlyphIcon.FILTER, "EDIT PHOTO", EditorActivity.class},
             {GlyphIcon.DOC, "PDF", PdfActivity.class},
             {GlyphIcon.ADD, "MAKE PDF", PdfMakerActivity.class},
             {GlyphIcon.WRITE, "WRITE", WriteActivity.class},
@@ -262,6 +263,7 @@ public class HomeActivity extends GlassActivity {
 
     private static String toolName(Class<?> screen) {
         if (screen == PhotoActivity.class) return "Photos";
+        if (screen == EditorActivity.class) return "Edit photo";
         if (screen == PdfActivity.class) return "PDF";
         if (screen == PdfMakerActivity.class) return "Make PDF";
         if (screen == WriteActivity.class) return "Write";
