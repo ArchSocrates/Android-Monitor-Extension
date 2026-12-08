@@ -425,11 +425,53 @@ public class PdfActivity extends GlassActivity {
         startActivityForResult(i, SAVE);
     }
 
-    /** Writes every page as a picture with its ink on top; the original file is not changed. */
+    /**
+     * Copies the PDF with the ink added as lines on top of each page, so its text stays text.
+     * The original file is not changed. A file Voyager can't rewrite (protected or damaged) is
+     * saved as pictures of its pages instead, as before.
+     */
     private void saveTo(Uri target) {
         show("Saving...");
         final HashMap<Integer, ArrayList<Stroke>> snapshot = new HashMap<>();
         for (java.util.Map.Entry<Integer, ArrayList<Stroke>> en : ink.entrySet()) snapshot.put(en.getKey(), new ArrayList<>(en.getValue()));
+        final Uri source = doc;
+        worker.execute(() -> {
+            String why;
+            try {
+                java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream in = getContentResolver().openInputStream(source)) {
+                    if (in == null) throw new java.io.IOException("could not read the PDF");
+                    byte[] buf = new byte[1 << 16];
+                    for (int n; (n = in.read(buf)) > 0; ) all.write(buf, 0, n);
+                }
+                PdfFile file = new PdfFile(all.toByteArray());
+                ArrayList<PdfBuild.Part> parts = new ArrayList<>();
+                for (int i = 0; i < file.pageCount(); i++) {
+                    PdfBuild.Part part = new PdfBuild.Part(file, i);
+                    part.ink = snapshot.get(i);
+                    parts.add(part);
+                }
+                try (OutputStream stream = getContentResolver().openOutputStream(target, "wt")) {
+                    java.io.BufferedOutputStream out = new java.io.BufferedOutputStream(stream, 1 << 16);
+                    PdfBuild.write(parts, out, docName, null, null);
+                    out.flush();
+                }
+                handler.post(() -> {
+                    dirty = false;
+                    show("Saved an annotated copy");
+                });
+                return;
+            } catch (Exception | OutOfMemoryError e) {
+                Ui.warn("Annotated copy as lines failed; saving pictures of the pages", e instanceof Exception ? (Exception) e : new java.io.IOException(e.toString()));
+                why = e instanceof PdfFile.Protected ? "it is password-protected" : "Voyager can't rewrite this PDF";
+            }
+            final String reason = why;
+            savePictures(target, snapshot, reason);
+        });
+    }
+
+    /** The old way: every page as a picture with its ink on top. Text can no longer be selected. */
+    private void savePictures(Uri target, HashMap<Integer, ArrayList<Stroke>> snapshot, String reason) {
         worker.execute(() -> {
             PdfDocument out = new PdfDocument();
             try (OutputStream stream = getContentResolver().openOutputStream(target, "wt")) {
@@ -465,7 +507,7 @@ public class PdfActivity extends GlassActivity {
                 out.writeTo(stream);
                 handler.post(() -> {
                     dirty = false;
-                    show("Saved an annotated copy");
+                    show("Saved an annotated copy as pictures, because " + reason);
                 });
             } catch (Exception e) {
                 handler.post(() -> show("Could not save: " + e.getMessage()));
@@ -480,6 +522,10 @@ public class PdfActivity extends GlassActivity {
     private Page settings() {
         return new Page("PDF", list -> {
             if (pageCount > 0) {
+                action(list, "Merge, split, arrange or compress", () -> {
+                    closeSheet();
+                    startActivity(new Intent(this, PdfToolsActivity.class).setData(doc).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                });
                 action(list, "Save annotated copy", () -> {
                     closeSheet();
                     saveCopy();

@@ -26,6 +26,7 @@ public class HomeActivity extends GlassActivity {
             {GlyphIcon.PHOTO, "PHOTOS", PhotoActivity.class},
             {GlyphIcon.FILTER, "EDIT PHOTO", EditorActivity.class},
             {GlyphIcon.DOC, "PDF", PdfActivity.class},
+            {GlyphIcon.TABLE, "PDF TOOLS", PdfToolsActivity.class},
             {GlyphIcon.ADD, "MAKE PDF", PdfMakerActivity.class},
             {GlyphIcon.WRITE, "WRITE", WriteActivity.class},
             {GlyphIcon.PLAY, "VIDEOS", PlayerActivity.class}};
@@ -265,6 +266,7 @@ public class HomeActivity extends GlassActivity {
         if (screen == PhotoActivity.class) return "Photos";
         if (screen == EditorActivity.class) return "Edit photo";
         if (screen == PdfActivity.class) return "PDF";
+        if (screen == PdfToolsActivity.class) return "PDF tools";
         if (screen == PdfMakerActivity.class) return "Make PDF";
         if (screen == WriteActivity.class) return "Write";
         if (screen == PlayerActivity.class) return "Videos";

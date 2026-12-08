@@ -85,7 +85,7 @@ public class HomeLayoutTest {
         int width = decor.getWidth();
         ArrayList<View> views = new ArrayList<>();
         find(decor, View.class, views);
-        java.util.List<String> tools = java.util.Arrays.asList("Photos", "Edit photo", "PDF", "Make PDF", "Write", "Videos");
+        java.util.List<String> tools = java.util.Arrays.asList("Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos");
         ArrayList<Rect> tiles = new ArrayList<>();
         for (View tile : views) {
             if (tile.getContentDescription() == null || !tools.contains(tile.getContentDescription().toString())) continue;
@@ -96,7 +96,7 @@ public class HomeLayoutTest {
             for (Rect other : tiles) assertTrue("tiles overlap: " + r + " " + other, !Rect.intersects(r, other));
             tiles.add(r);
         }
-        assertEquals("every tool has a tile", 6, tiles.size());
+        assertEquals("every tool has a tile", 7, tiles.size());
     }
 
     /** Saves the screen as shown, and the whole scrolling page (content below the fold too). */

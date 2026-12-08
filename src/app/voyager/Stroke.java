@@ -16,6 +16,10 @@ final class Stroke {
         this.highlight = highlight;
     }
 
+    /** x, y pairs in fractions of the page; only the first count() values are used. */
+    float[] points() { return points; }
+    int count() { return count; }
+
     void add(float x, float y) {
         if (count + 2 > points.length) points = java.util.Arrays.copyOf(points, points.length * 2);
         points[count++] = x;
