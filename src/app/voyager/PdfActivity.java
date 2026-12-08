@@ -195,7 +195,9 @@ public class PdfActivity extends GlassActivity {
         try {
             if (renderer != null) renderer.close();
             if (file != null) file.close();
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Ui.warn("Could not close the PDF", e);
+        }
         renderer = null;
         file = null;
     }
@@ -206,7 +208,9 @@ public class PdfActivity extends GlassActivity {
                 String n = c.getString(0);
                 return n.toLowerCase().endsWith(".pdf") ? n.substring(0, n.length() - 4) : n;
             }
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Ui.warn("No file name for " + u, e);
+        }
         return "Document";
     }
 
@@ -526,7 +530,7 @@ public class PdfActivity extends GlassActivity {
     }
 
     @Override
-    public void onBackPressed() {
+    protected void onBack() {
         if (!pages.isEmpty()) {
             pop();
             return;

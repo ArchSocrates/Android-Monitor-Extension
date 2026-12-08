@@ -39,6 +39,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         if: steps.ver.outputs.new == 'true'
         with: { gradle-version: '8.9' }
+      - name: Test
+        if: steps.ver.outputs.new == 'true'
+        run: gradle --no-daemon testReleaseUnitTest
       - name: Build
         if: steps.ver.outputs.new == 'true'
         run: ./build.sh

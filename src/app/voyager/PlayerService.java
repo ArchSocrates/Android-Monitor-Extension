@@ -237,7 +237,9 @@ public class PlayerService extends Service {
         try {
             var t = player.getCurrentVideoTrack();
             if (t != null && t.frameRateDen > 0) return (float) t.frameRateNum / t.frameRateDen;
-        } catch (RuntimeException ignored) { }
+        } catch (RuntimeException e) {
+            Ui.warn("No frame rate from the video track", e);
+        }
         return 0;
     }
 
@@ -331,7 +333,9 @@ public class PlayerService extends Service {
                 videoWidth = t.sarNum > 0 && t.sarDen > 0 ? (int) ((long) t.width * t.sarNum / t.sarDen) : t.width;
                 videoHeight = t.height;
             }
-        } catch (RuntimeException ignored) { }
+        } catch (RuntimeException e) {
+            Ui.warn("No size from the video track", e);
+        }
     }
 
     private void fit() {
@@ -455,6 +459,8 @@ public class PlayerService extends Service {
             // 1 = also draw into display cutout areas.
             WindowManager.LayoutParams.class.getField("layoutInDisplayCutoutMode").setInt(params, 1);
         }
+        // Kept on the old flags on purpose: this overlay window on the monitor placed the
+        // picture wrongly before v1.9, and the new API has not been tried on a monitor.
         root.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -646,7 +652,7 @@ public class PlayerService extends Service {
         if (media != null) { media.release(); media = null; }
         if (vlc != null) { vlc.release(); vlc = null; }
         if (file != null) {
-            try { file.close(); } catch (java.io.IOException ignored) { }
+            try { file.close(); } catch (java.io.IOException e) { Ui.warn("Could not close the video", e); }
             file = null;
         }
         if (wake != null && wake.isHeld()) wake.release();

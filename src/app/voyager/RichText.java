@@ -1025,7 +1025,25 @@ final class RichText {
             if (block != null) out.setSpan(block, p[1], p[2], flags(block));
             if (p[3] > 0) out.setSpan(new IndentSpan(p[3], margin), p[1], p[2], Spanned.SPAN_INCLUSIVE_INCLUSIVE);
         }
+        extendInline(out);
         return out;
+    }
+
+    /**
+     * Readers place character formats with fixed ends, because appending text would otherwise
+     * stretch every format to the end of the document. Once the text is complete, formats extend
+     * at their end again, as the editor's own do, so typing after a bold word stays bold.
+     */
+    private static void extendInline(Spannable out) {
+        for (Object span : out.getSpans(0, out.length(), Object.class)) {
+            boolean inline = false;
+            for (int k = BOLD; k <= LAST && !inline; k++) inline = isKind(span, k);
+            if (!inline) continue;
+            int a = out.getSpanStart(span), b = out.getSpanEnd(span);
+            int priority = out.getSpanFlags(span) & Spanned.SPAN_PRIORITY;
+            out.removeSpan(span);
+            out.setSpan(span, a, b, Spanned.SPAN_EXCLUSIVE_INCLUSIVE | priority);
+        }
     }
 
     private static String[] tableRow(String line) {
@@ -1055,14 +1073,14 @@ final class RichText {
             } else if (s.startsWith("**", i) || s.startsWith("__", i)) {
                 if (bold < 0) bold = out.length();
                 else {
-                    if (out.length() > bold) out.setSpan(new FaceSpan(Typeface.BOLD), bold, out.length(), Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+                    if (out.length() > bold) out.setSpan(new FaceSpan(Typeface.BOLD), bold, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     bold = -1;
                 }
                 i++;
             } else if (s.startsWith("~~", i)) {
                 if (strike < 0) strike = out.length();
                 else {
-                    if (out.length() > strike) out.setSpan(new StrikethroughSpan(), strike, out.length(), Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+                    if (out.length() > strike) out.setSpan(new StrikethroughSpan(), strike, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     strike = -1;
                 }
                 i++;
@@ -1071,7 +1089,7 @@ final class RichText {
                     : i == 0 || !Character.isLetterOrDigit(s.charAt(i - 1))))) {
                 if (italic < 0) italic = out.length();
                 else {
-                    if (out.length() > italic) out.setSpan(new FaceSpan(Typeface.ITALIC), italic, out.length(), Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+                    if (out.length() > italic) out.setSpan(new FaceSpan(Typeface.ITALIC), italic, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     italic = -1;
                 }
             } else {
@@ -1352,6 +1370,17 @@ final class RichText {
     }
 
     /** Reads a Word file's text and the formatting this editor supports. */
+    /**
+     * An XML parser that keeps prefixes in names ("w:p", attribute "w:val"), as the Word reading
+     * code expects. Android's Xml.newPullParser() turns namespace processing on, which strips the
+     * prefixes, so before v1.19 every Word file (and the autosaved draft) was read as empty.
+     */
+    static XmlPullParser parser() throws org.xmlpull.v1.XmlPullParserException {
+        XmlPullParser p = Xml.newPullParser();
+        p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false);
+        return p;
+    }
+
     static SpannableStringBuilder fromDocx(InputStream in) throws Exception { return fromDocx(in, null); }
 
     /** @param page if not null, receives the page size and margins (as in toDocx) */
@@ -1373,7 +1402,7 @@ final class RichText {
         HashMap<String, String> targets = relationTargets(rels);
         SpannableStringBuilder out = new SpannableStringBuilder();
         ArrayList<int[]> paras = new ArrayList<>();
-        XmlPullParser p = Xml.newPullParser();
+        XmlPullParser p = parser();
         p.setInput(new StringReader(document));
         int type = NORMAL, pStart = 0, tStart = 0, count = 0, indentTwips = 0, ilvl = 0, align = LEFT;
         boolean inRun = false, inText = false, inPPr = false, checked = false, firstText = true, afterBreak = false;
@@ -1517,7 +1546,7 @@ final class RichText {
                         if (inRun) {
                             String fill = p.getAttributeValue(null, "w:fill");
                             if (fill != null && !fill.equalsIgnoreCase("auto") && fill.length() == 6) {
-                                try { run[HIGHLIGHT] = 0xFF000000 | Integer.parseInt(fill, 16); } catch (NumberFormatException ignored) { }
+                                try { run[HIGHLIGHT] = 0xFF000000 | Integer.parseInt(fill, 16); } catch (NumberFormatException notHex) { /* not a colour: no highlight */ }
                             }
                         }
                         break;
@@ -1609,7 +1638,7 @@ final class RichText {
                             for (int k = BOLD; k <= LAST; k++) {
                                 if (run[k] == 0) continue;
                                 if (k == SIZE && (type != NORMAL && !isList(type) || run[k] == BASE_PT)) continue;
-                                place(out, inlineSpan(k, run[k]), tStart, end, Spanned.SPAN_EXCLUSIVE_INCLUSIVE);
+                                place(out, inlineSpan(k, run[k]), tStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                             }
                         }
                         break;
@@ -1638,6 +1667,7 @@ final class RichText {
             int[] order = {2, 3, 4, 5};
             for (int k = 0; k < 4; k++) page[order[k]] = margins[k] >= 0 ? margins[k] : 1440;
         }
+        extendInline(out);
         return out;
     }
 
@@ -1673,7 +1703,7 @@ final class RichText {
     private static HashMap<String, String> relationTargets(String rels) throws Exception {
         HashMap<String, String> out = new HashMap<>();
         if (rels == null) return out;
-        XmlPullParser p = Xml.newPullParser();
+        XmlPullParser p = parser();
         p.setInput(new StringReader(rels));
         for (int ev = p.getEventType(); ev != XmlPullParser.END_DOCUMENT; ev = p.next()) {
             if (ev == XmlPullParser.START_TAG && p.getName().equals("Relationship")) {
@@ -1721,7 +1751,7 @@ final class RichText {
     private static HashMap<String, String> listFormats(String numbering) throws Exception {
         HashMap<String, String> abstractFormat = new HashMap<>(), result = new HashMap<>(), numToAbstract = new HashMap<>();
         if (numbering == null) return result;
-        XmlPullParser p = Xml.newPullParser();
+        XmlPullParser p = parser();
         p.setInput(new StringReader(numbering));
         String abs = null, level = null, num = null;
         for (int ev = p.getEventType(); ev != XmlPullParser.END_DOCUMENT; ev = p.next()) {

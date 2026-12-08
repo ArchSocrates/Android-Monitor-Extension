@@ -222,6 +222,7 @@ public class PdfMakerActivity extends GlassActivity {
                 decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             });
         } catch (Exception | OutOfMemoryError e) {
+            Ui.warn("Could not read picture " + uri, e);
             return null;
         }
     }
@@ -229,7 +230,9 @@ public class PdfMakerActivity extends GlassActivity {
     private String name(Uri u) {
         try (Cursor c = getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst()) return c.getString(0);
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Ui.warn("No file name for " + u, e);
+        }
         return "";
     }
 
@@ -741,7 +744,9 @@ public class PdfMakerActivity extends GlassActivity {
             }
             try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
                 if (c != null && c.moveToFirst()) size = c.getLong(0);
-            } catch (Exception ignored) { }
+            } catch (Exception e) {
+                Ui.warn("No file size for " + uri, e);
+            }
             final String failed = error;
             final long bytes = size;
             handler.post(() -> {
@@ -956,9 +961,9 @@ public class PdfMakerActivity extends GlassActivity {
     // ---------------------------------------------------------------- keys
 
     @Override
-    public void onBackPressed() {
+    protected void onBack() {
         if (cropLayer != null) closeCrop();
-        else super.onBackPressed();
+        else super.onBack();
     }
 
     @Override

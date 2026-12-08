@@ -11,13 +11,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.Display;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.Button;
-import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -25,9 +20,6 @@ import android.widget.TextView;
 public class DisplayDiagnosticsActivity extends Activity {
     private TextView log;
     private Presentation presentation;
-    private WebView web;
-    private View dot;
-    private EditText address;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -53,17 +45,6 @@ public class DisplayDiagnosticsActivity extends Activity {
         button(box, "4. Open our own screen on monitor", new View.OnClickListener() {
             public void onClick(View v) { openOwn(); }
         });
-        address = new EditText(this);
-        address.setSingleLine(true);
-        address.setText("https://en.wikipedia.org");
-        box.addView(address);
-        button(box, "5. Browse this address on monitor", new View.OnClickListener() {
-            public void onClick(View v) { browse(); }
-        });
-        button(box, "Browser: go back", new View.OnClickListener() {
-            public void onClick(View v) { if (web != null && web.canGoBack()) web.goBack(); }
-        });
-        box.addView(touchpad(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 600));
         button(box, "Stop (back to mirroring)", new View.OnClickListener() {
             public void onClick(View v) { stop(); say("Stopped."); }
         });
@@ -155,64 +136,8 @@ public class DisplayDiagnosticsActivity extends Activity {
         }
     }
 
-    private void browse() {
-        Display d = monitor();
-        if (d == null) { say("No usable monitor found."); return; }
-        String url = address.getText().toString().trim();
-        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
-        try {
-            if (web == null || !presentation.isShowing()) {
-                stop();
-                presentation = new Presentation(this, d);
-                Context c = presentation.getContext();
-                FrameLayout frame = new FrameLayout(c);
-                web = new WebView(c);
-                web.getSettings().setJavaScriptEnabled(true);
-                web.getSettings().setDomStorageEnabled(true);
-                web.setWebViewClient(new WebViewClient());
-                frame.addView(web);
-                dot = new View(c);
-                dot.setBackgroundColor(Color.RED);
-                dot.setVisibility(View.INVISIBLE);
-                frame.addView(dot, new FrameLayout.LayoutParams(14, 14));
-                presentation.setContentView(frame);
-                presentation.show();
-            }
-            web.loadUrl(url);
-            say("RESULT 5: loading. PASS if the page shows on the monitor.");
-        } catch (Exception e) {
-            say("RESULT 5: FAIL, " + e);
-        }
-    }
-
-    /** Forwards touches on the tablet to the same relative spot in our browser. */
-    private View touchpad() {
-        TextView pad = new TextView(this);
-        pad.setText("Touchpad: tap or swipe here to control the page on the monitor");
-        pad.setGravity(Gravity.CENTER);
-        pad.setBackgroundColor(Color.DKGRAY);
-        pad.setOnTouchListener(new View.OnTouchListener() {
-            public boolean onTouch(View v, MotionEvent e) {
-                v.getParent().requestDisallowInterceptTouchEvent(true);
-                if (web == null) return true;
-                float x = Math.max(0, Math.min(1, e.getX() / v.getWidth())) * web.getWidth();
-                float y = Math.max(0, Math.min(1, e.getY() / v.getHeight())) * web.getHeight();
-                dot.setX(x - 7);
-                dot.setY(y - 7);
-                dot.setVisibility(View.VISIBLE);
-                MotionEvent copy = MotionEvent.obtain(e);
-                copy.setLocation(x, y);
-                web.dispatchTouchEvent(copy);
-                copy.recycle();
-                return true;
-            }
-        });
-        return pad;
-    }
-
     private void stop() {
         if (presentation != null) { presentation.dismiss(); presentation = null; }
-        if (web != null) { web.destroy(); web = null; }
     }
 
     @Override

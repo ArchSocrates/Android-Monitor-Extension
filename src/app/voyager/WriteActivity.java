@@ -1210,7 +1210,9 @@ public class WriteActivity extends GlassActivity {
     private String displayName(Uri u) {
         try (Cursor c = getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst()) return c.getString(0);
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Ui.warn("No file name for " + u, e);
+        }
         return "Document";
     }
 
@@ -1364,7 +1366,16 @@ public class WriteActivity extends GlassActivity {
                 }
                 text = RichText.fromMarkdown(new String(all, StandardCharsets.UTF_8), false);
             }
-        } catch (Exception ignored) { }
+        } catch (Exception | OutOfMemoryError e) {
+            // Keep the unreadable draft aside so autosave cannot overwrite it with an empty page.
+            Ui.warn("Could not restore the draft", e);
+            File broken = docx.exists() ? docx : md;
+            File kept = new File(getFilesDir(), "unreadable-" + System.currentTimeMillis() + "-" + broken.getName());
+            boolean moved = broken.renameTo(kept);
+            text = new SpannableStringBuilder();
+            handler.post(() -> show(moved ? "Could not restore your last draft. A copy was kept in app storage."
+                                           : "Could not restore your last draft."));
+        }
         String uri = prefs.getString("uri", null);
         String name = prefs.getString("name", "Untitled document");
         if (name.equals("Untitled")) name = "Untitled document";
@@ -1650,7 +1661,7 @@ public class WriteActivity extends GlassActivity {
                         decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
                     });
                 } else {
-                    try (InputStream in = getContentResolver().openInputStream(uri)) { b = android.graphics.BitmapFactory.decodeStream(in); }
+                    b = decodeSampled(uri, 2000);
                 }
                 if (b == null) throw new java.io.IOException("not an image");
                 boolean png = b.hasAlpha();
@@ -1669,6 +1680,44 @@ public class WriteActivity extends GlassActivity {
                 handler.post(() -> show("Could not add this image: " + e.getMessage()));
             }
         });
+    }
+
+    /**
+     * Android 8 fallback for ImageDecoder: reads the size first, decodes at a power-of-two
+     * sample so the long side is at most about 2 × max, scales down to max and turns the
+     * picture upright from its EXIF orientation. Never decodes the full-size image.
+     */
+    private Bitmap decodeSampled(Uri uri, int max) throws java.io.IOException {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try (InputStream in = getContentResolver().openInputStream(uri)) { android.graphics.BitmapFactory.decodeStream(in, null, o); }
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+        int sample = 1;
+        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= max) sample *= 2;
+        o = new android.graphics.BitmapFactory.Options();
+        o.inSampleSize = sample;
+        Bitmap b;
+        try (InputStream in = getContentResolver().openInputStream(uri)) { b = android.graphics.BitmapFactory.decodeStream(in, null, o); }
+        if (b == null) return null;
+        int degrees = 0;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            switch (new android.media.ExifInterface(in).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                case android.media.ExifInterface.ORIENTATION_ROTATE_90: degrees = 90; break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_180: degrees = 180; break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_270: degrees = 270; break;
+            }
+        } catch (java.io.IOException e) {
+            android.util.Log.w("Voyager", "No EXIF orientation for " + uri, e);
+        }
+        float f = Math.min(1f, (float) max / Math.max(b.getWidth(), b.getHeight()));
+        if (f >= 1f && degrees == 0) return b;
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.postScale(f, f);
+        m.postRotate(degrees);
+        Bitmap turned = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+        if (turned != b) b.recycle();
+        return turned;
     }
 
     private Page imagePage(RichText.PictureSpan picked) {

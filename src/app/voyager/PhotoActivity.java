@@ -183,6 +183,7 @@ public class PhotoActivity extends GlassActivity {
                 if (r < 1) decoder.setTargetSize(Math.max(1, Math.round(w * r)), Math.max(1, Math.round(h * r)));
             });
         } catch (Exception e) {
+            Ui.warn("Could not read photo " + uri, e);
             return null;
         }
     }
@@ -190,7 +191,9 @@ public class PhotoActivity extends GlassActivity {
     private String name(Uri u) {
         try (Cursor c = getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst()) return c.getString(0);
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Ui.warn("No file name for " + u, e);
+        }
         return "";
     }
 

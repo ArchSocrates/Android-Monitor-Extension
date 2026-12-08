@@ -117,6 +117,7 @@ public class PlayerActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Ui.init(this);
+        Ui.onBack(this, this::onBack);
         prefs = getSharedPreferences("ui", MODE_PRIVATE);
         preferFastestRefresh();
 
@@ -601,7 +602,9 @@ public class PlayerActivity extends Activity {
                 n = n.replaceAll("[\\s-]+$", "");
                 return n.isEmpty() ? "Video" : n;
             }
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Ui.warn("No title for the video", e);
+        }
         return "Video";
     }
 
@@ -669,7 +672,8 @@ public class PlayerActivity extends Activity {
                 }
                 Bitmap b = retriever.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 270);
                 if (b != null) handler.post(() -> crossfade(b));
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Ui.warn("No backdrop frame", e);
                 releaseRetriever();
             }
         });
@@ -677,7 +681,7 @@ public class PlayerActivity extends Activity {
 
     private void releaseRetriever() {
         if (retriever != null) {
-            try { retriever.release(); } catch (Exception ignored) { }
+            try { retriever.release(); } catch (Exception e) { Ui.warn("Could not release the frame reader", e); }
             retriever = null;
             retrieverVideo = null;
         }
@@ -979,17 +983,18 @@ public class PlayerActivity extends Activity {
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) {
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            Ui.immersive(getWindow());
         }
     }
 
-    @Override
-    public void onBackPressed() {
-        if (!pages.isEmpty()) pop(); else super.onBackPressed();
+    /** Back closes the top sheet first, then leaves the screen. */
+    protected void onBack() {
+        if (!pages.isEmpty()) pop(); else Ui.leave(this);
     }
+
+    @Override
+    @SuppressWarnings("deprecation") // Android 12 and older; newer versions use Ui.onBack.
+    public void onBackPressed() { onBack(); }
 
     @Override
     protected void onResume() {

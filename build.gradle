@@ -20,6 +20,17 @@ android {
             java.srcDirs = ['src']
             assets.srcDirs = ['assets']
         }
+        test { java.srcDirs = ['test'] }
+    }
+    // JUnit tests run on the computer with Robolectric standing in for Android. Its Android 13
+    // runtime comes through Gradle (below), so the tests themselves never download anything.
+    testOptions {
+        unitTests.all {
+            it.maxHeapSize = '2g'
+            it.dependsOn 'robolectricJars'
+            it.systemProperty 'robolectric.offline', 'true'
+            it.systemProperty 'robolectric.dependency.dir', layout.buildDirectory.dir('robolectric').get().asFile.path
+        }
     }
     signingConfigs {
         release {
@@ -39,6 +50,18 @@ android {
     }
 }
 
+configurations { robolectricRuntime }
+
+tasks.register('robolectricJars', Copy) {
+    from configurations.robolectricRuntime
+    into layout.buildDirectory.dir('robolectric')
+}
+
 dependencies {
     implementation 'org.videolan.android:libvlc-all:3.6.0'
+    // Tests only; not part of the APK.
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    // Must match the SDK in the tests' @Config and the Robolectric version above.
+    robolectricRuntime('org.robolectric:android-all-instrumented:15-robolectric-12650502-i7') { transitive = false }
 }

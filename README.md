@@ -13,9 +13,13 @@ The home screen has one tile per tool. Each tool uses the same frosted-glass and
 - **Make PDF**: turn pictures into a PDF. Add several at once, hold and drag thumbnails to reorder, turn, crop, and pick a look (Original, Enhance, Grayscale, Black & white for documents). Page size: Fit to image, Short (8.5" × 11"), Long (8.5" × 13"), A4, Legal, A5 or B5, with orientation, fit or fill, margins and quality. Pictures are stored as JPEG, so files stay small. Saved PDFs can be opened in the PDF viewer or shared.
 - **Write**: a word processor that works like Google Docs. Styles (Normal, Title, Heading 1-3), fonts, size, bold, italic, underline, strikethrough, text colour, highlight, alignment, bullet/checklist/numbered lists, indent, images, tables and page breaks. You write on paper pages (Letter, Legal, Tabloid, Statement, Executive, A3, A4, A5, B5; portrait or landscape; four margin presets) with a document outline. Saves automatically. Saves .docx (with fonts, images, tables, page breaks and page setup) and .md; opens .docx, .md and .txt. Supports the usual Docs keyboard shortcuts. On a monitor it shows the whole editor, and the phone becomes a touchpad. Table cells hold plain text, and a table taller than a page is not split.
 - **Videos**: a video player built on [libVLC](https://code.videolan.org/videolan/libvlcjni) (LGPL). The phone becomes a remote with glass controls; keyboard and media keys work. Settings cover monitor mode, speed, captions (tracks or .srt/.vtt), audio track, screen fit, loop, ambient backdrop and stats.
-- **Diagnostics**: the original display tests, from a small link at the bottom of the home screen.
+- **Diagnostics**: the original display tests (find the monitor, show different content, open another app on it), from a small link at the bottom of the home screen.
 
 Fonts are open fonts bundled with the app (licences in `assets/fonts/licenses`). Arial, Calibri, Times New Roman, Courier New and Georgia are drawn with metric-compatible stand-ins (Arimo, Carlito, Tinos, Cousine, Gelasio), and Word files keep the real names.
+
+## Offline
+
+Voyager has no internet permission. Nothing you open or make leaves the phone.
 
 ## Using a monitor
 
@@ -30,6 +34,10 @@ Voyager uses the app ID `app.voyager`. Older builds called "Display Test" used `
 ## Build
 
 Run `./build.sh`. It needs JDK 17 or newer, Gradle 8.9 or newer and the Android SDK (platform 34), and writes `Voyager-v<version>.apk`. Builds are for arm64 devices.
+
+## Tests
+
+`gradle testReleaseUnitTest` runs the JUnit tests in `test/` on the computer, with [Robolectric](https://robolectric.org) (MIT) standing in for Android. They write documents to Word and Markdown and read them back. GitHub runs them on every push, and a release is only published when they pass.
 
 ## Versions
 
@@ -49,5 +57,6 @@ Voyager started as **Display Test**, an app that checked whether a Xiaomi Pad 8 
 - v1.16: Make PDF.
 - v1.17: layout fits phone screens.
 - v1.18: renamed to Voyager.
+- v1.19: Word files and the Write draft open again: since v1.11 they were read as empty pages on the device. Formats read from files no longer run on to the end of the document. No internet permission; the browser test left Diagnostics. Clearer errors, smaller memory use when adding pictures to Write on Android 8, and the newer Back and full-screen APIs.
 
 v1.15 to v1.17 were never tested on a device.

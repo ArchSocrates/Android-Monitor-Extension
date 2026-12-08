@@ -50,6 +50,48 @@ final class Ui {
     static int dp(float v) { return Math.round(v * density); }
 
     /**
+     * Hides the status and navigation bars; a swipe from the edge shows them for a moment.
+     * Android 11 and newer use WindowInsetsController; older versions keep the old flags.
+     */
+    @SuppressWarnings("deprecation")
+    static void immersive(android.view.Window w) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            android.view.WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                c.hide(android.view.WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    /**
+     * Sends Back to one handler. Android 13 and newer call it through OnBackInvokedCallback
+     * (enabled in the manifest); older versions call it from the activity's onBackPressed.
+     */
+    static void onBack(android.app.Activity a, Runnable back) {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            a.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, back::run);
+        }
+    }
+
+    /** What Back does when a screen has nothing of its own to close, as Activity.onBackPressed does. */
+    static void leave(android.app.Activity a) {
+        // Since Android 12 Back on the first screen sends the app to the background instead of closing it.
+        if (android.os.Build.VERSION.SDK_INT >= 31 && a.isTaskRoot()) a.moveTaskToBack(false);
+        else a.finishAfterTransition();
+    }
+
+    /** Logs a failure the app recovers from, so it shows in logcat under "Voyager". */
+    static void warn(String what, Throwable e) { android.util.Log.w("Voyager", what, e); }
+
+    /**
      * Frosted glass: a translucent body, a sheen on the upper half and a rim that catches
      * light at the top and bottom edges. A negative radius makes a capsule or circle.
      */
