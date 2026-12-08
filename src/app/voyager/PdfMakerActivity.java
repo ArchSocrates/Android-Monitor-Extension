@@ -45,6 +45,8 @@ import java.util.concurrent.Executors;
  * choose a paper size (or a page the shape of each picture), then save.
  */
 public class PdfMakerActivity extends GlassActivity {
+    /** Off when Send to monitor was off at the start, until Show on monitor is switched on here. */
+    private boolean wantMonitor;
     private static final int PICK = 1, SAVE = 2;
     private static final String[] FILTERS = {"Original", "Enhance", "Grayscale", "Black & white (document)"};
     private static final String[] ORIENTATIONS = {"Auto (match each picture)", "Portrait", "Landscape"};
@@ -84,6 +86,7 @@ public class PdfMakerActivity extends GlassActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("pdfmaker", MODE_PRIVATE);
+        wantMonitor = Ui.sendToMonitor(this);
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[] {0xFF15151A, 0xFF050506, 0xFF1A1416}));
 
@@ -603,7 +606,7 @@ public class PdfMakerActivity extends GlassActivity {
 
     private void stage() {
         if (items.isEmpty() || PlayerService.monitor(this) == null || !Settings.canDrawOverlays(this)) return;
-        if (!prefs.getBoolean("monitor", true)) return;
+        if (!wantMonitor || !prefs.getBoolean("monitor", true)) return;
         StageService.show(this, PdfMakerActivity.class, ctx -> {
             FrameLayout f = new FrameLayout(ctx);
             f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xFF1A1A1F, 0xFF0A0A0C}));
@@ -648,6 +651,7 @@ public class PdfMakerActivity extends GlassActivity {
             pick(list, "Quality", "quality", QUALITIES);
             toggle(list, "Show on monitor", prefs.getBoolean("monitor", true), on -> {
                 prefs.edit().putBoolean("monitor", on).apply();
+                wantMonitor = on;
                 if (on) stage();
                 else if (StageService.showing(PdfMakerActivity.class)) {
                     StageService.stop(this);
@@ -756,6 +760,7 @@ public class PdfMakerActivity extends GlassActivity {
                     show("Could not make the PDF: " + failed);
                     return;
                 }
+                Recents.add(this, Recents.PDF, name(uri), uri);
                 openSheet(donePage(uri, pages.size(), bytes));
             });
         });

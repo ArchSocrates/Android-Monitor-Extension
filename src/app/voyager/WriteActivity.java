@@ -171,6 +171,7 @@ public class WriteActivity extends GlassActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("write", MODE_PRIVATE);
+        wantMonitor = Ui.sendToMonitor(this);
         fonts = Fonts.get(this);
         RichText.faces = fonts;
         caretPaint.setColor(0xFF1F1F1F);
@@ -279,6 +280,8 @@ public class WriteActivity extends GlassActivity {
 
         finishLayout();
         loadDraft();
+        // Opened from Recent files on the home screen.
+        if (state == null && getIntent().getData() != null) read(getIntent().getData());
     }
 
     // ---------------------------------------------------------------- pages
@@ -1260,6 +1263,7 @@ public class WriteActivity extends GlassActivity {
             ownFile = true;
             docTitle.setText(stem(fileName));
             write(uri, request == SAVE_DOCX, true);
+            Recents.add(this, Recents.WRITE, fileName, uri);
         }
     }
 
@@ -1285,6 +1289,7 @@ public class WriteActivity extends GlassActivity {
                 handler.post(() -> {
                     setDocument(text, name, uri, false, page);
                     saveDraft();
+                    Recents.add(this, Recents.WRITE, name, uri);
                     show("Opened a copy; your file stays as it is. Save makes a new file.");
                 });
             } catch (Exception e) {

@@ -104,12 +104,26 @@ public class StageService extends Service {
         windows.addView(root, p);
         frame = root;
         displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
-        listener = new DisplayManager.DisplayListener() {
-            public void onDisplayAdded(int id) { }
-            public void onDisplayChanged(int id) { }
-            public void onDisplayRemoved(int id) { if (id == displayId) stopSelf(); }
+        listener = watch(this, () -> { if (displays.getDisplay(displayId) == null) stopSelf(); });
+    }
+
+    /**
+     * Calls onChange on the main thread whenever a screen is connected, disconnected or changed,
+     * such as a monitor being plugged in. Stop with unwatch.
+     */
+    static DisplayManager.DisplayListener watch(Context c, Runnable onChange) {
+        DisplayManager.DisplayListener l = new DisplayManager.DisplayListener() {
+            public void onDisplayAdded(int id) { onChange.run(); }
+            public void onDisplayChanged(int id) { onChange.run(); }
+            public void onDisplayRemoved(int id) { onChange.run(); }
         };
-        displays.registerDisplayListener(listener, new Handler());
+        ((DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE))
+                .registerDisplayListener(l, new Handler(android.os.Looper.getMainLooper()));
+        return l;
+    }
+
+    static void unwatch(Context c, DisplayManager.DisplayListener l) {
+        if (l != null) ((DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE)).unregisterDisplayListener(l);
     }
 
     private void notifyShowing() {
@@ -130,7 +144,7 @@ public class StageService extends Service {
 
     @Override
     public void onDestroy() {
-        if (listener != null) displays.unregisterDisplayListener(listener);
+        unwatch(this, listener);
         if (frame != null) {
             try { windows.removeView(frame); } catch (RuntimeException gone) { }
             frame = null;

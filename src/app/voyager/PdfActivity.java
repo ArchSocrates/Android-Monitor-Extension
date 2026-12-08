@@ -137,7 +137,7 @@ public class PdfActivity extends GlassActivity {
         setFading(new View[] {top, row, bottom}, new float[] {-Ui.dp(18), Ui.dp(18), Ui.dp(18)});
         finishLayout();
         updateEmpty();
-        // Opened from the PDF maker with the file it just made.
+        // Opened from the PDF maker with the file it just made, or from Recent files.
         if (getIntent().getData() != null) load(getIntent().getData());
     }
 
@@ -182,7 +182,8 @@ public class PdfActivity extends GlassActivity {
                     dirty = false;
                     title.setText(name);
                     updateEmpty();
-                    stage();
+                    Recents.add(this, Recents.PDF, name, uri);
+                    if (autoMonitor()) stage();
                     goTo(0);
                 });
             } catch (Exception e) {

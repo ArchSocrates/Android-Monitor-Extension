@@ -23,3 +23,10 @@ jobs:
         with:
           name: test-report
           path: build/reports/tests/
+      - name: Keep the layout screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: build/screenshots/
+          if-no-files-found: ignore

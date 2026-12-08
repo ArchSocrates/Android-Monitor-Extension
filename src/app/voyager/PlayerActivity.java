@@ -166,6 +166,11 @@ public class PlayerActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
         }
+        // Opened from Recent files on the home screen.
+        if (state == null && getIntent().getData() != null) {
+            Uri video = getIntent().getData();
+            handler.post(() -> { if (canPlay()) play(video); });
+        }
     }
 
     private static FrameLayout.LayoutParams match() { return new FrameLayout.LayoutParams(-1, -1); }
@@ -546,16 +551,28 @@ public class PlayerActivity extends Activity {
     }
 
     private void open() {
+        if (canPlay()) pick("video/*", PICK_VIDEO);
+    }
+
+    /** The player draws on the monitor only, so it needs one and permission to draw there. */
+    private boolean canPlay() {
         if (PlayerService.monitor(this) == null) {
-            show("No monitor found. Connect it and tap Mirror.");
-            return;
+            show("Videos play on a monitor. Connect it and tap Mirror.");
+            return false;
         }
         if (!Settings.canDrawOverlays(this)) {
             show("Turn on 'Display over other apps', then tap Open again");
             startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
-            return;
+            return false;
         }
-        pick("video/*", PICK_VIDEO);
+        return true;
+    }
+
+    private void play(Uri video) {
+        Intent i = new Intent(this, PlayerService.class);
+        i.setData(video);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startService(i);
     }
 
     private void pick(String type, int request) {
@@ -569,10 +586,8 @@ public class PlayerActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         if (result != RESULT_OK || data == null) return;
         if (request == PICK_VIDEO) {
-            Intent i = new Intent(this, PlayerService.class);
-            i.setData(data.getData());
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startService(i);
+            Recents.add(this, Recents.VIDEOS, displayName(data.getData()), data.getData());
+            play(data.getData());
         } else if (request == PICK_SUBTITLES && PlayerService.running != null) {
             try {
                 PlayerService.running.addSubtitles(data.getData());

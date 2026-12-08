@@ -100,6 +100,9 @@ public class PhotoActivity extends GlassActivity {
         setFading(new View[] {top, row, strip}, new float[] {-Ui.dp(18), Ui.dp(18), Ui.dp(18)});
         finishLayout();
         updateEmpty();
+        // Opened from Recent files on the home screen.
+        ArrayList<Uri> given = Recents.uris(getIntent());
+        if (!given.isEmpty()) openPhotos(given);
     }
 
     private int interval() { return prefs.getInt("interval", 5000); }
@@ -127,21 +130,21 @@ public class PhotoActivity extends GlassActivity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (request != PICK || result != RESULT_OK || data == null) return;
-        ArrayList<Uri> picked = new ArrayList<>();
-        ClipData clip = data.getClipData();
-        if (clip != null) {
-            for (int i = 0; i < clip.getItemCount(); i++) picked.add(clip.getItemAt(i).getUri());
-        } else if (data.getData() != null) {
-            picked.add(data.getData());
-        }
+        ArrayList<Uri> picked = Recents.uris(data);
         if (picked.isEmpty()) return;
+        Recents.add(this, Recents.PHOTOS, picked.size() == 1 ? name(picked.get(0)) : picked.size() + " photos", picked);
+        openPhotos(picked);
+    }
+
+    /** Shows these photos, and puts them on the monitor when one is connected and Send to monitor is on. */
+    private void openPhotos(ArrayList<Uri> picked) {
         photos.clear();
         photos.addAll(picked);
         buildThumbs();
         updateEmpty();
         index = 0;
         showPhoto();
-        stage();
+        if (autoMonitor()) stage();
     }
 
     private void buildThumbs() {

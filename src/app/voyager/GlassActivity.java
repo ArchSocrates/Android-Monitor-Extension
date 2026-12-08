@@ -304,6 +304,15 @@ public abstract class GlassActivity extends Activity {
         return true;
     }
 
+    /**
+     * True when a screen should put its content on the monitor without being asked: a monitor is
+     * connected, the app may draw on it and Send to monitor is on. Never shows a message, so a
+     * phone without a monitor is not interrupted.
+     */
+    protected boolean autoMonitor() {
+        return Ui.sendToMonitor(this) && PlayerService.monitor(this) != null && Settings.canDrawOverlays(this);
+    }
+
     /** Size of the monitor in pixels, or of the tablet if no monitor is connected. */
     protected int[] monitorSize() {
         Display d = PlayerService.monitor(this);

@@ -88,6 +88,15 @@ final class Ui {
         else a.finishAfterTransition();
     }
 
+    /** The home screen's "Send to monitor" switch: tools put their content on a connected monitor by themselves. */
+    static boolean sendToMonitor(Context c) {
+        return c.getSharedPreferences("home", Context.MODE_PRIVATE).getBoolean("send", true);
+    }
+
+    static void setSendToMonitor(Context c, boolean on) {
+        c.getSharedPreferences("home", Context.MODE_PRIVATE).edit().putBoolean("send", on).apply();
+    }
+
     /** Logs a failure the app recovers from, so it shows in logcat under "Voyager". */
     static void warn(String what, Throwable e) { android.util.Log.w("Voyager", what, e); }
 

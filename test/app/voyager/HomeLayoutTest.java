@@ -1,0 +1,211 @@
+package app.voyager;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.net.Uri;
+import android.view.Display;
+import android.view.View;
+import android.view.ViewGroup;
+
+import org.junit.After;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowDisplayManager;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.ArrayList;
+
+/**
+ * Lays out the home screen at phone and tablet sizes. Checks that every tile fits on the screen
+ * and that the monitor banner shows only while a monitor is connected. Saves a picture of each
+ * size to build/screenshots/ to look at.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class HomeLayoutTest {
+    private ActivityController<HomeActivity> controller;
+
+    @After
+    public void tearDown() {
+        if (controller != null) controller.pause().stop().destroy();
+    }
+
+    private HomeActivity start() {
+        controller = Robolectric.buildActivity(HomeActivity.class).setup();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        return controller.get();
+    }
+
+    private static void addRecents() {
+        android.content.Context c = RuntimeEnvironment.getApplication();
+        Recents.add(c, Recents.WRITE, "Cover letter for the bakery job.docx", Uri.parse("content://test/1"));
+        Recents.add(c, Recents.PDF, "Lease agreement 2026", Uri.parse("content://test/2"));
+        ArrayList<Uri> photos = new ArrayList<>();
+        photos.add(Uri.parse("content://test/3"));
+        photos.add(Uri.parse("content://test/4"));
+        Recents.add(c, Recents.PHOTOS, "2 photos", photos);
+        Recents.add(c, Recents.VIDEOS, "Holiday (2025)", Uri.parse("content://test/5"));
+    }
+
+    /** Adds an external display that apps may present on, like a monitor over USB-C. */
+    private static void connectMonitor() {
+        // Type 2 is Display.TYPE_EXTERNAL (hidden in the SDK), what a USB-C or HDMI monitor reports.
+        int id = ShadowDisplayManager.addDisplay("w1920dp-h1080dp-mdpi", 2);
+        DisplayManager dm = RuntimeEnvironment.getApplication().getSystemService(DisplayManager.class);
+        shadowOf(dm.getDisplay(id)).setFlags(Display.FLAG_PRESENTATION);
+        shadowOf(dm.getDisplay(id)).setName("HP P224");
+    }
+
+    private static View find(View v, Class<?> type, ArrayList<View> out) {
+        if (type.isInstance(v)) out.add(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) find(g.getChildAt(i), type, out);
+        }
+        return v;
+    }
+
+    /** Every tile lies fully inside the screen's width, and no two tiles overlap. */
+    private static void assertTilesFit(HomeActivity a) {
+        View decor = a.getWindow().getDecorView();
+        int width = decor.getWidth();
+        ArrayList<View> views = new ArrayList<>();
+        find(decor, View.class, views);
+        java.util.List<String> tools = java.util.Arrays.asList("Photos", "PDF", "Make PDF", "Write", "Videos");
+        ArrayList<Rect> tiles = new ArrayList<>();
+        for (View tile : views) {
+            if (tile.getContentDescription() == null || !tools.contains(tile.getContentDescription().toString())) continue;
+            int[] at = new int[2];
+            tile.getLocationOnScreen(at);
+            Rect r = new Rect(at[0], at[1], at[0] + tile.getWidth(), at[1] + tile.getHeight());
+            assertTrue("tile off screen: " + r + " in width " + width, r.left >= 0 && r.right <= width);
+            for (Rect other : tiles) assertTrue("tiles overlap: " + r + " " + other, !Rect.intersects(r, other));
+            tiles.add(r);
+        }
+        assertEquals("all five tools have a tile", 5, tiles.size());
+    }
+
+    /** Saves the screen as shown, and the whole scrolling page (content below the fold too). */
+    private static void screenshot(HomeActivity a, String name) throws Exception {
+        View decor = a.getWindow().getDecorView();
+        Bitmap screen = Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
+        decor.draw(new Canvas(screen));
+        save(screen, name);
+        ArrayList<View> scrolls = new ArrayList<>();
+        find(decor, android.widget.ScrollView.class, scrolls);
+        View column = ((ViewGroup) scrolls.get(0)).getChildAt(0);
+        if (column.getHeight() > decor.getHeight()) {
+            Bitmap page = Bitmap.createBitmap(column.getWidth(), column.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(page);
+            c.drawColor(0xFF0C0C0F);
+            column.draw(c);
+            save(page, name + "-full");
+        }
+    }
+
+    private static void save(Bitmap b, String name) throws Exception {
+        File dir = new File("build/screenshots");
+        dir.mkdirs();
+        try (FileOutputStream out = new FileOutputStream(new File(dir, name + ".png"))) {
+            b.compress(Bitmap.CompressFormat.PNG, 100, out);
+        }
+    }
+
+    private static boolean bannerShown(HomeActivity a) {
+        ArrayList<View> texts = new ArrayList<>();
+        find(a.getWindow().getDecorView(), android.widget.TextView.class, texts);
+        for (View t : texts) {
+            if ("Send to monitor".contentEquals(((android.widget.TextView) t).getText())) {
+                View v = t;
+                while (v.getParent() instanceof View) {
+                    if (v.getVisibility() != View.VISIBLE) return false;
+                    v = (View) v.getParent();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-port-xxhdpi")
+    public void phone360Portrait() throws Exception {
+        addRecents();
+        HomeActivity a = start();
+        assertTilesFit(a);
+        assertTrue("no banner without a monitor", !bannerShown(a));
+        screenshot(a, "phone-360x800");
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-port-xhdpi")
+    public void smallPhonePortrait() throws Exception {
+        HomeActivity a = start();
+        assertTilesFit(a);
+        screenshot(a, "phone-320x640-empty");
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
+    public void phone412PortraitWithMonitor() throws Exception {
+        addRecents();
+        connectMonitor();
+        HomeActivity a = start();
+        assertTilesFit(a);
+        assertTrue("banner with a monitor", bannerShown(a));
+        screenshot(a, "phone-412x915-monitor");
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xxhdpi")
+    public void phoneLandscape() throws Exception {
+        addRecents();
+        HomeActivity a = start();
+        assertTilesFit(a);
+        screenshot(a, "phone-800x360-landscape");
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    public void tabletLandscapeWithMonitor() throws Exception {
+        addRecents();
+        connectMonitor();
+        HomeActivity a = start();
+        assertTilesFit(a);
+        assertTrue("banner with a monitor", bannerShown(a));
+        screenshot(a, "tablet-1280x800-monitor");
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-port-xhdpi")
+    public void tabletPortrait() throws Exception {
+        addRecents();
+        HomeActivity a = start();
+        assertTilesFit(a);
+        screenshot(a, "tablet-800x1280");
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
+    public void bannerFollowsTheMonitor() throws Exception {
+        HomeActivity a = start();
+        assertTrue(!bannerShown(a));
+        connectMonitor();
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
+        assertTrue("banner appears when the monitor is plugged in", bannerShown(a));
+    }
+}
