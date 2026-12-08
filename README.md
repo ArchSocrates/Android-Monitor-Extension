@@ -12,7 +12,11 @@ While a monitor is connected, a banner shows its name and resolution, with a **S
 
 ## Tools
 
-Each tool uses the same frosted-glass and dot-matrix design, and each one can also show its content on a connected monitor.
+Each tool uses the same design, and each one can also show its content on a connected monitor.
+
+## Design
+
+Since v2 Voyager has a Jupiter look: frosted glass over a dark background where a banded planet, its Great Red Spot and two thin orbits are drawn in fine lines. Colours are ivory, ochre, tan and the rust red of the Great Red Spot. Icons are line drawings with ochre accents, labels are spaced capitals, sliders are fine rulers, and titles sit between ruled lines. The app icon is the Voyager spacecraft in silhouette on black (an adaptive icon, with a one-colour version for Android 13 themed icons).
 
 - **Photos**: pick photos; swipe, arrow keys or the buttons change them; pinch or double-tap to zoom (the monitor follows); slideshow with crossfade.
 - **Edit photo**: open a photo (or tap **Edit this photo** in Photos' settings, or press E). Tools along the bottom:
@@ -56,7 +60,7 @@ Run `./build.sh`. It needs JDK 17 or newer, Gradle 8.9 or newer and the Android 
 
 ## Versions
 
-The first release is v1. Each change after it gets the next number (v1.1, v1.2, ...): raise `versionName` and `versionCode` in `AndroidManifest.xml`. Pushing to `main` then builds and publishes that release. It needs the `SIGNING_KEY_BASE64` repository secret.
+The first release is v1. Each change after it gets the next number (v1.1, v1.2, ..., then v2): raise `versionName` and `versionCode` in `AndroidManifest.xml`. Pushing to `main` then builds and publishes that release. It needs the `SIGNING_KEY_BASE64` repository secret.
 
 ## History
 
@@ -75,5 +79,6 @@ Voyager started as **Display Test**, an app that checked whether a Xiaomi Pad 8 
 - v1.19: Word files and the Write draft open again: since v1.11 they were read as empty pages on the device. Formats read from files no longer run on to the end of the document. No internet permission; the browser test left Diagnostics. Clearer errors, smaller memory use when adding pictures to Write on Android 8, and the newer Back and full-screen APIs.
 - v1.20: phone-first home screen with Recent files and a monitor banner with Send to monitor. Opening a photo or PDF without a monitor no longer shows "No monitor found".
 - v1.21: Edit photo (crop, adjust, filters, text, shapes, undo, save as JPG, PNG, PDF, PowerPoint or Word). Make PDF saves in the same formats, and its thumbnails show each page's shape.
+- v2: PDF tools (merge, split, reorder, turn, delete, compress, save as pictures). Save annotated copy keeps the text, with the ink as lines. New Jupiter design with line icons and lettering instead of dot-matrix, and a Voyager app icon.
 
-v1.15 to v1.17 and v1.21 were never tested on a device.
+v1.15 to v1.17, v1.21 and v2 were never tested on a device.

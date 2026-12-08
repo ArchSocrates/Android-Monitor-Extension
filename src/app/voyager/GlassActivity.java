@@ -76,7 +76,7 @@ public abstract class GlassActivity extends Activity {
         Ui.onBack(this, this::onBack);
         preferFastestRefresh();
         root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackground(new Ui.Backdrop());
         FrameLayout backdrop = new FrameLayout(this);
         for (int i = 0; i < 2; i++) {
             frames[i] = new ImageView(this);
@@ -138,11 +138,11 @@ public abstract class GlassActivity extends Activity {
         return b;
     }
 
-    /** A glass circle with a short dot-matrix label, for toolbar buttons like H1 or B. */
+    /** A glass circle with a short label, for toolbar buttons like H1 or B. */
     protected FrameLayout labelCircle(String label, Runnable action) {
         FrameLayout f = new FrameLayout(this);
         f.setBackground(new Ui.Glass(-1, Ui.GLASS));
-        DotText t = new DotText(this, Ui.dp(2.6f), Ui.WHITE, false);
+        LineText t = new LineText(this, Ui.dp(2.6f), Ui.WHITE, false);
         t.setText(label);
         f.addView(t, at(-2, -2, Gravity.CENTER));
         Ui.pressable(f, 0.88f, action);
@@ -215,12 +215,12 @@ public abstract class GlassActivity extends Activity {
         return row;
     }
 
-    /** A centred dot-matrix message with a big glass button under it, for empty screens. */
+    /** A centred message with a big glass button under it, for empty screens. */
     protected LinearLayout emptyState(String message, int icon, Runnable action) {
         LinearLayout empty = new LinearLayout(this);
         empty.setOrientation(LinearLayout.VERTICAL);
         empty.setGravity(Gravity.CENTER);
-        DotText hello = new DotText(this, Ui.dp(5), Ui.WHITE, true);
+        LineText hello = new LineText(this, Ui.dp(5), Ui.WHITE, true);
         hello.setText(message);
         empty.addView(hello);
         GlyphIcon big = new GlyphIcon(this, icon, true, 0.34f);
@@ -392,7 +392,7 @@ public abstract class GlassActivity extends Activity {
         FrameLayout.LayoutParams tp = at(size, size, Gravity.END | Gravity.CENTER_VERTICAL);
         tp.rightMargin = Ui.dp(12);
         header.addView(twin, tp);
-        DotText heading = new DotText(this, Ui.dp(3), Ui.WHITE, false);
+        LineText heading = new LineText(this, Ui.dp(3), Ui.WHITE, false);
         heading.setText(page.title);
         header.addView(heading, at(-2, -2, Gravity.CENTER));
         content.addView(header, new LinearLayout.LayoutParams(-1, Ui.dp(60)));

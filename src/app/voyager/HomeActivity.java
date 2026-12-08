@@ -26,7 +26,7 @@ public class HomeActivity extends GlassActivity {
             {GlyphIcon.PHOTO, "PHOTOS", PhotoActivity.class},
             {GlyphIcon.FILTER, "EDIT PHOTO", EditorActivity.class},
             {GlyphIcon.DOC, "PDF", PdfActivity.class},
-            {GlyphIcon.TABLE, "PDF TOOLS", PdfToolsActivity.class},
+            {GlyphIcon.PAGES, "PDF TOOLS", PdfToolsActivity.class},
             {GlyphIcon.ADD, "MAKE PDF", PdfMakerActivity.class},
             {GlyphIcon.WRITE, "WRITE", WriteActivity.class},
             {GlyphIcon.PLAY, "VIDEOS", PlayerActivity.class}};
@@ -47,8 +47,6 @@ public class HomeActivity extends GlassActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[] {0xFF15151A, 0xFF050506, 0xFF1A1416}));
         content = new FrameLayout(this);
         root.addView(content, match());
         build();
@@ -75,7 +73,7 @@ public class HomeActivity extends GlassActivity {
         column.setGravity(Gravity.CENTER_HORIZONTAL);
         column.setPadding(pad, Ui.dp(40), pad, Ui.dp(32));
 
-        DotText name = new DotText(this, Ui.dp(6), Ui.WHITE, true);
+        LineText name = new LineText(this, Ui.dp(6), Ui.WHITE, true);
         name.setText("VOYAGER");
         column.addView(name);
         TextView tagline = text(13, 0x99FFFFFF, false);
@@ -165,12 +163,13 @@ public class HomeActivity extends GlassActivity {
         t.setBackground(new Ui.Glass(Ui.dp(32), Ui.GLASS));
         int glyph = Math.min(Ui.dp(72), Math.round(height * 0.42f));
         t.addView(new GlyphIcon(this, icon, false, 0.5f), new LinearLayout.LayoutParams(glyph, glyph));
-        DotText d = new DotText(this, Ui.dp(2.6f), Ui.WHITE, false);
+        LineText d = new LineText(this, Ui.dp(2.6f), Ui.WHITE, false);
         d.setText(label);
+        d.setContentDescription(null);   // the tile itself names the tool
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
         dp.topMargin = Math.round(height * 0.09f);
         t.addView(d, dp);
-        // Read aloud by TalkBack, as the dot-matrix label is drawn, not text.
+        // Read aloud by TalkBack, as the label is drawn, not text.
         t.setContentDescription(toolName(screen));
         Ui.pressable(t, 0.94f, () -> startActivity(new Intent(this, screen)));
         return t;
@@ -190,7 +189,7 @@ public class HomeActivity extends GlassActivity {
         head.addView(icon, new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
-        DotText title = new DotText(this, Ui.dp(2.2f), Ui.WHITE, false);
+        LineText title = new LineText(this, Ui.dp(2.2f), Ui.WHITE, false);
         title.setText("MONITOR CONNECTED");
         words.addView(title, new LinearLayout.LayoutParams(-2, -2));
         bannerDetail = text(12, 0x99FFFFFF, false);
@@ -281,7 +280,7 @@ public class HomeActivity extends GlassActivity {
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        DotText title = new DotText(this, Ui.dp(2.2f), 0xB3FFFFFF, false);
+        LineText title = new LineText(this, Ui.dp(2.2f), 0xB3FFFFFF, false);
         title.setText("RECENT FILES");
         head.addView(title);
         head.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));

@@ -90,7 +90,6 @@ public class PdfToolsActivity extends GlassActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xFF15151A, 0xFF050506, 0xFF1A1416}));
 
         scroll = new ScrollView(this);
         scroll.setClipToPadding(false);
@@ -422,7 +421,7 @@ public class PdfToolsActivity extends GlassActivity {
     private View chip(String label, Runnable action) {
         FrameLayout f = new FrameLayout(this);
         f.setBackground(new Ui.Glass(-1, Ui.GLASS));
-        DotText t = new DotText(this, Ui.dp(2.2f), Ui.WHITE, false);
+        LineText t = new LineText(this, Ui.dp(2.2f), Ui.WHITE, false);
         t.setText(label);
         f.addView(t, at(-2, -2, Gravity.CENTER));
         f.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);

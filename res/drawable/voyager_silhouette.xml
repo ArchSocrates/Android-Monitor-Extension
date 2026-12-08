@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Voyager spacecraft in silhouette: the high-gain dish with its feed, the ten-sided bus,
+     the RTG boom with its three power canisters, the science boom with the scan platform,
+     the long magnetometer boom and the two radio antennas. Drawn on a 108-unit adaptive icon grid. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.86" android:scaleY="0.86" android:pivotX="54" android:pivotY="54"
+        android:translateX="-2.5" android:translateY="-5">
+        <!-- Magnetometer boom and the two radio antennas: fine lines reaching out of the frame. -->
+        <path android:strokeColor="#F3E7D3" android:strokeWidth="0.7" android:strokeLineCap="round"
+            android:pathData="M58,62 L84,92" />
+        <path android:strokeColor="#F3E7D3" android:strokeWidth="0.55" android:strokeLineCap="round"
+            android:pathData="M49,62.5 L35,92 M52.5,63 L46,94" />
+        <!-- Booms. -->
+        <path android:strokeColor="#F3E7D3" android:strokeWidth="1.3" android:strokeLineCap="round"
+            android:pathData="M44,60 L24.5,71 M64.5,59.5 L79,64" />
+        <!-- Three RTG canisters along the boom, each a short drum. -->
+        <path android:fillColor="#F3E7D3"
+            android:pathData="M34.2,61.8 l4.2,-2.4 l2.3,4 l-4.2,2.4 Z M29.4,64.5 l4.2,-2.4 l2.3,4 l-4.2,2.4 Z M24.6,67.2 l4.2,-2.4 l2.3,4 l-4.2,2.4 Z" />
+        <!-- Scan platform with its two cameras. -->
+        <path android:fillColor="#F3E7D3"
+            android:pathData="M77,60.5 L84,59.5 L85,66.5 L78,67.5 Z M84.6,61 L88.6,60.4 L89.4,65.4 L85.3,66 Z" />
+        <!-- The narrow-angle camera's lens. -->
+        <path android:fillColor="#000000"
+            android:pathData="M87,63 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0" />
+        <!-- The bus, a ten-sided ring seen from the side, and the neck up to the dish. -->
+        <path android:fillColor="#F3E7D3"
+            android:pathData="M45,55.5 L63,55.5 L66,59.2 L63,63 L45,63 L42,59.2 Z M50.5,52.8 L57.5,52.8 L58.6,55.5 L49.4,55.5 Z" />
+        <path android:strokeColor="#000000" android:strokeWidth="0.7"
+            android:pathData="M43,59.2 L65,59.2 M48,55.5 L47,63 M54,55.5 L54,63 M60,55.5 L61,63" />
+        <!-- The 3.7 m high-gain dish, seen a little from below, and the feed on three struts. -->
+        <path android:fillColor="#F3E7D3"
+            android:pathData="M32,40 C34,49.5 44.5,53.6 54,53.6 C63.5,53.6 74,49.5 76,40 C72.5,37.2 64,35.6 54,35.6 C44,35.6 35.5,37.2 32,40 Z" />
+        <path android:strokeColor="#000000" android:strokeWidth="0.9" android:strokeLineCap="round"
+            android:pathData="M34.5,40.8 C40,43 47,43.9 54,43.9 C61,43.9 68,43 73.5,40.8" />
+        <path android:strokeColor="#F3E7D3" android:strokeWidth="1.1" android:strokeLineCap="round"
+            android:pathData="M37.5,39 L54,27.2 M70.5,39 L54,27.2 M54,36 L54,27.2" />
+        <path android:fillColor="#F3E7D3"
+            android:pathData="M50,27.3 C50,25.9 51.8,25.2 54,25.2 C56.2,25.2 58,25.9 58,27.3 C58,28.4 56.2,29 54,29 C51.8,29 50,28.4 50,27.3 Z" />
+    </group>
+</vector>

@@ -95,7 +95,6 @@ public class EditorActivity extends GlassActivity implements PhotoEdit.Faces {
         super.onCreate(state);
         prefs = getSharedPreferences("editor", MODE_PRIVATE);
         wantMonitor = Ui.sendToMonitor(this);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xFF15151A, 0xFF050506, 0xFF1A1416}));
 
         canvas = new EditorView(this, true);
         canvas.setPadding(Ui.dp(20), Ui.dp(148), Ui.dp(20), Ui.dp(264));
@@ -340,13 +339,13 @@ public class EditorActivity extends GlassActivity implements PhotoEdit.Faces {
         tabBar.removeAllViews();
         // The names shrink to fit narrow phones; all five always show.
         float letters = 0;
-        for (String t : TABS) letters += DotFont.width(t, 1);
+        for (String t : TABS) letters += Lettering.width(t, 1);
         int room = getResources().getDisplayMetrics().widthPixels - Ui.dp(40 + 24) - TABS.length * Ui.dp(14);
         float cell = Math.max(Ui.dp(1.2f), Math.min(Ui.dp(2.4f), room / letters));
         for (int i = 0; i < TABS.length; i++) {
             final int t = i;
             FrameLayout f = new FrameLayout(this);
-            DotText label = new DotText(this, cell, i == tab ? Ui.WHITE : 0x80FFFFFF, false);
+            LineText label = new LineText(this, cell, i == tab ? Ui.WHITE : 0x80FFFFFF, false);
             label.setText(TABS[i]);
             f.addView(label, at(-2, -2, Gravity.CENTER));
             if (i == tab) f.setBackground(new Ui.Glass(-1, 0x33FFFFFF));
@@ -420,11 +419,11 @@ public class EditorActivity extends GlassActivity implements PhotoEdit.Faces {
         return row;
     }
 
-    /** A glass pill with a dot-matrix label; lit when on. */
+    /** A glass pill with a spaced-capitals label; lit when on. */
     private View chip(LinearLayout row, String label, boolean on, Runnable action) {
         FrameLayout f = new FrameLayout(this);
         f.setBackground(new Ui.Glass(-1, on ? 0x55FFFFFF : Ui.GLASS));
-        DotText t = new DotText(this, Ui.dp(2.2f), on ? Ui.WHITE : 0xCCFFFFFF, false);
+        LineText t = new LineText(this, Ui.dp(2.2f), on ? Ui.WHITE : 0xCCFFFFFF, false);
         t.setText(label);
         f.addView(t, at(-2, -2, Gravity.CENTER));
         f.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
@@ -494,12 +493,12 @@ public class EditorActivity extends GlassActivity implements PhotoEdit.Faces {
         }
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        DotSeekBar bar = new DotSeekBar(this);
-        DotText value = new DotText(this, Ui.dp(2.2f), Ui.WHITE, false);
+        LineSeekBar bar = new LineSeekBar(this);
+        LineText value = new LineText(this, Ui.dp(2.2f), Ui.WHITE, false);
         value.setText(signed(edit.adjust[adjusting]));
         bar.setFraction((edit.adjust[adjusting] + 1) / 2);
         bar.setContentDescription(PhotoEdit.ADJUSTMENTS[adjusting]);
-        bar.setListener(new DotSeekBar.Listener() {
+        bar.setListener(new LineSeekBar.Listener() {
             public void onScrub(float f) {
                 float v = Math.abs(f - 0.5f) < 0.02f ? 0 : f * 2 - 1;
                 edit.adjust[adjusting] = v;
@@ -546,7 +545,7 @@ public class EditorActivity extends GlassActivity implements PhotoEdit.Faces {
             if (filterThumbs != null && filterThumbs[i] != null) pic.setImageBitmap(filterThumbs[i]);
             if (edit.filter == i) pic.setForeground(rim(Ui.dp(12)));
             cell.addView(pic, new LinearLayout.LayoutParams(size, size));
-            DotText label = new DotText(this, Ui.dp(1.8f), edit.filter == i ? Ui.WHITE : 0xAAFFFFFF, false);
+            LineText label = new LineText(this, Ui.dp(1.8f), edit.filter == i ? Ui.WHITE : 0xAAFFFFFF, false);
             label.setText(PhotoEdit.FILTERS[i].toUpperCase(Locale.ROOT));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.topMargin = Ui.dp(6);
@@ -1142,7 +1141,7 @@ public class EditorActivity extends GlassActivity implements PhotoEdit.Faces {
         if (work == null || PlayerService.monitor(this) == null || !Settings.canDrawOverlays(this) || !wantMonitor) return;
         StageService.show(this, EditorActivity.class, ctx -> {
             FrameLayout f = new FrameLayout(ctx);
-            f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xFF1A1A1F, 0xFF0A0A0C}));
+            f.setBackground(new Ui.Backdrop());
             monitorCanvas = new EditorView(ctx, false);
             int pad = Math.round(monitorSize()[1] * 0.05f);
             monitorCanvas.setPadding(pad, pad, pad, pad);

@@ -86,8 +86,6 @@ public class PdfMakerActivity extends GlassActivity {
         super.onCreate(state);
         prefs = getSharedPreferences("pdfmaker", MODE_PRIVATE);
         wantMonitor = Ui.sendToMonitor(this);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[] {0xFF15151A, 0xFF050506, 0xFF1A1416}));
 
         preview = new PagePreview(this);
         preview.setPadding(Ui.dp(40), Ui.dp(112), Ui.dp(40), Ui.dp(268));
@@ -628,7 +626,7 @@ public class PdfMakerActivity extends GlassActivity {
         if (!wantMonitor || !prefs.getBoolean("monitor", true)) return;
         StageService.show(this, PdfMakerActivity.class, ctx -> {
             FrameLayout f = new FrameLayout(ctx);
-            f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xFF1A1A1F, 0xFF0A0A0C}));
+            f.setBackground(new Ui.Backdrop());
             monitorPreview = new PagePreview(ctx);
             int pad = Math.round(monitorSize()[1] * 0.05f);
             monitorPreview.setPadding(pad, pad, pad, pad);
@@ -950,7 +948,7 @@ public class PdfMakerActivity extends GlassActivity {
             refresh(it);
             closeCrop();
         }), at(size, size, Gravity.END | Gravity.CENTER_VERTICAL));
-        DotText label = new DotText(this, Ui.dp(3), Ui.WHITE, false);
+        LineText label = new LineText(this, Ui.dp(3), Ui.WHITE, false);
         label.setText("CROP");
         bar.addView(label, at(-2, -2, Gravity.CENTER));
         FrameLayout.LayoutParams bp = at(-1, size, Gravity.TOP);

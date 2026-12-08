@@ -98,8 +98,8 @@ public class WriteActivity extends GlassActivity {
     private String inserted = "";
 
     // Toolbar pieces whose look follows the cursor.
-    private DotText styleLabel;
-    private DotText sizeLabel;
+    private LineText styleLabel;
+    private LineText sizeLabel;
     private TextView fontLabel;
     private GlyphIcon bold, italic, underline, strike, colour, alignLeft, alignCenter, alignRight, bullets, checks, numbers;
     private View markerBar;
@@ -152,7 +152,7 @@ public class WriteActivity extends GlassActivity {
     // The editor as shown on the monitor; null when not showing.
     private TextView monTitle, monStatus, monFont;
     private PaperView monPaper;
-    private DotText monStyle, monSize;
+    private LineText monStyle, monSize;
     private GlyphIcon[] monTools;
     private GlyphIcon monColour;
     private View monMarker;
@@ -453,7 +453,7 @@ public class WriteActivity extends GlassActivity {
         right.addView(circle(GlyphIcon.MONITOR, 0.46f, this::toggleMonitor), mp);
         FrameLayout save = new FrameLayout(this);
         save.setBackground(new Ui.Glass(-1, 0x40FFFFFF));
-        DotText saveText = new DotText(this, Ui.dp(3), Ui.WHITE, false);
+        LineText saveText = new LineText(this, Ui.dp(3), Ui.WHITE, false);
         saveText.setText("SAVE");
         save.addView(saveText, at(-2, -2, Gravity.CENTER));
         Ui.pressable(save, 0.92f, this::save);
@@ -487,7 +487,7 @@ public class WriteActivity extends GlassActivity {
 
         FrameLayout stylePill = new FrameLayout(this);
         stylePill.setBackground(new Ui.Glass(-1, 0x1AFFFFFF));
-        styleLabel = new DotText(this, Ui.dp(2.4f), Ui.WHITE, false);
+        styleLabel = new LineText(this, Ui.dp(2.4f), Ui.WHITE, false);
         stylePill.addView(styleLabel, at(-2, -2, Gravity.CENTER));
         Ui.pressable(stylePill, 0.94f, () -> openSheet(stylePage()));
         stylePill.setMinimumWidth(Ui.dp(110));
@@ -511,7 +511,7 @@ public class WriteActivity extends GlassActivity {
         fontGroup.addView(fontPill, new LinearLayout.LayoutParams(Ui.dp(156), Ui.dp(40)));
         addGroup(row, fontGroup);
 
-        sizeLabel = new DotText(this, Ui.dp(2.6f), Ui.WHITE, false);
+        sizeLabel = new LineText(this, Ui.dp(2.6f), Ui.WHITE, false);
         FrameLayout sizeBox = new FrameLayout(this);
         sizeBox.setBackground(new Ui.Glass(Ui.dp(10), 0x1AFFFFFF));
         sizeBox.addView(sizeLabel, at(-2, -2, Gravity.CENTER));
@@ -611,7 +611,7 @@ public class WriteActivity extends GlassActivity {
         LinearLayout hint = new LinearLayout(this);
         hint.setOrientation(LinearLayout.VERTICAL);
         hint.setGravity(Gravity.CENTER);
-        DotText word = new DotText(this, Ui.dp(4), Ui.WHITE, true);
+        LineText word = new LineText(this, Ui.dp(4), Ui.WHITE, true);
         word.setText("TOUCHPAD");
         hint.addView(word);
         TextView how = text(14, 0x99FFFFFF, false);
@@ -963,7 +963,7 @@ public class WriteActivity extends GlassActivity {
     private void buildMonitorEditor(Context ctx, int[] size, float px, boolean paper) {
         float u = size[1] / 1080f;
         FrameLayout f = new FrameLayout(ctx);
-        f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xFF16161B, 0xFF08080A, 0xFF1A1416}));
+        f.setBackground(new Ui.Backdrop());
 
         LinearLayout names = new LinearLayout(ctx);
         names.setOrientation(LinearLayout.VERTICAL);
@@ -986,8 +986,8 @@ public class WriteActivity extends GlassActivity {
         LinearLayout row = new LinearLayout(ctx);
         row.setGravity(Gravity.CENTER_VERTICAL);
         int tool = Math.round(44 * u);
-        monStyle = new DotText(ctx, 2.4f * u, Ui.WHITE, false);
-        monSize = new DotText(ctx, 2.6f * u, Ui.WHITE, false);
+        monStyle = new LineText(ctx, 2.4f * u, Ui.WHITE, false);
+        monSize = new LineText(ctx, 2.6f * u, Ui.WHITE, false);
         monColour = GlyphIcon.label(ctx, "A", GlyphIcon.DECO_BAR);
         monMarker = new View(ctx);
         GradientDrawable bar = new GradientDrawable();
@@ -1096,7 +1096,7 @@ public class WriteActivity extends GlassActivity {
         Context ctx = monOutline.getContext();
         float u = monitorSize()[1] / 1080f;
         monOutline.removeAllViews();
-        DotText heading = new DotText(ctx, 2.4f * u, 0x99FFFFFF, false);
+        LineText heading = new LineText(ctx, 2.4f * u, 0x99FFFFFF, false);
         heading.setText("OUTLINE");
         monOutline.addView(heading);
         Editable e = editor.getText();

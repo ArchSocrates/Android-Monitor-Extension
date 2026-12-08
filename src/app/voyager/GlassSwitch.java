@@ -7,7 +7,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.View;
 
-/** On/off capsule. The knob slides with a small spring; on is shown in red. */
+/** On/off capsule. The knob slides with a small spring; on glows ochre to rust. */
 final class GlassSwitch extends View {
     private boolean on;
     private float position;
@@ -46,10 +46,14 @@ final class GlassSwitch extends View {
         float h = getHeight(), w = getWidth(), r = h / 2;
         float t = Math.max(0, Math.min(1, position));
         box.set(0, 0, w, h);
-        track.setColor(0x33FFFFFF);
+        track.setShader(null);
+        track.setColor(0x33FFE6CC);
         c.drawRoundRect(box, r, r, track);
-        track.setColor(((int) (0xFF * t) << 24) | (Ui.RED & 0x00FFFFFF));
+        track.setShader(new android.graphics.LinearGradient(0, 0, w, 0, Ui.OCHRE, Ui.RED, android.graphics.Shader.TileMode.CLAMP));
+        track.setAlpha((int) (0xFF * t));
         c.drawRoundRect(box, r, r, track);
+        track.setShader(null);
+        track.setAlpha(255);
         float inset = Ui.dp(3);
         float x = r + (w - 2 * r) * position;
         c.drawCircle(x, r, r - inset, knob);

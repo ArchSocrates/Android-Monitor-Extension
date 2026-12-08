@@ -57,9 +57,9 @@ public class PdfActivity extends GlassActivity {
     private GlyphIcon penTool;
     private GlyphIcon markerTool;
     private View top, row, bottom, tools, empty;
-    private DotText pageNow;
-    private DotText pageTotal;
-    private DotSeekBar pageBar;
+    private LineText pageNow;
+    private LineText pageTotal;
+    private LineSeekBar pageBar;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -117,11 +117,11 @@ public class PdfActivity extends GlassActivity {
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setPadding(Ui.dp(20), 0, Ui.dp(20), 0);
         float cell = Ui.dp(3);
-        int width = (int) Math.ceil(DotText.widthFor("0000", cell)) + Ui.dp(8);
-        pageNow = new DotText(this, cell, Ui.WHITE, false);
-        pageTotal = new DotText(this, cell, Ui.WHITE, false);
-        pageBar = new DotSeekBar(this);
-        pageBar.setListener(new DotSeekBar.Listener() {
+        int width = (int) Math.ceil(LineText.widthFor("0000", cell)) + Ui.dp(8);
+        pageNow = new LineText(this, cell, Ui.WHITE, false);
+        pageTotal = new LineText(this, cell, Ui.WHITE, false);
+        pageBar = new LineSeekBar(this);
+        pageBar.setListener(new LineSeekBar.Listener() {
             public void onScrub(float f) { pageNow.setText(String.valueOf(pageFor(f) + 1)); }
             public void onSeek(float f) { goTo(pageFor(f)); }
         });

@@ -60,9 +60,9 @@ public class PlayerActivity extends Activity {
     private FrameLayout bottomBar;
     private LinearLayout empty;
     private GlyphIcon play;
-    private DotText elapsed;
-    private DotText remaining;
-    private DotSeekBar seek;
+    private LineText elapsed;
+    private LineText remaining;
+    private LineSeekBar seek;
     private TextView title;
     private TextView subtitle;
     private FrameLayout statsCard;
@@ -144,7 +144,7 @@ public class PlayerActivity extends Activity {
         empty = new LinearLayout(this);
         empty.setOrientation(LinearLayout.VERTICAL);
         empty.setGravity(Gravity.CENTER);
-        DotText hello = new DotText(this, Ui.dp(5), Ui.WHITE, true);
+        LineText hello = new LineText(this, Ui.dp(5), Ui.WHITE, true);
         hello.setText("OPEN A VIDEO");
         empty.addView(hello);
         GlyphIcon bigOpen = new GlyphIcon(this, GlyphIcon.OPEN, true, 0.32f);
@@ -285,11 +285,11 @@ public class PlayerActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(Ui.dp(20), 0, Ui.dp(20), 0);
         float cell = Ui.dp(TIME_CELL);
-        int timeWidth = (int) Math.ceil(DotText.widthFor("-0:00:00", cell)) + Ui.dp(8);
-        elapsed = new DotText(this, cell, Ui.WHITE, false);
-        remaining = new DotText(this, cell, Ui.WHITE, false);
-        seek = new DotSeekBar(this);
-        seek.setListener(new DotSeekBar.Listener() {
+        int timeWidth = (int) Math.ceil(LineText.widthFor("-0:00:00", cell)) + Ui.dp(8);
+        elapsed = new LineText(this, cell, Ui.WHITE, false);
+        remaining = new LineText(this, cell, Ui.WHITE, false);
+        seek = new LineSeekBar(this);
+        seek.setListener(new LineSeekBar.Listener() {
             public void onScrub(float f) {
                 scrubbing = true;
                 handler.removeCallbacks(hide);
@@ -315,7 +315,7 @@ public class PlayerActivity extends Activity {
     private FrameLayout capsule(String label, int gravity) {
         FrameLayout f = new FrameLayout(this);
         f.setBackground(new Ui.Glass(-1, Ui.GLASS));
-        DotText t = new DotText(this, Ui.dp(4), Ui.WHITE, false);
+        LineText t = new LineText(this, Ui.dp(4), Ui.WHITE, false);
         t.setText(label);
         f.addView(t, at(-2, -2, Gravity.CENTER));
         f.setAlpha(0f);
@@ -781,7 +781,7 @@ public class PlayerActivity extends Activity {
         FrameLayout.LayoutParams twinParams = at(size, size, Gravity.END | Gravity.CENTER_VERTICAL);
         twinParams.rightMargin = Ui.dp(12);
         header.addView(twin, twinParams);
-        DotText heading = new DotText(this, Ui.dp(3), Ui.WHITE, false);
+        LineText heading = new LineText(this, Ui.dp(3), Ui.WHITE, false);
         heading.setText(page.title);
         header.addView(heading, at(-2, -2, Gravity.CENTER));
         content.addView(header, new LinearLayout.LayoutParams(-1, Ui.dp(60)));
