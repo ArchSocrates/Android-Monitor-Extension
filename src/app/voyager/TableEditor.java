@@ -64,7 +64,14 @@ final class TableEditor extends FrameLayout {
         shade.setColor(0x33E3A857);
         knob.setColor(Ui.OCHRE);
 
-        cell = new EditText(c);
+        cell = new EditText(c) {
+            @Override
+            protected void onSelectionChanged(int a, int b) {
+                super.onSelectionChanged(a, b);
+                // The table toolbar shows the formatting at the cursor.
+                if (TableEditor.this.host != null) TableEditor.this.host.tableChanged();
+            }
+        };
         cell.setIncludeFontPadding(false);
         cell.setLineSpacing(0, 1.15f);
         cell.setTextColor(0xFF1F1F1F);
@@ -74,11 +81,7 @@ final class TableEditor extends FrameLayout {
             public void beforeTextChanged(CharSequence s, int a, int b, int n) { }
             public void onTextChanged(CharSequence s, int a, int b, int n) { }
             public void afterTextChanged(Editable e) {
-                if (loading) return;
-                RichText.TableSpan now = TableEditor.this.span;
-                RichText.TableSpan next = now.with(now.table.withText(row, col, e.toString()));
-                TableEditor.this.span = next;
-                host.apply(now, next);
+                if (!loading) commitCell();
             }
         });
         addView(cell, new LayoutParams(1, 1));
@@ -97,6 +100,18 @@ final class TableEditor extends FrameLayout {
     }
 
     Table table() { return span.table; }
+
+    /** Whether one cell is being typed in (rather than a block of cells selected). */
+    boolean typing() { return cell.getVisibility() == VISIBLE; }
+
+    /** Puts the cell's text and formatting into the table, after typing or a format change. */
+    void commitCell() {
+        if (!typing()) return;
+        RichText.TableSpan now = span, next = now.with(now.table.withText(row, col, cell.getText()));
+        if (next.table.key().equals(now.table.key())) return;
+        span = next;
+        host.apply(now, next);
+    }
 
     int[] selection() { return sel.clone(); }
 
@@ -151,13 +166,13 @@ final class TableEditor extends FrameLayout {
 
     private void loadCell() {
         Table t = span.table;
-        loading = true;
-        cell.setText(t.at(row, col));
-        loading = false;
         Paint p = editor.getPaint();
         cell.setTextSize(TypedValue.COMPLEX_UNIT_PX, p.getTextSize());
         Typeface face = p.getTypeface();
         cell.setTypeface(t.header && row == 0 ? Typeface.create(face, Typeface.BOLD) : face);
+        loading = true;
+        cell.setText(t.rich(row, col));
+        loading = false;
         int a = t.align[row][col];
         int h = a % 3 == 1 ? Gravity.CENTER_HORIZONTAL : a % 3 == 2 ? Gravity.RIGHT : Gravity.LEFT;
         int v = a / 3 == 1 ? Gravity.CENTER_VERTICAL : a / 3 == 2 ? Gravity.BOTTOM : Gravity.TOP;
@@ -216,15 +231,15 @@ final class TableEditor extends FrameLayout {
         int line = l.getLineForOffset(a);
         int[] o = editorOrigin();
         Paint p = editor.getPaint();
-        int total = span.height(p);
+        int total = span.height(p), drawn = span.drawnHeight();
         int x = o[0] + Math.round(l.getPrimaryHorizontal(a));
         int y = o[1] + l.getLineBaseline(line) - total;
         LayoutParams lp = (LayoutParams) getLayoutParams();
-        if (lp != null && (lp.leftMargin != x || lp.topMargin != y || lp.width != span.width || lp.height != total)) {
+        if (lp != null && (lp.leftMargin != x || lp.topMargin != y || lp.width != span.width || lp.height != drawn)) {
             lp.leftMargin = x;
             lp.topMargin = y;
             lp.width = span.width;
-            lp.height = total;
+            lp.height = drawn;
             setLayoutParams(lp);
         }
         Rect box = span.cellBox(p, row, col);

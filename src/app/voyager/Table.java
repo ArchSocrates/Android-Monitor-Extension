@@ -14,7 +14,7 @@ final class Table {
     /** Where text sits in a cell: row of the position grid (top, middle, bottom) times 3 plus column (left, centre, right). */
     static final int TOP_LEFT = 0, MIDDLE_CENTER = 4, BOTTOM_RIGHT = 8;
 
-    final String[][] text;
+    final CharSequence[][] text;
     final float[] cols;
     final int[][] fill, align;
     /** Merged areas: first row, first column, last row, last column. */
@@ -22,13 +22,16 @@ final class Table {
     final int border;
     final boolean header;
 
-    Table(String[][] text, float[] cols) {
+    Table(CharSequence[][] text, float[] cols) {
         this(text, cols, new int[text.length][text.length == 0 ? 0 : text[0].length],
                 new int[text.length][text.length == 0 ? 0 : text[0].length], new ArrayList<>(), 0xFF1F1F1F, false);
     }
 
-    Table(String[][] text, float[] cols, int[][] fill, int[][] align, ArrayList<int[]> merges, int border, boolean header) {
-        this.text = text;
+    Table(CharSequence[][] text, float[] cols, int[][] fill, int[][] align, ArrayList<int[]> merges, int border, boolean header) {
+        // Always an array that can hold formatted text (a String[][] passed in could not).
+        CharSequence[][] t = new CharSequence[text.length][];
+        for (int i = 0; i < text.length; i++) t[i] = Arrays.copyOf(text[i], text[i].length, CharSequence[].class);
+        this.text = t;
         this.cols = cols;
         this.fill = fill;
         this.align = align;
@@ -41,7 +44,18 @@ final class Table {
 
     int columns() { return text.length == 0 ? 0 : text[0].length; }
 
-    String at(int r, int c) { return text[r][c] == null ? "" : text[r][c]; }
+    /** A cell's text without formatting. */
+    String at(int r, int c) { return text[r][c] == null ? "" : text[r][c].toString(); }
+
+    /** A cell's text with its formatting (bold, colours, fonts, sizes). */
+    CharSequence rich(int r, int c) { return text[r][c] == null ? "" : text[r][c]; }
+
+    /** Every cell's text without formatting. */
+    String[][] plain() {
+        String[][] out = new String[rows()][columns()];
+        for (int r = 0; r < rows(); r++) for (int c = 0; c < columns(); c++) out[r][c] = at(r, c);
+        return out;
+    }
 
     // ---------------------------------------------------------------- merged cells
 
@@ -79,10 +93,35 @@ final class Table {
 
     // ---------------------------------------------------------------- copies
 
-    private static String[][] copy(String[][] a) {
-        String[][] b = new String[a.length][];
-        for (int i = 0; i < a.length; i++) b[i] = a[i].clone();
+    private static CharSequence[][] copy(CharSequence[][] a) {
+        CharSequence[][] b = new CharSequence[a.length][];
+        for (int i = 0; i < a.length; i++) b[i] = Arrays.copyOf(a[i], a[i].length, CharSequence[].class);
         return b;
+    }
+
+    /** Changes the text of every cell in the area that is shown (merged areas once). */
+    Table withCells(int[] area, java.util.function.Consumer<android.text.Editable> change) {
+        CharSequence[][] t = copy(text);
+        for (int r = area[0]; r <= area[2]; r++) {
+            for (int c = area[1]; c <= area[3]; c++) {
+                if (!anchor(r, c)) continue;
+                android.text.SpannableStringBuilder e = new android.text.SpannableStringBuilder(rich(r, c));
+                change.accept(e);
+                t[r][c] = RichText.cellText(e);
+            }
+        }
+        return new Table(t, cols, fill, align, merges, border, header);
+    }
+
+    /** The same table for a view drawn at another scale: font sizes in cells follow. */
+    Table scaled(float factor) {
+        CharSequence[][] t = copy(text);
+        for (int r = 0; r < rows(); r++) {
+            for (int c = 0; c < columns(); c++) {
+                if (t[r][c] instanceof android.text.Spanned) t[r][c] = RichText.cellText(RichText.scaledCopy((android.text.Spanned) t[r][c], factor));
+            }
+        }
+        return new Table(t, cols, fill, align, merges, border, header);
     }
 
     private static int[][] copy(int[][] a) {
@@ -97,9 +136,9 @@ final class Table {
         return out;
     }
 
-    Table withText(int r, int c, String s) {
-        String[][] t = copy(text);
-        t[r][c] = s;
+    Table withText(int r, int c, CharSequence s) {
+        CharSequence[][] t = copy(text);
+        t[r][c] = RichText.cellText(s);
         return new Table(t, cols, fill, align, merges, border, header);
     }
 
@@ -165,19 +204,19 @@ final class Table {
     Table merge(int[] area) {
         int[] a = whole(area[0], area[1], area[2], area[3]);
         if (a[0] == a[2] && a[1] == a[3]) return this;
-        String[][] t = copy(text);
-        StringBuilder joined = new StringBuilder();
+        CharSequence[][] t = copy(text);
+        android.text.SpannableStringBuilder joined = new android.text.SpannableStringBuilder();
         for (int r = a[0]; r <= a[2]; r++) {
             for (int c = a[1]; c <= a[3]; c++) {
                 if (!anchor(r, c)) continue;
-                String s = at(r, c);
-                if (s.isEmpty()) continue;
+                CharSequence s = rich(r, c);
+                if (s.length() == 0) continue;
                 if (joined.length() > 0) joined.append('\n');
                 joined.append(s);
                 t[r][c] = "";
             }
         }
-        t[a[0]][a[1]] = joined.toString();
+        t[a[0]][a[1]] = RichText.cellText(joined);
         ArrayList<int[]> m = new ArrayList<>();
         for (int[] old : merges) {
             boolean inside = old[0] >= a[0] && old[2] <= a[2] && old[1] >= a[1] && old[3] <= a[3];
@@ -217,11 +256,11 @@ final class Table {
     /** A new empty row before row `at` (rows() adds one at the end); it joins merged areas it falls inside. */
     Table insertRow(int at) {
         int n = rows(), w = columns();
-        String[][] t = new String[n + 1][];
+        CharSequence[][] t = new CharSequence[n + 1][];
         int[][] f = new int[n + 1][], a = new int[n + 1][];
         for (int r = 0, s = 0; r <= n; r++) {
             if (r == at) {
-                t[r] = new String[w];
+                t[r] = new CharSequence[w];
                 Arrays.fill(t[r], "");
                 // Shading and position follow the row it was added next to.
                 int like = Math.max(0, Math.min(n - 1, at - 1 < 0 ? 0 : at - 1));
@@ -250,7 +289,7 @@ final class Table {
     /** A new empty column before column `at`; it takes half the width of its neighbour. */
     Table insertColumn(int at) {
         int n = rows(), w = columns();
-        String[][] t = new String[n][w + 1];
+        CharSequence[][] t = new CharSequence[n][w + 1];
         int[][] f = new int[n][w + 1], a = new int[n][w + 1];
         int like = Math.max(0, Math.min(w - 1, at == 0 ? 0 : at - 1));
         for (int r = 0; r < n; r++) {
@@ -291,7 +330,7 @@ final class Table {
     Table deleteRows(int r0, int r1) {
         int n = rows(), gone = r1 - r0 + 1;
         if (gone >= n) return null;
-        String[][] t0 = copy(text);
+        CharSequence[][] t0 = copy(text);
         int[][] f0 = copy(fill), a0 = copy(align);
         ArrayList<int[]> m = new ArrayList<>();
         for (int[] old : merges) {
@@ -310,7 +349,7 @@ final class Table {
             int[] x = {newTop, old[1], newBottom, old[3]};
             if (x[0] != x[2] || x[1] != x[3]) m.add(x);
         }
-        String[][] t = new String[n - gone][];
+        CharSequence[][] t = new CharSequence[n - gone][];
         int[][] f = new int[n - gone][], a = new int[n - gone][];
         for (int r = 0, d = 0; r < n; r++) {
             if (r >= r0 && r <= r1) continue;
@@ -326,7 +365,7 @@ final class Table {
     Table deleteColumns(int c0, int c1) {
         int n = rows(), w = columns(), gone = c1 - c0 + 1;
         if (gone >= w) return null;
-        String[][] t0 = copy(text);
+        CharSequence[][] t0 = copy(text);
         int[][] f0 = copy(fill), a0 = copy(align);
         ArrayList<int[]> m = new ArrayList<>();
         for (int[] old : merges) {
@@ -345,7 +384,7 @@ final class Table {
             int[] x = {old[0], newLeft, old[2], newRight};
             if (x[0] != x[2] || x[1] != x[3]) m.add(x);
         }
-        String[][] t = new String[n][w - gone];
+        CharSequence[][] t = new CharSequence[n][w - gone];
         int[][] f = new int[n][w - gone], a = new int[n][w - gone];
         float[] widths = new float[w - gone];
         float kept = 0;
@@ -366,7 +405,13 @@ final class Table {
     /** Text, widths and formatting in a short form, to tell whether anything changed. */
     String key() {
         StringBuilder b = new StringBuilder();
-        b.append(Arrays.deepHashCode(text)).append(':');
+        for (CharSequence[] row : text) {
+            for (CharSequence cell : row) {
+                String sig = cell instanceof android.text.Spanned ? RichText.signature((android.text.Spanned) cell) : String.valueOf(cell == null ? "" : cell);
+                b.append(sig.hashCode()).append(',');
+            }
+        }
+        b.append(':');
         for (float c : cols) b.append(Math.round(c * 1000)).append(',');
         b.append(':').append(Arrays.deepHashCode(fill)).append(':').append(Arrays.deepHashCode(align)).append(':');
         for (int[] m : merges) b.append(Arrays.toString(m));

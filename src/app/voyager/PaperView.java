@@ -80,7 +80,7 @@ final class PaperView extends FrameLayout {
     /** Top of a line's text, below any space that moved it onto a new page. */
     static int lineTop(Layout l, RichText.PageSpan g, int line) {
         int top = l.getLineTop(line);
-        return g == null ? top : g.drawTop(top, l.getLineBottom(line));
+        return g == null ? top : g.drawTop(l, line);
     }
 
     /** The selection, line by line, so it never covers the space between pages. */

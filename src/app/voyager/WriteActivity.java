@@ -356,7 +356,7 @@ public class WriteActivity extends GlassActivity {
             int k = Arrays.binarySearch(at, start);
             if (k < 0) k = -k - 1;
             boolean pageBreak = k < at.length && at[k] < end;
-            if (!pageSpan.placed(l.getLineTop(line), l.getLineBottom(line), pageBreak)) {
+            if (!pageSpan.placed(l, line, pageBreak)) {
                 // Lay out again from the top, at most twice per change, in case something disagrees.
                 if (pageFixes++ >= 2) return true;
                 installPageSpan();
@@ -592,7 +592,8 @@ public class WriteActivity extends GlassActivity {
 
     private View toolbarCapsule;
     private FrameLayout tableBar;
-    private TextView mergePill, headerPill;
+    private TextView mergePill, headerPill, cellFont, cellSize;
+    private GlyphIcon cellBold, cellItalic, cellUnderline, cellStrike, cellColour;
     private TableEditor tableEditor;
 
     /** Word's Table Layout and Design tabs in one bar; it takes the toolbar's place while a table is edited. */
@@ -604,6 +605,32 @@ public class WriteActivity extends GlassActivity {
         done.setBackground(new Ui.Glass(-1, Ui.OCHRE, Ui.TAN));
         done.setTextColor(0xFF1C1512);
         pills(row, done);
+        // Text in cells: the same formats as the main toolbar.
+        cellBold = tool(GlyphIcon.label(this, "B", GlyphIcon.DECO_NONE), () -> inline(RichText.BOLD));
+        cellItalic = tool(GlyphIcon.label(this, "I", GlyphIcon.DECO_NONE), () -> inline(RichText.ITALIC));
+        cellUnderline = tool(GlyphIcon.label(this, "U", GlyphIcon.DECO_UNDERLINE), () -> inline(RichText.UNDERLINE));
+        cellStrike = tool(GlyphIcon.label(this, "S", GlyphIcon.DECO_STRIKE), () -> inline(RichText.STRIKE));
+        cellColour = tool(GlyphIcon.label(this, "A", GlyphIcon.DECO_BAR), () -> openSheet(colourPage(false)));
+        GlyphIcon marker = tool(new GlyphIcon(this, GlyphIcon.HIGHLIGHT, false, 0.44f), () -> openSheet(colourPage(true)));
+        marker.setContentDescription("Highlight");
+        cellBold.setContentDescription("Bold");
+        cellItalic.setContentDescription("Italic");
+        cellUnderline.setContentDescription("Underline");
+        cellStrike.setContentDescription("Strikethrough");
+        cellColour.setContentDescription("Text colour");
+        group(row, cellBold, cellItalic, cellUnderline, cellStrike, cellColour, marker);
+        cellFont = pill("Arial", () -> openSheet(fontPage()));
+        cellSize = pill("11", () -> openSheet(sizePage()));
+        LinearLayout sizes = new LinearLayout(this);
+        sizes.setGravity(Gravity.CENTER_VERTICAL);
+        sizes.addView(cellFont, new LinearLayout.LayoutParams(-2, Ui.dp(40)));
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(44));
+        gap.leftMargin = Ui.dp(6);
+        sizes.addView(tool(GlyphIcon.label(this, "-", GlyphIcon.DECO_NONE), () -> stepSize(-1)), gap);
+        sizes.addView(cellSize, new LinearLayout.LayoutParams(-2, Ui.dp(40)));
+        sizes.addView(tool(GlyphIcon.label(this, "+", GlyphIcon.DECO_NONE), () -> stepSize(1)), new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(44)));
+        sizes.addView(tool(new GlyphIcon(this, GlyphIcon.CLEAR_FORMAT, false, 0.44f), this::clearFormatting), new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
+        addGroup(row, sizes);
         pills(row,
                 pill("Row above", () -> changeTable(t -> t.insertRow(sel()[0]), s -> new int[] {s[0], s[1], s[0], s[1]})),
                 pill("Row below", () -> changeTable(t -> t.insertRow(sel()[2] + 1), s -> new int[] {s[2] + 1, s[1], s[2] + 1, s[1]})),
@@ -822,9 +849,70 @@ public class WriteActivity extends GlassActivity {
         refreshToolbar();
     }
 
-    private void inline(int kind) { edit(() -> RichText.toggle(editor.getText(), selStart(), selEnd(), kind)); }
+    private void inline(int kind) {
+        if (tableEditor != null) cellInline(kind);
+        else edit(() -> RichText.toggle(editor.getText(), selStart(), selEnd(), kind));
+    }
 
-    private void setValue(int kind, Integer value) { edit(() -> RichText.setValue(editor.getText(), selStart(), selEnd(), kind, value)); }
+    private void setValue(int kind, Integer value) {
+        if (tableEditor != null) cellValue(kind, value);
+        else edit(() -> RichText.setValue(editor.getText(), selStart(), selEnd(), kind, value));
+    }
+
+    /** A character format where the toolbar would apply it: the selection, or the table cells being edited. */
+    private Integer currentValue(int kind) {
+        if (tableEditor == null) return RichText.valueAt(editor.getText(), selStart(), selEnd(), kind);
+        if (tableEditor.typing()) {
+            EditText c = tableEditor.cell;
+            int a = Math.max(0, Math.min(c.getSelectionStart(), c.getSelectionEnd())), b = Math.max(0, Math.max(c.getSelectionStart(), c.getSelectionEnd()));
+            return RichText.valueAt(c.getText(), a, b, kind);
+        }
+        int[] s = sel();
+        CharSequence text = tableEditor.table().rich(s[0], s[1]);
+        if (!(text instanceof Spanned) || text.length() == 0) return null;
+        return RichText.valueAt((Spanned) text, 0, text.length(), kind);
+    }
+
+    /** Bold, italic, underline or strikethrough in the cell being typed in, or across every selected cell. */
+    private void cellInline(int kind) {
+        if (tableEditor.typing()) {
+            EditText c = tableEditor.cell;
+            int a = Math.max(0, Math.min(c.getSelectionStart(), c.getSelectionEnd())), b = Math.max(0, Math.max(c.getSelectionStart(), c.getSelectionEnd()));
+            RichText.toggle(c.getText(), a, b, kind);
+            tableEditor.commitCell();
+        } else {
+            int[] s = sel();
+            Table t = tableEditor.table();
+            boolean all = true;
+            for (int r = s[0]; r <= s[2]; r++) {
+                for (int col = s[1]; col <= s[3]; col++) {
+                    if (!t.anchor(r, col)) continue;
+                    CharSequence text = t.rich(r, col);
+                    for (int i = 0; i < text.length(); i++) {
+                        if (text.charAt(i) == '\n') continue;
+                        if (!(text instanceof Spanned) || RichText.spanAt((Spanned) text, i, kind) == null) all = false;
+                    }
+                }
+            }
+            boolean off = all;
+            changeTable(x -> x.withCells(s, e -> RichText.setValue(e, 0, e.length(), kind, off ? null : 1)), null);
+        }
+        refreshTableBar();
+    }
+
+    /** Colour, highlight, size or font in the cell being typed in, or across every selected cell; null clears it. */
+    private void cellValue(int kind, Integer value) {
+        if (tableEditor.typing()) {
+            EditText c = tableEditor.cell;
+            int a = Math.max(0, Math.min(c.getSelectionStart(), c.getSelectionEnd())), b = Math.max(0, Math.max(c.getSelectionStart(), c.getSelectionEnd()));
+            RichText.setValue(c.getText(), a, b, kind, value);
+            tableEditor.commitCell();
+        } else {
+            int[] s = sel();
+            changeTable(x -> x.withCells(s, e -> RichText.setValue(e, 0, e.length(), kind, value)), null);
+        }
+        refreshTableBar();
+    }
 
     private void list(int kind) { edit(() -> RichText.toggleList(editor.getText(), selStart(), selEnd(), kind)); }
 
@@ -834,11 +922,18 @@ public class WriteActivity extends GlassActivity {
 
     private void indent(int delta) { edit(() -> RichText.changeIndent(editor.getText(), selStart(), selEnd(), delta)); }
 
-    private void clearFormatting() { edit(() -> RichText.clearFormatting(editor.getText(), selStart(), selEnd())); }
+    private void clearFormatting() {
+        if (tableEditor != null) {
+            for (int kind = RichText.BOLD; kind <= RichText.LAST; kind++) cellValue(kind, null);
+            return;
+        }
+        edit(() -> RichText.clearFormatting(editor.getText(), selStart(), selEnd()));
+    }
 
     private int currentSize() {
-        Integer v = RichText.valueAt(editor.getText(), selStart(), selEnd(), RichText.SIZE);
+        Integer v = currentValue(RichText.SIZE);
         if (v != null) return v;
+        if (tableEditor != null) return RichText.BASE_PT;
         int type = RichText.blockAt(editor.getText(), RichText.paragraph(editor.getText(), selStart())[0]);
         return type >= RichText.TITLE && type <= RichText.H3 ? RichText.STYLE_PT[type] : RichText.BASE_PT;
     }
@@ -1650,7 +1745,7 @@ public class WriteActivity extends GlassActivity {
 
     private Page colourPage(boolean highlight) {
         return new Page(highlight ? "HIGHLIGHT" : "TEXT COLOUR", list -> {
-            Integer now = RichText.valueAt(editor.getText(), selStart(), selEnd(), highlight ? RichText.HIGHLIGHT : RichText.COLOR);
+            Integer now = currentValue(highlight ? RichText.HIGHLIGHT : RichText.COLOR);
             int[] colours = highlight ? MARKERS : COLOURS;
             String[] names = highlight ? MARKER_NAMES : COLOUR_NAMES;
             swatch(list, highlight ? "None" : "Default", 0, now == null, () -> setValue(highlight ? RichText.HIGHLIGHT : RichText.COLOR, null));
@@ -1718,7 +1813,7 @@ public class WriteActivity extends GlassActivity {
 
     private Page fontPage() {
         return new Page("FONT", list -> {
-            Integer f = RichText.valueAt(editor.getText(), selStart(), selEnd(), RichText.FONT);
+            Integer f = currentValue(RichText.FONT);
             int now = f == null ? 0 : f;
             for (int i = 0; i < RichText.FONT_NAMES.length; i++) {
                 final int font = i;
@@ -2024,6 +2119,17 @@ public class WriteActivity extends GlassActivity {
         boolean merged = tableEditor.onMerged(), single = s[0] == s[2] && s[1] == s[3];
         mergePill.setText(merged ? "Split cells" : "Merge cells");
         mergePill.setAlpha(single && !merged ? 0.45f : 1f);
+        setActive(cellBold, currentValue(RichText.BOLD) != null || tableEditor.table().header && s[0] == 0);
+        setActive(cellItalic, currentValue(RichText.ITALIC) != null);
+        setActive(cellUnderline, currentValue(RichText.UNDERLINE) != null);
+        setActive(cellStrike, currentValue(RichText.STRIKE) != null);
+        Integer colourNow = currentValue(RichText.COLOR);
+        cellColour.setBarColor(colourNow == null ? Ui.WHITE : colourNow);
+        Integer fontNow = currentValue(RichText.FONT);
+        int font = fontNow == null ? 0 : fontNow;
+        cellFont.setText(RichText.FONT_NAMES[font]);
+        cellFont.setTypeface(fonts.variant(font, false, false));
+        cellSize.setText(String.valueOf(currentSize()));
         boolean header = tableEditor.table().header;
         headerPill.setTextColor(header ? 0xFF1C1512 : Ui.WHITE);
         headerPill.setBackground(header ? new Ui.Glass(-1, Ui.OCHRE, Ui.TAN) : new Ui.Glass(-1, 0x1AFFFFFF));

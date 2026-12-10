@@ -12,6 +12,7 @@ import android.graphics.Canvas;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -146,6 +147,75 @@ public class TableTest {
         assertEquals(new ArrayList<String>(), DocPdf.wordGaps(file));
     }
 
+    /** Bold, italic, underline, strikethrough, colour, highlight, size and font inside a cell. */
+    private static Table richTable() {
+        SpannableStringBuilder cell = new SpannableStringBuilder("Big red bold\nsmall plain");
+        RichText.place(cell, RichText.inlineSpan(RichText.BOLD, 1), 8, 12, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        RichText.place(cell, RichText.inlineSpan(RichText.COLOR, 0xFFC0392B), 4, 7, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        RichText.place(cell, RichText.inlineSpan(RichText.SIZE, 18), 0, 3, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        RichText.place(cell, RichText.inlineSpan(RichText.ITALIC, 1), 13, 18, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        RichText.place(cell, RichText.inlineSpan(RichText.UNDERLINE, 1), 19, 24, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        SpannableStringBuilder other = new SpannableStringBuilder("struck marked serif");
+        RichText.place(other, RichText.inlineSpan(RichText.STRIKE, 1), 0, 6, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        RichText.place(other, RichText.inlineSpan(RichText.HIGHLIGHT, 0xFFFFF59D), 7, 13, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        RichText.place(other, RichText.inlineSpan(RichText.FONT, 2), 14, 19, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return grid(2, 2).withText(0, 0, cell).withText(1, 1, other).withHeader(true);
+    }
+
+    @Test
+    public void formattedCellTextSurvivesDocx() throws Exception {
+        Table t = richTable();
+        byte[] file = docx(t);
+        try (FileOutputStream f = new FileOutputStream("build/table-rich.docx")) {
+            f.write(file);
+        }
+        String xml = entry(file, "word/document.xml");
+        assertTrue(xml.contains("<w:sz w:val=\"36\"/>"));
+        assertTrue(xml.contains("<w:color w:val=\"C0392B\"/>"));
+        assertTrue(xml.contains("<w:strike/>"));
+        SpannableStringBuilder back = RichText.fromDocx(new ByteArrayInputStream(file));
+        Table b = back.getSpans(0, back.length(), RichText.TableSpan.class)[0].table;
+        assertEquals(t.key(), b.key());
+        Spanned cell = (Spanned) b.rich(0, 0);
+        assertNotNull("bold word", RichText.spanAt(cell, 9, RichText.BOLD));
+        assertEquals(Integer.valueOf(18), RichText.valueAt(cell, 1, 2, RichText.SIZE));
+        assertEquals(Integer.valueOf(2), RichText.valueAt((Spanned) b.rich(1, 1), 15, 16, RichText.FONT));
+    }
+
+    /** A table longer than a page carries on at the top of the next page, a whole row at a time. */
+    @Test
+    public void longTablesSplitBetweenRows() throws Exception {
+        String[][] cells = new String[60][3];
+        for (int r = 0; r < 60; r++) for (int c = 0; c < 3; c++) cells[r][c] = "Row " + (r + 1) + (c == 2 && r % 7 == 3 ? "\nwith a second line" : "");
+        Table t = new Table(cells, RichText.equalColumns(3)).merge(new int[] {20, 0, 40, 0}).withStyle(Table.STYLES[3]);
+        SpannableStringBuilder e = new SpannableStringBuilder("Before the table\nAfter the table");
+        RichText.normalize(e);
+        RichText.insertBlock(e, 17, new RichText.TableSpan(t, Math.round(6.5f * 72 * RichText.pxPerPt), RichText.pxPerPt));
+        int[] letter = RichText.LETTER.clone();
+        DocPdf pdf = new DocPdf(e, RichText.pxPerPt, letter, android.graphics.Typeface.DEFAULT);
+        assertTrue("the table runs over more than one page", pdf.pages() >= 2);
+        assertEquals("the table starts on the first page", 0, pdf.pageAt(17));
+        int after = e.toString().indexOf("After");
+        assertTrue("text after the table follows it on a later page", pdf.pageAt(after) >= 1);
+        // Each page's writing area stays inside its margins: nothing is drawn in the bottom margin.
+        for (int k = 0; k < pdf.pages(); k++) {
+            Bitmap page = Bitmap.createBitmap(612, 792, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(page);
+            c.drawColor(0xFFFFFFFF);
+            pdf.drawPage(c, k);
+            Bitmap big = Bitmap.createBitmap(1224, 1584, Bitmap.Config.ARGB_8888);
+            Canvas bc = new Canvas(big);
+            bc.drawColor(0xFFFFFFFF);
+            bc.scale(2, 2);
+            pdf.drawPage(bc, k);
+            new File("build/screenshots").mkdirs();
+            try (FileOutputStream out = new FileOutputStream("build/screenshots/write-table-split-page" + (k + 1) + ".png")) {
+                big.compress(Bitmap.CompressFormat.PNG, 100, out);
+            }
+            for (int y = 792 - 70; y < 792; y++) for (int x = 0; x < 612; x += 3) assertEquals("blank bottom margin on page " + (k + 1), 0xFFFFFFFF, page.getPixel(x, y));
+        }
+    }
+
     private static String entry(byte[] zip, String name) throws Exception {
         try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(zip))) {
             for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
@@ -202,6 +272,17 @@ public class TableTest {
         assertEquals("Count", only(a).table.at(0, 1));
         assertEquals("Apples", only(a).table.at(1, 0));
 
+        // Formatting text in the cell being typed in, then in a whole selected row.
+        ed.cell.setSelection(0, 3);
+        HomeLayoutTest.tap(findByDescription(a.getWindow().getDecorView(), "Bold"));
+        assertNotNull("bold in the cell", RichText.spanAt((Spanned) only(a).table.rich(1, 0), 1, RichText.BOLD));
+        HomeLayoutTest.shot(a, "write-table-text");
+        ed.selectRange(0, 0, 0, 2);
+        HomeLayoutTest.tap(findByDescription(a.getWindow().getDecorView(), "Italic"));
+        assertNotNull(RichText.spanAt((Spanned) only(a).table.rich(0, 0), 0, RichText.ITALIC));
+        assertNotNull(RichText.spanAt((Spanned) only(a).table.rich(0, 1), 0, RichText.ITALIC));
+        ed.select(0, 1);
+
         // Drag across two cells and merge them.
         ed.selectRange(2, 0, 2, 1);
         HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Merge cells"));
@@ -251,6 +332,41 @@ public class TableTest {
         try (FileOutputStream out = new FileOutputStream("build/screenshots/write-table-pdf.png")) {
             page.compress(Bitmap.CompressFormat.PNG, 100, out);
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-hdpi")
+    public void longTablesSplitInTheEditor() throws Exception {
+        WriteActivity a = Robolectric.buildActivity(WriteActivity.class).setup().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        a.editor().setText("Inventory\n");
+        a.editor().setSelection(a.editor().length());
+        a.insertTable(3, 3);
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        String[][] cells = new String[45][3];
+        for (int r = 0; r < 45; r++) for (int c = 0; c < 3; c++) cells[r][c] = r == 0 ? new String[] {"Item", "Shelf", "Count"}[c] : "Item " + r;
+        RichText.TableSpan old = only(a);
+        RichText.TableSpan big = old.with(new Table(cells, RichText.equalColumns(3)).withStyle(Table.STYLES[1]));
+        RichText.replace(a.editor().getText(), old, big);
+        a.closeTable();
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        android.text.Layout l = a.editor().getLayout();
+        int line = l.getLineForOffset(a.editor().getText().getSpanStart(only(a)));
+        RichText.PageSpan g = PaperView.pageSpan(a.editor().getText());
+        assertTrue("the table line reaches onto the next page", l.getLineBottom(line) > g.stride);
+        assertTrue("the editor's pages agree with the split", g.placed(l, line, false));
+        // The same pages as the PDF.
+        DocPdf pdf = new DocPdf(a.editor().getText(), RichText.pxPerPt, a.pageSetup(), Fonts.get(a).variant(0, false, false));
+        assertArrayEquals(lineStarts(l), pdf.lineStarts());
+        View scroll = (View) a.editor().getParent().getParent().getParent();
+        scroll.scrollTo(0, g.stride - Ui.dp(320));
+        HomeLayoutTest.shot(a, "write-table-split-editor");
+    }
+
+    private static int[] lineStarts(android.text.Layout l) {
+        int[] starts = new int[l.getLineCount()];
+        for (int i = 0; i < starts.length; i++) starts[i] = l.getLineStart(i);
+        return starts;
     }
 
     private static View findByDescription(View v, String d) {

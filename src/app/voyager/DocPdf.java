@@ -96,7 +96,7 @@ final class DocPdf {
 
     float topAt(int offset) {
         int line = layout.getLineForOffset(offset);
-        return (pages.drawTop(layout.getLineTop(line), layout.getLineBottom(line)) - pageOf(line) * stride) / scale;
+        return (pages.drawTop(layout, line) - pageOf(line) * stride) / scale;
     }
 
     /** For tests: where each line starts. */
@@ -108,7 +108,7 @@ final class DocPdf {
 
     /** The page a line's text is on (a line moved past a margin is on the next one). */
     private int pageOf(int line) {
-        return pages.drawTop(layout.getLineTop(line), layout.getLineBottom(line)) / stride;
+        return pages.drawTop(layout, line) / stride;
     }
 
     /** Draws page k on a canvas measured in points, with the page's top left at 0, 0. */
@@ -122,7 +122,7 @@ final class DocPdf {
         int lines = layout.getLineCount();
         int first = firstLineOn(k);
         if (first < lines && pageOf(first) == k) {
-            int raw = layout.getLineTop(first), own = pages.drawTop(raw, layout.getLineBottom(first));
+            int raw = layout.getLineTop(first), own = pages.drawTop(layout, first);
             if (own != raw) clipTop = own;
         }
         int next = firstLineOn(k + 1);
