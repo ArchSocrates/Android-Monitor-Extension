@@ -22,8 +22,11 @@ import android.widget.TextView;
 
 /**
  * Edits a table where it sits on the page, like Word: tap a cell and type in it, drag across
- * cells to select them, drag the line between two columns to resize them. It lies over the
- * table it edits, in the view that holds the pages.
+ * cells to select them, drag the line between two columns to resize them. Like Google Docs it
+ * puts a ruler above the table and one beside it: drag the marks on them to change column
+ * widths, the table's width and row heights; tap a part of a ruler to select that column or
+ * row, or the corner to select the whole table. It lies over the table it edits, in the view
+ * that holds the pages, reaching out by one ruler's width above and to the left.
  */
 final class TableEditor extends FrameLayout {
     interface Host {
@@ -33,6 +36,10 @@ final class TableEditor extends FrameLayout {
         void tableChanged();
         /** The table is gone (deleted, or undone away). */
         void tableLost();
+        /** A cell was held down: show what can be done with it. */
+        void cellMenu(int r, int c);
+        /** Whether the pencil is on: strokes draw new lines through cells instead of selecting. */
+        boolean drawing();
     }
 
     private final TextView editor;
@@ -44,7 +51,11 @@ final class TableEditor extends FrameLayout {
     private int row, col;
     final EditText cell;
     private boolean loading;
-    private final Paint mark = new Paint(Paint.ANTI_ALIAS_FLAG), shade = new Paint(), knob = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mark = new Paint(Paint.ANTI_ALIAS_FLAG), shade = new Paint(), knob = new Paint(Paint.ANTI_ALIAS_FLAG),
+            bar = new Paint(Paint.ANTI_ALIAS_FLAG), barSel = new Paint(), tick = new Paint(Paint.ANTI_ALIAS_FLAG),
+            pencil = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** The rulers' thickness: the table starts this far in from the overlay's top and left. */
+    final int ruler = Ui.dp(20);
     private final ViewTreeObserver.OnPreDrawListener follow = () -> {
         place();
         return true;
@@ -63,6 +74,13 @@ final class TableEditor extends FrameLayout {
         mark.setColor(Ui.OCHRE);
         shade.setColor(0x33E3A857);
         knob.setColor(Ui.OCHRE);
+        bar.setColor(0xD9ECE8E0);
+        barSel.setColor(0x66E3A857);
+        tick.setColor(0xFF8A8577);
+        pencil.setStyle(Paint.Style.STROKE);
+        pencil.setStrokeWidth(Ui.dp(2));
+        pencil.setColor(Ui.OCHRE);
+        pencil.setPathEffect(new android.graphics.DashPathEffect(new float[] {Ui.dp(6), Ui.dp(4)}, 0));
 
         cell = new EditText(c) {
             @Override
@@ -169,7 +187,7 @@ final class TableEditor extends FrameLayout {
         Paint p = editor.getPaint();
         cell.setTextSize(TypedValue.COMPLEX_UNIT_PX, p.getTextSize());
         Typeface face = p.getTypeface();
-        cell.setTypeface(t.header && row == 0 ? Typeface.create(face, Typeface.BOLD) : face);
+        cell.setTypeface(t.boldAt(row, col) ? Typeface.create(face, Typeface.BOLD) : face);
         loading = true;
         cell.setText(t.rich(row, col));
         loading = false;
@@ -177,8 +195,8 @@ final class TableEditor extends FrameLayout {
         int h = a % 3 == 1 ? Gravity.CENTER_HORIZONTAL : a % 3 == 2 ? Gravity.RIGHT : Gravity.LEFT;
         int v = a / 3 == 1 ? Gravity.CENTER_VERTICAL : a / 3 == 2 ? Gravity.BOTTOM : Gravity.TOP;
         cell.setGravity(h | v);
-        int pad = span.pad();
-        cell.setPadding(pad, pad, pad, pad);
+        int px = span.padX(), py = span.padY();
+        cell.setPadding(px, py, px, py);
         int fill = t.fill[row][col];
         cell.setBackgroundColor(fill == 0 ? 0xFFFFFFFF : fill);
     }
@@ -232,17 +250,19 @@ final class TableEditor extends FrameLayout {
         int[] o = editorOrigin();
         Paint p = editor.getPaint();
         int total = span.height(p), drawn = span.drawnHeight();
-        int x = o[0] + Math.round(l.getPrimaryHorizontal(a));
-        int y = o[1] + l.getLineBaseline(line) - total;
+        int x = o[0] + Math.round(l.getPrimaryHorizontal(a)) - ruler;
+        int y = o[1] + l.getLineBaseline(line) - total - ruler;
         LayoutParams lp = (LayoutParams) getLayoutParams();
-        if (lp != null && (lp.leftMargin != x || lp.topMargin != y || lp.width != span.width || lp.height != drawn)) {
+        int w = span.width + ruler, h = drawn + ruler;
+        if (lp != null && (lp.leftMargin != x || lp.topMargin != y || lp.width != w || lp.height != h)) {
             lp.leftMargin = x;
             lp.topMargin = y;
-            lp.width = span.width;
-            lp.height = drawn;
+            lp.width = w;
+            lp.height = h;
             setLayoutParams(lp);
         }
         Rect box = span.cellBox(p, row, col);
+        box.offset(ruler, ruler);
         LayoutParams cp = (LayoutParams) cell.getLayoutParams();
         if (cp.leftMargin != box.left || cp.topMargin != box.top || cp.width != box.width() || cp.height != box.height()) {
             cp.leftMargin = box.left;
@@ -268,83 +288,249 @@ final class TableEditor extends FrameLayout {
 
     // ---------------------------------------------------------------- drawing
 
+    /** The selection's box, in table coordinates. */
+    private Rect selectionBox(Paint p) {
+        Rect a = span.cellBox(p, sel[0], sel[1]), b = span.cellBox(p, sel[2], sel[3]);
+        return new Rect(Math.min(a.left, b.left), Math.min(a.top, b.top), Math.max(a.right, b.right), Math.max(a.bottom, b.bottom));
+    }
+
     @Override
     protected void dispatchDraw(Canvas c) {
-        super.dispatchDraw(c);
         Paint p = editor.getPaint();
-        Rect a = span.cellBox(p, sel[0], sel[1]), b = span.cellBox(p, sel[2], sel[3]);
-        Rect box = new Rect(Math.min(a.left, b.left), Math.min(a.top, b.top), Math.max(a.right, b.right), Math.max(a.bottom, b.bottom));
+        drawRulers(c, p);
+        c.save();
+        c.translate(ruler, ruler);
+        Rect box = selectionBox(p);
         if (cell.getVisibility() != VISIBLE) c.drawRect(box, shade);
+        c.restore();
+        super.dispatchDraw(c);
+        c.save();
+        c.translate(ruler, ruler);
         float h = Ui.dp(1);
         c.drawRect(box.left + h, box.top + h, box.right - h, box.bottom - h, mark);
-        // Round handles on the lines between columns: drag one to resize.
-        for (int i = 1; i < span.columns(); i++) {
-            float x = resizing == i ? guide : span.colX(i);
-            c.drawCircle(x, -Ui.dp(9), Ui.dp(5), knob);
-            if (resizing == i) c.drawRect(x - h, 0, x + h, getHeight(), knob);
+        // A guide across the table while a ruler mark is dragged.
+        if (dragging == COLUMN) c.drawRect(guide - h, 0, guide + h, span.drawnHeight(), knob);
+        if (dragging == ROW) c.drawRect(span.colX(0), guide - h, span.colX(span.columns()), guide + h, knob);
+        if (stroke != null) c.drawLine(stroke[0], stroke[1], stroke[2], stroke[3], pencil);
+        c.restore();
+    }
+
+    /** The rulers: a bar of columns above the table, a bar of rows beside it, a square in the corner. */
+    private void drawRulers(Canvas c, Paint p) {
+        int cols = span.columns(), rows = span.rows();
+        float left = ruler + span.colX(0), right = ruler + span.colX(cols), r2 = Ui.dp(3);
+        float gap = Ui.dp(3), bottom = ruler - gap;
+        // Corner: the whole table.
+        c.drawRoundRect(left - ruler, 0, left - gap, bottom, r2, r2, wholeSelected() ? barSel : bar);
+        // Top bar: the columns.
+        c.drawRoundRect(left, 0, right, bottom, r2, r2, bar);
+        boolean whole = sel[0] == 0 && sel[2] == rows - 1;
+        if (whole && !wholeSelected()) c.drawRect(ruler + span.colX(sel[1]), 0, ruler + span.colX(sel[3] + 1), bottom, barSel);
+        for (int i = 1; i <= cols; i++) {
+            float x = ruler + (dragging == COLUMN && moving == i ? guide : span.colX(i));
+            drawMark(c, x, bottom / 2f, true);
         }
+        // Left bar: the rows, following the table onto later pages.
+        int drawn = span.drawnHeight();
+        c.drawRoundRect(0, ruler, bottom, ruler + drawn, r2, r2, bar);
+        boolean across = sel[1] == 0 && sel[3] == cols - 1;
+        if (across && !wholeSelected()) {
+            Rect a = span.cellBox(p, sel[0], 0), b = span.cellBox(p, sel[2], 0);
+            c.drawRect(0, ruler + a.top, bottom, ruler + b.bottom, barSel);
+        }
+        for (int r = 0; r < rows; r++) {
+            float y = ruler + (dragging == ROW && moving == r ? guide : rowBottom(p, r));
+            drawMark(c, bottom / 2f, y, false);
+        }
+    }
+
+    /** A handle on a ruler: an upright one on the top bar, a flat one on the left bar. */
+    private void drawMark(Canvas c, float x, float y, boolean upright) {
+        float a = Ui.dp(upright ? 2.5f : 6), b = Ui.dp(upright ? 6 : 2.5f), r = Ui.dp(1.5f);
+        c.drawRoundRect(x - a, y - b, x + a, y + b, r, r, tick);
+    }
+
+    private boolean wholeSelected() {
+        return sel[0] == 0 && sel[1] == 0 && sel[2] == span.rows() - 1 && sel[3] == span.columns() - 1 && (span.rows() > 1 || span.columns() > 1);
+    }
+
+    /** The bottom of row r, in table coordinates (with any page gap above it). */
+    private int rowBottom(Paint p, int r) {
+        // The row's own top with its page shift, plus its height.
+        return span.rowY(p, r) + Math.round(span.rowHeightsPt(p)[r] * span.pxPerPoint);
     }
 
     // ---------------------------------------------------------------- touch
 
-    private int resizing = -1, startR, startC;
+    private static final int NONE = 0, COLUMN = 1, ROW = 2, SELECT = 3, PICK_COLUMNS = 4, PICK_ROWS = 5, DRAW = 6;
+    private int dragging = NONE, moving = -1, startR, startC, pickFrom;
     private float guide, downX, downY;
-    private boolean dragged;
+    private boolean dragged, held;
+    private float[] stroke;
+    private final Runnable hold = () -> {
+        held = true;
+        if (dragging == SELECT && !dragged) {
+            int[] e = span.table.extent(startR, startC);
+            boolean inside = e[0] >= sel[0] && e[2] <= sel[2] && e[1] >= sel[1] && e[3] <= sel[3];
+            if (!inside) select(startR, startC);
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            TableEditor.this.host.cellMenu(startR, startC);
+        }
+    };
 
-    /** The line between columns under x, if any (1 .. columns - 1). */
-    private int borderAt(float x, float y) {
+    /** The ruler mark between columns (1 .. columns; columns is the table's right edge) under x, if any. */
+    private int columnMarkAt(float x) {
+        int slop = Ui.dp(12);
+        for (int i = span.columns(); i >= 1; i--) if (Math.abs(x - span.colX(i)) < slop) return i;
+        return -1;
+    }
+
+    /** The row whose bottom mark is under y, if any. */
+    private int rowMarkAt(Paint p, float y) {
+        int slop = Ui.dp(10);
+        for (int r = span.rows() - 1; r >= 0; r--) if (Math.abs(y - rowBottom(p, r)) < slop) return r;
+        return -1;
+    }
+
+    /** The line between two columns, inside the table, under x (1 .. columns - 1), if any. */
+    private int innerBorderAt(float x) {
         int slop = Ui.dp(12);
         for (int i = 1; i < span.columns(); i++) if (Math.abs(x - span.colX(i)) < slop) return i;
         return -1;
     }
 
+    private int rowAtY(Paint p, float y) {
+        for (int r = 0; r < span.rows(); r++) if (y < rowBottom(p, r)) return r;
+        return span.rows() - 1;
+    }
+
+    private int columnAtX(float x) {
+        for (int c = 0; c < span.columns(); c++) if (x < span.colX(c + 1)) return c;
+        return span.columns() - 1;
+    }
+
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
-        // The lines between columns can be dragged even over the cell being typed in.
-        return ev.getActionMasked() == MotionEvent.ACTION_DOWN && borderAt(ev.getX(), ev.getY()) > 0;
+        if (ev.getActionMasked() != MotionEvent.ACTION_DOWN) return false;
+        // The pencil, the rulers and the lines between columns work even over the cell being typed in.
+        float x = ev.getX() - ruler, y = ev.getY() - ruler;
+        return host.drawing() || x < 0 || y < 0 || innerBorderAt(x) > 0;
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         Paint p = editor.getPaint();
+        float x = ev.getX() - ruler, y = ev.getY() - ruler;
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-                downX = ev.getX();
-                downY = ev.getY();
+                downX = x;
+                downY = y;
                 dragged = false;
-                resizing = borderAt(downX, downY);
-                guide = downX;
-                int[] at = span.cellAt(p, downX, downY);
-                if (at == null) at = new int[] {0, 0};
-                startR = at[0];
-                startC = at[1];
+                held = false;
+                moving = -1;
+                if (x < 0 && y < 0) {
+                    dragging = NONE; // the corner: chosen on release
+                } else if (y < 0) {
+                    moving = columnMarkAt(x);
+                    dragging = moving > 0 ? COLUMN : PICK_COLUMNS;
+                    pickFrom = columnAtX(x);
+                } else if (x < 0) {
+                    moving = rowMarkAt(p, y);
+                    dragging = moving >= 0 ? ROW : PICK_ROWS;
+                    pickFrom = rowAtY(p, y);
+                } else if (host.drawing()) {
+                    dragging = DRAW;
+                    stroke = new float[] {x, y, x, y};
+                } else {
+                    moving = innerBorderAt(x);
+                    dragging = moving > 0 ? COLUMN : SELECT;
+                    int[] at = span.cellAt(p, x, y);
+                    if (at == null) at = new int[] {rowAtY(p, y), columnAtX(x)};
+                    startR = at[0];
+                    startC = at[1];
+                    if (dragging == SELECT) postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout());
+                }
+                guide = dragging == ROW ? y : x;
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
-                if (Math.hypot(ev.getX() - downX, ev.getY() - downY) > Ui.dp(8)) dragged = true;
-                if (resizing > 0) {
-                    guide = limit(resizing, ev.getX());
-                    invalidate();
-                } else if (dragged) {
-                    int[] at = span.cellAt(p, Math.max(0, Math.min(getWidth() - 1, ev.getX())), Math.max(0, Math.min(getHeight() - 1, ev.getY())));
-                    if (at != null) selectRange(startR, startC, at[0], at[1]);
+                if (Math.hypot(x - downX, y - downY) > Ui.dp(8)) {
+                    dragged = true;
+                    removeCallbacks(hold);
+                }
+                if (held) return true;
+                switch (dragging) {
+                    case COLUMN:
+                        guide = limitColumn(moving, x);
+                        invalidate();
+                        break;
+                    case ROW:
+                        guide = Math.max(span.rowY(p, moving) + Ui.dp(8), y);
+                        invalidate();
+                        break;
+                    case PICK_COLUMNS:
+                        if (dragged) selectRange(0, pickFrom, span.rows() - 1, columnAtX(Math.max(0, x)));
+                        break;
+                    case PICK_ROWS:
+                        if (dragged) selectRange(pickFrom, 0, rowAtY(p, Math.max(0, y)), span.columns() - 1);
+                        break;
+                    case DRAW:
+                        stroke[2] = x;
+                        stroke[3] = y;
+                        invalidate();
+                        break;
+                    case SELECT:
+                        if (dragged) {
+                            int[] at = span.cellAt(p, Math.max(span.colX(0), Math.min(span.colX(span.columns()) - 1, x)),
+                                    Math.max(0, Math.min(span.drawnHeight() - 1, y)));
+                            if (at != null) selectRange(startR, startC, at[0], at[1]);
+                        }
+                        break;
+                    default:
                 }
                 return true;
             }
             case MotionEvent.ACTION_UP: {
-                if (resizing > 0) {
-                    int i = resizing;
-                    resizing = -1;
-                    if (dragged) resize(i, limit(i, ev.getX()));
-                    else invalidate();
-                } else if (!dragged) {
-                    select(startR, startC);
+                removeCallbacks(hold);
+                int was = dragging;
+                dragging = NONE;
+                if (held) {
+                    invalidate();
+                    return true;
+                }
+                switch (was) {
+                    case COLUMN:
+                        if (dragged) resizeColumn(moving, limitColumn(moving, x));
+                        else invalidate();
+                        break;
+                    case ROW:
+                        if (dragged) resizeRow(moving, Math.max(span.rowY(p, moving) + Ui.dp(8), y));
+                        else invalidate();
+                        break;
+                    case PICK_COLUMNS:
+                        if (!dragged) selectRange(0, pickFrom, span.rows() - 1, pickFrom);
+                        break;
+                    case PICK_ROWS:
+                        if (!dragged) selectRange(pickFrom, 0, pickFrom, span.columns() - 1);
+                        break;
+                    case DRAW:
+                        drawLine(p, stroke);
+                        stroke = null;
+                        invalidate();
+                        break;
+                    case SELECT:
+                        if (!dragged) select(startR, startC);
+                        break;
+                    default:
+                        if (x < 0 && y < 0) selectRange(0, 0, span.rows() - 1, span.columns() - 1);
                 }
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
-                resizing = -1;
+                removeCallbacks(hold);
+                dragging = NONE;
+                stroke = null;
                 invalidate();
                 return true;
             default:
@@ -352,23 +538,88 @@ final class TableEditor extends FrameLayout {
         }
     }
 
-    /** Keeps both columns beside a dragged line at least 5% of the table wide. */
-    private float limit(int i, float x) {
+    /** Keeps both columns beside a dragged mark at least 5% of the line wide; the right edge stays on the line. */
+    private float limitColumn(int i, float x) {
         float least = span.width * 0.05f;
+        if (i >= span.columns()) return Math.max(span.colX(i - 1) + least, Math.min(span.width, x));
         return Math.max(span.colX(i - 1) + least, Math.min(span.colX(i + 1) - least, x));
     }
 
-    private void resize(int i, float x) {
-        float[] widths = span.cols.clone();
-        float at = x / span.width, left = 0;
-        for (int k = 0; k < i - 1; k++) left += widths[k];
-        float pair = widths[i - 1] + widths[i];
-        widths[i - 1] = at - left;
-        widths[i] = pair - widths[i - 1];
-        RichText.TableSpan now = span, next = now.with(now.table.withColumns(widths));
+    /** Moves the line before column i to x; the right edge (i == columns) changes the table's width. */
+    private void resizeColumn(int i, float x) {
+        Paint p = editor.getPaint();
+        Table t = span.table;
+        float[] widths = span.drawnColumns(p);
+        if (t.autofit == Table.CONTENTS) t = t.withAutofit(Table.FIXED).withLayout(Math.round(100f * span.tableWidth() / span.width), t.tableAlign);
+        int n = span.columns();
+        float left = span.colX(0), tw = span.tableWidth();
+        if (i >= n) {
+            // Wider or narrower table: the last column takes up the change.
+            float newW = x - left, old = tw;
+            float[] px = new float[n];
+            for (int k = 0; k < n; k++) px[k] = widths[k] * old;
+            px[n - 1] = Math.max(1, px[n - 1] + newW - old);
+            for (int k = 0; k < n; k++) widths[k] = px[k] / newW;
+            int pct = Math.round(100f * newW / span.width);
+            t = t.withAutofit(Table.FIXED).withLayout(pct, pct >= 100 ? 0 : t.tableAlign == 1 ? 1 : t.tableAlign).withColumns(widths);
+        } else {
+            float at = (x - left) / tw, before = 0;
+            for (int k = 0; k < i - 1; k++) before += widths[k];
+            float pair = widths[i - 1] + widths[i];
+            widths[i - 1] = at - before;
+            widths[i] = pair - widths[i - 1];
+            t = t.withColumns(widths);
+        }
+        apply(t);
+    }
+
+    /** Makes row r reach down to y: at least that tall, or exactly that tall if it was set exactly. */
+    private void resizeRow(int r, float y) {
+        Paint p = editor.getPaint();
+        float pt = (y - span.rowY(p, r)) / span.pxPerPoint;
+        Table t = span.table;
+        apply(t.withRowHeight(r, r, t.rowRule[r] == Table.EXACTLY ? Table.EXACTLY : Table.AT_LEAST, Math.round(pt)));
+    }
+
+    /**
+     * A stroke of the pencil: across a cell draws a line between rows, down a cell draws a line
+     * between columns, at the place the stroke passes.
+     */
+    private void drawLine(Paint p, float[] s) {
+        float dx = Math.abs(s[2] - s[0]), dy = Math.abs(s[3] - s[1]);
+        if (Math.max(dx, dy) < Ui.dp(16)) return;
+        float mx = (s[0] + s[2]) / 2, my = (s[1] + s[3]) / 2;
+        int[] at = span.cellAt(p, Math.max(span.colX(0), Math.min(span.colX(span.columns()) - 1, mx)), Math.max(0, Math.min(span.drawnHeight() - 1, my)));
+        if (at == null) return;
+        Table t = span.table;
+        if (dy > dx) {
+            // Down: the line between columns goes through x.
+            float share = (mx - span.colX(0)) / span.tableWidth();
+            if (t.autofit == Table.CONTENTS) {
+                t = t.withAutofit(Table.FIXED).withColumns(span.drawnColumns(p));
+            }
+            apply(t.splitColumnAt(at[0], at[1], share));
+        } else {
+            // Across: the line under the row the stroke is in (inside a merged cell, between its rows).
+            int[] e = t.extent(at[0], at[1]);
+            int r = e[2];
+            for (int k = e[0]; k < e[2]; k++) if (r == e[2] || Math.abs(my - rowBottom(p, k)) < Math.abs(my - rowBottom(p, r))) r = k;
+            apply(t.splitRowAt(r, at[1]));
+        }
+    }
+
+    private void apply(Table t) {
+        RichText.TableSpan now = span, next = now.with(t);
+        if (next.table.key().equals(now.table.key())) {
+            invalidate();
+            return;
+        }
         span = next;
         host.apply(now, next);
         place();
-        host.tableChanged();
+        int[] k = sel;
+        sel = new int[] {-1, -1, -1, -1};
+        int last = next.rows() - 1, right = next.columns() - 1;
+        selectRange(Math.min(k[0], last), Math.min(k[1], right), Math.min(k[2], last), Math.min(k[3], right));
     }
 }

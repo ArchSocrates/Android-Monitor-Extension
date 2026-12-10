@@ -374,6 +374,9 @@ public abstract class GlassActivity extends Activity {
 
     protected void refreshSheet() { render(0); }
 
+    /** Whether a sheet is open (for tests). */
+    boolean sheetOpen() { return !pages.isEmpty(); }
+
     private void render(int direction) {
         if (pages.isEmpty()) return;
         Page page = pages.get(pages.size() - 1);

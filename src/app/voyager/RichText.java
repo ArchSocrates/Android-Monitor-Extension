@@ -412,16 +412,18 @@ final class RichText {
     }
 
     /**
-     * A table drawn in the text, spanning the writing width. It keeps Word's formatting: text
-     * with its own fonts, sizes and colours in each cell, merged cells, shading, where text sits
-     * in each cell, the border colour and a bold header row. Like Word, a table that reaches the
-     * bottom of a page carries on at the top of the next one, a whole row at a time (see paginate).
+     * A table drawn in the text. It keeps Word's formatting: text with its own fonts, sizes and
+     * colours in each cell, merged cells, shading, borders cell by cell, where text sits in each
+     * cell, text direction and wrapping, row heights, header rows, the table's width, alignment,
+     * cell margins and AutoFit. Like Word, a table that reaches the bottom of a page carries on at
+     * the top of the next one, a whole row at a time, with its header rows repeated (see paginate).
      */
     static final class TableSpan extends ReplacementSpan {
         final Table table;
         /** Each cell's text without formatting. */
         final String[][] cells;
         final float[] cols;
+        /** The writing width: the line the table sits on. */
         final int width;
         final float pxPerPoint;
         private float laidSize = -1;
@@ -429,12 +431,15 @@ final class RichText {
         private StaticLayout[][] layouts;
         private int[] rowHeights, rowTops;
         private int total;
+        /** The table's own width, its left edge on the line, and the column widths it is drawn with. */
+        private int tableW, ox;
+        private float[] eff;
         /** Space added above each row to move it onto a later page; set by the page layout. */
         private int[] shift;
         /** The page layout that set shift, where the line started, and how far the whole table moved down. */
         private Object pagedBy;
         private int pagedTop, pushed;
-        /** Where the header row is drawn again, at the top of each page the table carries on to. */
+        /** Where the header rows are drawn again, at the top of each page the table carries on to. */
         private int[] repeats = new int[0];
         TableSpan(String[][] cells, float[] cols, int width, float pxPerPoint) {
             this(new Table(cells, cols), width, pxPerPoint);
@@ -445,34 +450,54 @@ final class RichText {
             this.cols = table.cols;
             this.width = Math.max(1, width);
             this.pxPerPoint = pxPerPoint;
+            this.eff = table.cols;
+            this.tableW = Math.max(1, Math.round(this.width * table.widthPct / 100f));
+            this.ox = table.tableAlign == 1 ? (this.width - tableW) / 2 : table.tableAlign == 2 ? this.width - tableW : 0;
         }
         int rows() { return table.rows(); }
         int columns() { return table.columns(); }
-        int pad() { return Math.max(2, Math.round(5 * pxPerPoint)); }
+        /** Cell margins in pixels: left and right, top and bottom. */
+        int padX() { return Math.max(1, Math.round(table.padH * pxPerPoint)); }
+        int padY() { return Math.max(0, Math.round(table.padV * pxPerPoint)); }
+        int pad() { return padX(); }
         float line() { return Math.max(1f, 0.75f * pxPerPoint); }
-        /** Where column c starts, from the table's left edge (c == columns() is the right edge). */
+        /** Where column c starts, from the line's left edge (c == columns() is the table's right edge). */
         int colX(int c) {
             float f = 0;
-            for (int i = 0; i < c; i++) f += cols[i];
-            return Math.round(f * width);
+            for (int i = 0; i < c && i < eff.length; i++) f += eff[i];
+            return ox + Math.round(f * tableW);
         }
-        private int moved(int r) { return shift == null || r >= shift.length ? 0 : shift[r]; }
+        /** The table's own width on the line. */
+        int tableWidth() { return tableW; }
+        private int moved(int r) { return shift == null || r >= shift.length || r < 0 ? 0 : shift[r]; }
         /** Where row r starts on the page, from the table's top, page gaps included. */
         int rowY(Paint p, int r) {
             layout(p);
             return r >= rows() ? rowTops[r] + moved(r - 1) : rowTops[r] + moved(r);
         }
+        /** Row heights in points, as drawn. */
+        float[] rowHeightsPt(Paint p) {
+            layout(p);
+            float[] out = new float[rows()];
+            for (int r = 0; r < out.length; r++) out[r] = rowHeights[r] / pxPerPoint;
+            return out;
+        }
+        /** Column widths as drawn, as shares of the table's width (they differ from the table's own with AutoFit to contents). */
+        float[] drawnColumns(Paint p) {
+            layout(p);
+            return eff.clone();
+        }
         private int rowBottom(int r) { return rowTops[r + 1] + moved(r); }
-        /** The box of a cell's whole area, from the table's top-left corner (across a page gap if it is split). */
+        /** The box of a cell's whole area, from the line's left and the table's top (across a page gap if it is split). */
         android.graphics.Rect cellBox(Paint p, int r, int c) {
             layout(p);
             int[] e = table.extent(r, c);
             return new android.graphics.Rect(colX(e[1]), rowTops[e[0]] + moved(e[0]), colX(e[3] + 1), rowBottom(e[2]));
         }
-        /** The cell under a point measured from the table's top-left corner, or null outside it. */
+        /** The cell under a point measured from the line's left and the table's top, or null outside it. */
         int[] cellAt(Paint p, float x, float y) {
             layout(p);
-            if (x < 0 || y < 0 || x > width || y > drawnHeight()) return null;
+            if (x < colX(0) || y < 0 || x > colX(columns()) || y > drawnHeight()) return null;
             int r = rows() - 1, c = columns() - 1;
             for (int i = 0; i < rows(); i++) if (y < rowBottom(i)) { r = i; break; }
             for (int i = 0; i < columns(); i++) if (x < colX(i + 1)) { c = i; break; }
@@ -497,30 +522,79 @@ final class RichText {
             tp.setColor(0xFF1F1F1F);
             return tp;
         }
+        private StaticLayout build(CharSequence text, TextPaint tp, int w, int position) {
+            return StaticLayout.Builder.obtain(text, 0, text.length(), tp, Math.max(1, w))
+                    .setAlignment(alignment(position))
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .setIncludePad(false).setLineSpacing(0, 1.15f).build();
+        }
         private void layout(Paint p) {
             if (layouts != null && laidSize == p.getTextSize() && laidFace == p.getTypeface()) return;
             laidSize = p.getTextSize();
             laidFace = p.getTypeface();
             TextPaint plain = paint(p, false), bold = paint(p, true);
-            int n = rows(), w = columns();
+            int n = rows(), w = columns(), px = padX(), py = padY();
             int[] before = rowHeights;
+            float[] beforeEff = eff;
+            // AutoFit to contents: each column as wide as its widest line, the table no wider than the line.
+            eff = table.cols;
+            tableW = Math.max(1, Math.round(width * table.widthPct / 100f));
+            if (table.autofit == Table.CONTENTS && w > 0) {
+                float[] natural = new float[w];
+                for (int r = 0; r < n; r++) {
+                    for (int c = 0; c < w; c++) {
+                        if (!table.anchor(r, c) || table.extent(r, c)[3] != c || table.dir[r][c] != Table.HORIZONTAL) continue;
+                        float d = Layout.getDesiredWidth(table.rich(r, c), table.boldAt(r, c) ? bold : plain);
+                        natural[c] = Math.max(natural[c], d + 2 * px + 2);
+                    }
+                }
+                float sum = 0, least = 0.4f * 72 * pxPerPoint;
+                for (int c = 0; c < w; c++) {
+                    natural[c] = Math.max(natural[c], least);
+                    sum += natural[c];
+                }
+                tableW = Math.max(1, Math.round(Math.min(sum, width)));
+                eff = new float[w];
+                for (int c = 0; c < w; c++) eff[c] = natural[c] / sum;
+            }
+            ox = table.tableAlign == 1 ? (width - tableW) / 2 : table.tableAlign == 2 ? width - tableW : 0;
             layouts = new StaticLayout[n][w];
             rowHeights = new int[n];
-            int least = Math.round(laidSize * 1.15f) + 2 * pad();
-            Arrays.fill(rowHeights, least);
+            int least = Math.round(laidSize * 1.15f) + 2 * py;
             // Rows first take the height of their single-row cells ...
+            int[] need = new int[n];
             for (int r = 0; r < n; r++) {
+                need[r] = least;
                 for (int c = 0; c < w; c++) {
                     if (!table.anchor(r, c)) continue;
                     int[] e = table.extent(r, c);
-                    int cw = Math.max(1, colX(e[3] + 1) - colX(e[1]) - 2 * pad());
+                    int cw = Math.max(1, colX(e[3] + 1) - colX(e[1]) - 2 * px);
                     CharSequence text = table.rich(r, c);
-                    layouts[r][c] = StaticLayout.Builder.obtain(text, 0, text.length(), table.header && r == 0 ? bold : plain, cw)
-                            .setAlignment(alignment(table.align[r][c]))
-                            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-                            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-                            .setIncludePad(false).setLineSpacing(0, 1.15f).build();
-                    if (e[0] == e[2]) rowHeights[r] = Math.max(rowHeights[r], layouts[r][c].getHeight() + 2 * pad());
+                    TextPaint tp = table.boldAt(r, c) ? bold : plain;
+                    int d = table.dir[r][c];
+                    StaticLayout l;
+                    int h;
+                    if (d != Table.HORIZONTAL) {
+                        // Turned text: a line as long as the text, standing in the cell.
+                        int len = (int) Math.ceil(Layout.getDesiredWidth(text, tp)) + 1;
+                        l = build(text, tp, len, table.align[r][c]);
+                        h = len + 2 * py;
+                    } else {
+                        int lw = table.nowrap[r][c] ? Math.max(cw, (int) Math.ceil(Layout.getDesiredWidth(text, tp)) + 1) : cw;
+                        l = build(text, tp, lw, table.align[r][c]);
+                        h = l.getHeight() + 2 * py;
+                    }
+                    layouts[r][c] = l;
+                    if (e[0] == e[2]) need[r] = Math.max(need[r], h);
+                }
+            }
+            for (int r = 0; r < n; r++) {
+                float set = table.rowPt[r] * pxPerPoint;
+                switch (table.rowRule[r]) {
+                    case Table.EXACTLY: rowHeights[r] = Math.max(1, Math.round(set)); break;
+                    case Table.AT_LEAST: rowHeights[r] = Math.max(need[r], Math.round(set)); break;
+                    default: rowHeights[r] = need[r];
                 }
             }
             // ... then a merged cell that still needs room makes its last row taller.
@@ -528,18 +602,18 @@ final class RichText {
                 for (int c = 0; c < w; c++) {
                     if (layouts[r][c] == null) continue;
                     int[] e = table.extent(r, c);
-                    if (e[0] == e[2]) continue;
+                    if (e[0] == e[2] || table.rowRule[e[2]] == Table.EXACTLY) continue;
                     int have = 0;
                     for (int i = e[0]; i <= e[2]; i++) have += rowHeights[i];
-                    int need = layouts[r][c].getHeight() + 2 * pad();
-                    if (need > have) rowHeights[e[2]] += need - have;
+                    int want = table.dir[r][c] != Table.HORIZONTAL ? layouts[r][c].getWidth() + 2 * py : layouts[r][c].getHeight() + 2 * py;
+                    if (want > have) rowHeights[e[2]] += want - have;
                 }
             }
             rowTops = new int[n + 1];
             for (int r = 0; r < n; r++) rowTops[r + 1] = rowTops[r] + rowHeights[r];
             total = rowTops[n];
             // The page split holds as long as the rows keep their heights.
-            if (!Arrays.equals(before, rowHeights)) {
+            if (!Arrays.equals(before, rowHeights) || !Arrays.equals(beforeEff, eff)) {
                 shift = null;
                 pagedBy = null;
             }
@@ -554,10 +628,10 @@ final class RichText {
 
         /**
          * Splits the table between rows where pages end, like Word: a row that would cross the
-         * bottom of the writing area starts at the top of the next page instead. If even the
-         * first row doesn't fit, the whole table starts on the next page. Positions are those of
-         * RichText.PageSpan. Returns how far the table's top moves down and the space the page
-         * gaps add below it.
+         * bottom of the writing area starts at the top of the next page instead, below the header
+         * rows drawn again. If even the first row doesn't fit, the whole table starts on the next
+         * page. Positions are those of RichText.PageSpan. Returns how far the table's top moves
+         * down and the space the page gaps add below it.
          */
         int[] paginate(Object by, int top, int stride, int content) {
             int n = rows();
@@ -566,17 +640,16 @@ final class RichText {
             int k = top / stride, off = top - k * stride;
             if (n > 0 && off > 0 && off + rowHeights[0] > content) pushed = (k + 1) * stride - top;
             int y = top + pushed;
-            // Like Word, a header row repeats on every page the table carries on to (if it isn't merged downwards).
-            boolean repeat = table.header && n > 1 && rowHeights[0] < content / 2;
-            for (int c = 0; c < columns() && repeat; c++) if (table.extent(0, c)[2] > 0) repeat = false;
+            int head = Math.min(table.headerRows, n);
+            boolean repeat = head > 0 && head < n && rowTops[head] < content / 2 && !table.mergedDown(0, head);
             ArrayList<Integer> again = new ArrayList<>();
             for (int r = 0; r < n; r++) {
                 int page = y / stride, at = y - page * stride;
                 if (r > 0 && at > 0 && at + rowHeights[r] > content) {
                     y = (page + 1) * stride;
-                    if (repeat && r > 1) {
+                    if (repeat && r >= head) {
                         again.add(y - (top + pushed));
-                        y += rowHeights[0];
+                        y += rowTops[head];
                     }
                 }
                 shift[r] = y - (top + pushed + rowTops[r]);
@@ -598,97 +671,154 @@ final class RichText {
             if (fm != null) fm.ascent = fm.top = -total;
             return width;
         }
+
         @Override
         public void draw(Canvas c, CharSequence t, int s, int e, float x, int top, int y, int bottom, Paint p) {
             layout(p);
             float y0 = y - total;
-            Paint fill = new Paint();
-            Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
-            border.setColor(table.border);
-            border.setStyle(Paint.Style.STROKE);
-            border.setStrokeWidth(line());
-            float half = line() / 2;
-            int bottomEdge = drawnHeight();
             for (int r = 0; r < rows(); r++) {
                 for (int col = 0; col < columns(); col++) {
-                    StaticLayout l = layouts[r][col];
-                    if (l == null) continue;
-                    int[] ex = table.extent(r, col);
-                    int left = colX(ex[1]), right = colX(ex[3] + 1);
-                    // A merged cell split by a page end is drawn as one box on each page.
-                    for (int a = ex[0]; a <= ex[2]; ) {
-                        int b = a;
-                        while (b < ex[2] && moved(b + 1) == moved(a)) b++;
-                        float bt = rowTops[a] + moved(a), bb = rowBottom(b);
-                        int shade = table.fill[r][col];
-                        if (shade != 0) {
-                            fill.setColor(shade);
-                            c.drawRect(x + left, y0 + bt, x + right, y0 + bb, fill);
+                    if (layouts[r][col] != null) drawArea(c, x, y0, r, col, true, 0);
+                }
+            }
+            // The header rows again at the top of each later page.
+            if (shift != null) {
+                for (int at : repeats) {
+                    for (int r = 0; r < Math.min(table.headerRows, rows()); r++) {
+                        for (int col = 0; col < columns(); col++) {
+                            if (layouts[r][col] != null) drawArea(c, x, y0, r, col, false, at);
                         }
-                        c.drawRect(x + left + (left == 0 ? half : 0), y0 + bt + (bt == 0 ? half : 0),
-                                x + right - (right >= width ? half : 0), y0 + bb - (bb >= bottomEdge ? half : 0), border);
-                        a = b + 1;
-                    }
-                    int boxTop = rowTops[ex[0]], boxH = rowTops[ex[2] + 1] - boxTop;
-                    int free = boxH - 2 * pad() - l.getHeight();
-                    int v = table.align[r][col] / 3;
-                    float dy = Math.max(0, v == 1 ? free / 2f : v == 2 ? free : 0);
-                    float textTop = boxTop + pad() + dy;
-                    if (moved(ex[2]) == moved(ex[0])) {
-                        c.save();
-                        c.translate(x + left + pad(), y0 + textTop + moved(ex[0]));
-                        l.draw(c);
-                        c.restore();
-                        continue;
-                    }
-                    // Lines of a split cell follow the row they fall in onto the next page; a line
-                    // that would cross the end of a page starts the next page instead, and the
-                    // lines after it move down with it.
-                    float extra = 0, areaEnd = rowTops[ex[2] + 1];
-                    for (int i = 0; i < l.getLineCount(); i++) {
-                        float ly = textTop + l.getLineTop(i) + extra, lh = l.getLineBottom(i) - l.getLineTop(i);
-                        int rr = ex[0];
-                        while (rr < ex[2] && ly >= rowTops[rr + 1]) rr++;
-                        int last = rr;
-                        while (last < ex[2] && moved(last + 1) == moved(rr)) last++;
-                        if (last < ex[2] && ly + lh > rowTops[last + 1]) {
-                            extra += rowTops[last + 1] + pad() - ly;
-                            ly = rowTops[last + 1] + pad();
-                            rr = last + 1;
-                        }
-                        if (ly + lh > areaEnd + 1) break; // no room left in the cell
-                        float dyLine = moved(rr);
-                        c.save();
-                        c.clipRect(x + left, y0 + ly + dyLine, x + right, y0 + ly + lh + dyLine);
-                        c.translate(x + left + pad(), y0 + textTop + extra + dyLine);
-                        l.draw(c);
-                        c.restore();
                     }
                 }
             }
-            // The header row again at the top of each later page.
-            if (shift != null) {
-                for (int at : repeats) {
-                    float top0 = y0 + at;
-                    for (int col = 0; col < columns(); col++) {
-                        StaticLayout l = layouts[0][col];
-                        if (l == null) continue;
-                        int[] ex = table.extent(0, col);
-                        int left = colX(ex[1]), right = colX(ex[3] + 1);
-                        int shade = table.fill[0][col];
-                        if (shade != 0) {
-                            fill.setColor(shade);
-                            c.drawRect(x + left, top0, x + right, top0 + rowHeights[0], fill);
-                        }
-                        c.drawRect(x + left + (left == 0 ? half : 0), top0 + half, x + right - (right >= width ? half : 0), top0 + rowHeights[0], border);
-                        int free = rowHeights[0] - 2 * pad() - l.getHeight();
-                        int v = table.align[0][col] / 3;
-                        float dy = Math.max(0, v == 1 ? free / 2f : v == 2 ? free : 0);
-                        c.save();
-                        c.translate(x + left + pad(), top0 + pad() + dy);
-                        l.draw(c);
-                        c.restore();
+        }
+
+        /**
+         * Draws one cell's area: shading, text, then borders. When paged, each run of rows on one
+         * page is a box of its own; otherwise the area is drawn whole, `offset` below the table's top.
+         */
+        private void drawArea(Canvas c, float x, float y0, int r, int col, boolean paged, int offset) {
+            StaticLayout l = layouts[r][col];
+            int[] ex = table.extent(r, col);
+            int left = colX(ex[1]), right = colX(ex[3] + 1);
+            ArrayList<float[]> pieces = new ArrayList<>();
+            for (int a = ex[0]; a <= ex[2]; ) {
+                int b = a;
+                if (paged) while (b < ex[2] && moved(b + 1) == moved(a)) b++;
+                else b = ex[2];
+                pieces.add(paged ? new float[] {rowTops[a] + moved(a), rowBottom(b), a, b} : new float[] {offset + rowTops[a], offset + rowTops[b + 1], a, b});
+                a = b + 1;
+            }
+            int shade = table.fill[r][col];
+            Paint fill = new Paint();
+            for (float[] piece : pieces) {
+                if (shade != 0) {
+                    fill.setColor(shade);
+                    c.drawRect(x + left, y0 + piece[0], x + right, y0 + piece[1], fill);
+                }
+            }
+            drawText(c, x, y0, r, col, l, ex, left, right, paged, offset, pieces);
+            int[] sides = table.edges[r][col];
+            int n = rows();
+            for (float[] piece : pieces) {
+                int a = (int) piece[2], b = (int) piece[3];
+                boolean top = a == 0 || paged && moved(a) != moved(a - 1);
+                boolean bottom = b == n - 1 || (paged ? moved(b + 1) != moved(b) : b == table.headerRows - 1);
+                drawSides(c, x + left, y0 + piece[0], x + right, y0 + piece[1], sides, top, bottom, x + colX(0), x + colX(columns()));
+            }
+        }
+
+        private void drawText(Canvas c, float x, float y0, int r, int col, StaticLayout l, int[] ex, int left, int right,
+                boolean paged, int offset, ArrayList<float[]> pieces) {
+            int px = padX(), py = padY();
+            int boxTop = rowTops[ex[0]], boxH = rowTops[ex[2] + 1] - boxTop;
+            int d = table.dir[r][col], position = table.align[r][col];
+            if (d != Table.HORIZONTAL) {
+                // Turned text, clipped to each piece of the cell.
+                int innerW = right - left - 2 * px, free = innerW - l.getHeight();
+                int h = position % 3;
+                float across = h == 0 ? 0 : h == 1 ? free / 2f : free;
+                int v = position / 3, along = boxH - 2 * py - l.getWidth();
+                float down = Math.max(0, v == 0 ? 0 : v == 1 ? along / 2f : along);
+                for (float[] piece : pieces) {
+                    c.save();
+                    c.clipRect(x + left, y0 + piece[0], x + right, y0 + piece[1]);
+                    float baseTop = y0 + (paged ? boxTop + moved(ex[0]) : offset + boxTop);
+                    if (d == Table.DOWN) {
+                        c.translate(x + right - px - across, baseTop + py + down);
+                        c.rotate(90);
+                    } else {
+                        c.translate(x + left + px + across, baseTop + boxH - py - down);
+                        c.rotate(-90);
                     }
+                    l.draw(c);
+                    c.restore();
+                }
+                return;
+            }
+            int free = boxH - 2 * py - l.getHeight();
+            int v = position / 3;
+            float dy = Math.max(0, v == 1 ? free / 2f : v == 2 ? free : 0);
+            float textTop = boxTop + py + dy;
+            if (!paged || moved(ex[2]) == moved(ex[0])) {
+                float shiftNow = paged ? moved(ex[0]) : offset;
+                c.save();
+                c.clipRect(x + left, y0 + boxTop + shiftNow, x + right, y0 + boxTop + boxH + shiftNow);
+                c.translate(x + left + px, y0 + textTop + shiftNow);
+                l.draw(c);
+                c.restore();
+                return;
+            }
+            // Lines of a split cell follow the row they fall in onto the next page; a line that
+            // would cross the end of a page starts the next page instead, and the lines after it
+            // move down with it.
+            float extra = 0, areaEnd = rowTops[ex[2] + 1];
+            for (int i = 0; i < l.getLineCount(); i++) {
+                float ly = textTop + l.getLineTop(i) + extra, lh = l.getLineBottom(i) - l.getLineTop(i);
+                int rr = ex[0];
+                while (rr < ex[2] && ly >= rowTops[rr + 1]) rr++;
+                int last = rr;
+                while (last < ex[2] && moved(last + 1) == moved(rr)) last++;
+                if (last < ex[2] && ly + lh > rowTops[last + 1]) {
+                    extra += rowTops[last + 1] + py - ly;
+                    ly = rowTops[last + 1] + py;
+                    rr = last + 1;
+                }
+                if (ly + lh > areaEnd + 1) break; // no room left in the cell
+                float dyLine = moved(rr);
+                c.save();
+                c.clipRect(x + left, y0 + ly + dyLine, x + right, y0 + ly + lh + dyLine);
+                c.translate(x + left + px, y0 + textTop + extra + dyLine);
+                l.draw(c);
+                c.restore();
+            }
+        }
+
+        /**
+         * A cell's four borders, each in its own weight and colour. Lines between cells sit on the
+         * boundary (both cells draw the same line); lines at the table's edge, or where it breaks
+         * across a page, stay inside it.
+         */
+        private void drawSides(Canvas c, float l, float t, float r, float b, int[] sides, boolean outerTop, boolean outerBottom,
+                float leftEdge, float rightEdge) {
+            Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeCap(Paint.Cap.SQUARE);
+            boolean outerLeft = l <= leftEdge + 0.5f, outerRight = r >= rightEdge - 0.5f;
+            for (int side = 0; side < 4; side++) {
+                int v = sides[side];
+                if (v == 0) continue;
+                float w = Math.max(1f, Table.weight(v) / 8f * pxPerPoint);
+                pen.setStrokeWidth(w);
+                pen.setColor(Table.color(v));
+                float h = w / 2;
+                float ll = outerLeft ? l + h : l, rr = outerRight ? r - h : r;
+                float tt = outerTop ? t + h : t, bb = outerBottom ? b - h : b;
+                switch (side) {
+                    case Table.TOP: c.drawLine(ll, tt, rr, tt, pen); break;
+                    case Table.BOTTOM: c.drawLine(ll, bb, rr, bb, pen); break;
+                    case Table.LEFT: c.drawLine(ll, tt, ll, bb, pen); break;
+                    default: c.drawLine(rr, tt, rr, bb, pen); break;
                 }
             }
         }
@@ -1570,7 +1700,8 @@ final class RichText {
             String f = xml(FONT_NAMES[a[FONT]]);
             body.append("<w:rFonts w:ascii=\"").append(f).append("\" w:hAnsi=\"").append(f).append("\" w:cs=\"").append(f).append("\"/>");
         }
-        // A header row's bold is written as w:val="true", so reading it back can tell it from bold the text has itself.
+        // Bold from the table's look (header rows, total row, first or last column) is written as
+        // w:val="true", so reading it back can tell it from bold the text has itself.
         if (a[BOLD] != 0) body.append("<w:b/>");
         else if (bold) body.append("<w:b w:val=\"true\"/>");
         if (a[ITALIC] != 0) body.append("<w:i/>");
@@ -1589,44 +1720,99 @@ final class RichText {
         return j;
     }
 
+    /** One border line in Word's terms: weight in eighths of a point and colour, or none. */
+    private static void borderXml(StringBuilder b, String side, int edge) {
+        b.append("<w:").append(side);
+        // "none" rather than "nil": both mean no line in Word, and LibreOffice only honours "none".
+        if (edge == 0) b.append(" w:val=\"none\" w:sz=\"0\" w:space=\"0\" w:color=\"auto\"/>");
+        else b.append(" w:val=\"single\" w:sz=\"").append(Table.weight(edge)).append("\" w:space=\"0\" w:color=\"").append(hex(edge)).append("\"/>");
+    }
+
     private static void tableXml(StringBuilder b, TableSpan span, int contentTwips) {
         Table t = span.table;
-        String border = " w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"" + hex(t.border) + "\"/>";
-        b.append("<w:tbl><w:tblPr><w:tblW w:w=\"").append(contentTwips).append("\" w:type=\"dxa\"/><w:tblBorders>");
-        for (String side : new String[] {"top", "left", "bottom", "right", "insideH", "insideV"}) b.append("<w:").append(side).append(border);
-        b.append("</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>");
+        b.append("<w:tbl><w:tblPr>");
+        // Width: AutoFit to contents has none, AutoFit to window fills the line, otherwise a share of it.
+        int tableTwips = Math.round(contentTwips * t.widthPct / 100f);
+        if (t.autofit == Table.CONTENTS) b.append("<w:tblW w:w=\"0\" w:type=\"auto\"/>");
+        else if (t.autofit == Table.WINDOW) b.append("<w:tblW w:w=\"5000\" w:type=\"pct\"/>");
+        else if (t.widthPct >= 100) b.append("<w:tblW w:w=\"").append(contentTwips).append("\" w:type=\"dxa\"/>");
+        else b.append("<w:tblW w:w=\"").append(t.widthPct * 50).append("\" w:type=\"pct\"/>");
+        if (t.tableAlign != 0) b.append("<w:jc w:val=\"").append(t.tableAlign == 1 ? "center" : "right").append("\"/>");
+        b.append("<w:tblBorders>");
+        int plain = Table.edge(6, t.border);
+        for (String side : new String[] {"top", "left", "bottom", "right", "insideH", "insideV"}) borderXml(b, side, plain);
+        b.append("</w:tblBorders><w:tblLayout w:type=\"").append(t.autofit == Table.FIXED ? "fixed" : "autofit").append("\"/>");
+        int mh = Math.round(t.padH * 20), mv = Math.round(t.padV * 20);
+        b.append("<w:tblCellMar><w:top w:w=\"").append(mv).append("\" w:type=\"dxa\"/><w:left w:w=\"").append(mh)
+                .append("\" w:type=\"dxa\"/><w:bottom w:w=\"").append(mv).append("\" w:type=\"dxa\"/><w:right w:w=\"").append(mh)
+                .append("\" w:type=\"dxa\"/></w:tblCellMar>");
+        int look = (t.headerRows > 0 ? 0x20 : 0) | (t.totalRow ? 0x40 : 0) | (t.firstColumn ? 0x80 : 0) | (t.lastColumn ? 0x100 : 0)
+                | (t.bandedRows ? 0 : 0x200) | (t.bandedColumns ? 0 : 0x400);
+        b.append("<w:tblLook w:val=\"").append(String.format(Locale.ROOT, "%04X", look)).append("\" w:firstRow=\"").append(t.headerRows > 0 ? 1 : 0)
+                .append("\" w:lastRow=\"").append(t.totalRow ? 1 : 0).append("\" w:firstColumn=\"").append(t.firstColumn ? 1 : 0)
+                .append("\" w:lastColumn=\"").append(t.lastColumn ? 1 : 0).append("\" w:noHBand=\"").append(t.bandedRows ? 0 : 1)
+                .append("\" w:noVBand=\"").append(t.bandedColumns ? 0 : 1).append("\"/>");
+        b.append("</w:tblPr><w:tblGrid>");
         int[] w = new int[t.columns()];
         for (int c = 0; c < w.length; c++) {
-            w[c] = Math.max(1, Math.round(t.cols[c] * contentTwips));
+            w[c] = Math.max(1, Math.round(t.cols[c] * tableTwips));
             b.append("<w:gridCol w:w=\"").append(w[c]).append("\"/>");
         }
         b.append("</w:tblGrid>");
         String[] jc = {"left", "center", "right"}, va = {"top", "center", "bottom"};
         for (int r = 0; r < t.rows(); r++) {
             b.append("<w:tr>");
-            if (t.header && r == 0) b.append("<w:trPr><w:tblHeader/></w:trPr>");
+            boolean head = r < t.headerRows;
+            if (head || t.rowRule[r] != Table.AUTO) {
+                b.append("<w:trPr>");
+                if (t.rowRule[r] != Table.AUTO) {
+                    b.append("<w:trHeight w:val=\"").append(Math.round(t.rowPt[r] * 20)).append("\" w:hRule=\"")
+                            .append(t.rowRule[r] == Table.EXACTLY ? "exact" : "atLeast").append("\"/>");
+                }
+                if (head) b.append("<w:tblHeader/>");
+                b.append("</w:trPr>");
+            }
             for (int c = 0; c < t.columns(); ) {
                 // A merged area is written as one cell spanning its columns in its first row,
                 // and as cells that continue it ("vMerge") in the rows below.
                 int[] e = t.extent(r, c);
                 int span0 = e[3] - e[1] + 1, tw = 0;
                 for (int i = e[1]; i <= e[3]; i++) tw += w[i];
-                int a = t.align[e[0]][e[1]], f = t.fill[e[0]][e[1]];
+                int a = t.align[e[0]][e[1]], f = t.fill[e[0]][e[1]], d = t.dir[e[0]][e[1]];
+                int[] sides = t.edges[e[0]][e[1]];
                 b.append("<w:tc><w:tcPr><w:tcW w:w=\"").append(tw).append("\" w:type=\"dxa\"/>");
                 if (span0 > 1) b.append("<w:gridSpan w:val=\"").append(span0).append("\"/>");
                 if (e[0] != e[2]) b.append(r == e[0] ? "<w:vMerge w:val=\"restart\"/>" : "<w:vMerge/>");
+                b.append("<w:tcBorders>");
+                borderXml(b, "top", r == e[0] ? sides[Table.TOP] : 0);
+                borderXml(b, "left", sides[Table.LEFT]);
+                borderXml(b, "bottom", r == e[2] ? sides[Table.BOTTOM] : 0);
+                borderXml(b, "right", sides[Table.RIGHT]);
+                b.append("</w:tcBorders>");
                 if (f != 0) b.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"").append(hex(f)).append("\"/>");
+                if (t.nowrap[e[0]][e[1]]) b.append("<w:noWrap/>");
+                if (d != Table.HORIZONTAL) b.append("<w:textDirection w:val=\"").append(d == Table.DOWN ? "tbRl" : "btLr").append("\"/>");
                 if (a / 3 != 0) b.append("<w:vAlign w:val=\"").append(va[a / 3]).append("\"/>");
                 b.append("</w:tcPr>");
                 CharSequence raw = r == e[0] ? t.rich(r, e[1]) : "";
                 Spanned cell = raw instanceof Spanned ? (Spanned) raw : new SpannableStringBuilder(raw);
-                boolean bold = t.header && r == 0;
+                boolean bold = t.boldAt(e[0], e[1]);
+                String formula = r == e[0] ? t.formula[e[0]][e[1]] : null;
                 // One Word paragraph per line of the cell, each with its runs of formatting.
                 for (int ps = 0; ; ) {
                     int pe = nextNewline(cell, ps);
                     b.append("<w:p><w:pPr><w:spacing w:after=\"0\"/>");
                     if (a % 3 != 0) b.append("<w:jc w:val=\"").append(jc[a % 3]).append("\"/>");
                     b.append("</w:pPr>");
+                    if (formula != null) {
+                        // Word's formula field, with its result as the field's text.
+                        String fmt = t.format[e[0]][e[1]];
+                        String instr = " " + formula + (fmt == null || fmt.isEmpty() ? "" : " \\# \"" + fmt + "\"") + " ";
+                        b.append("<w:fldSimple w:instr=\"").append(xml(instr)).append("\">");
+                        for (int i = 0; i < cell.length(); ) i = run(b, cell, i, cell.length(), bold);
+                        b.append("</w:fldSimple></w:p>");
+                        break;
+                    }
                     for (int i = ps; i < pe; ) i = run(b, cell, i, pe, bold);
                     b.append("</w:p>");
                     if (pe >= cell.length()) break;
@@ -1716,9 +1902,14 @@ final class RichText {
         SpannableStringBuilder cell = null;
         WordCell wc = null;
         int cellT = 0;
-        boolean cellPara = false, inTcPr = false, inBorders = false, headerRow = false;
-        int tableBorder = 0;
+        boolean cellPara = false, inTcPr = false, inBorders = false, inTblPr = false, inCellMar = false, inTcBorders = false;
+        WordTable wt = null;
+        // Word's formula fields in cells: the instruction is collected between fldChar begin and separate.
+        StringBuilder instr = null;
+        boolean inInstr = false;
         int[] pageSize = {0, 0}, margins = {-1, -1, -1, -1};
+        // Tables with a width in twips: made a share of the writing width once the page is known.
+        ArrayList<Object[]> sized = new ArrayList<>();
         for (int ev = p.getEventType(); ev != XmlPullParser.END_DOCUMENT; ev = p.next()) {
             String tag = p.getName();
             if (ev == XmlPullParser.START_TAG) {
@@ -1745,19 +1936,73 @@ final class RichText {
                     if (table++ == 0) {
                         rows = new ArrayList<>();
                         grid = new ArrayList<>();
-                        tableBorder = 0;
-                        headerRow = false;
+                        wt = new WordTable();
                     }
                     continue;
                 }
                 if (table > 0) {
                     switch (tag) {
                         case "w:gridCol": if (table == 1) grid.add(parse(String.valueOf(p.getAttributeValue(null, "w:w")))); break;
-                        case "w:tr": if (table == 1) rows.add(new ArrayList<>()); break;
+                        case "w:tr":
+                            if (table == 1) {
+                                rows.add(new ArrayList<>());
+                                wt.heights.add(new float[] {Table.AUTO, 0});
+                                wt.header.add(false);
+                            }
+                            break;
                         case "w:tblHeader":
-                            if (table == 1 && rows.size() == 1 && !"0".equals(val) && !"false".equals(val)) headerRow = true;
+                            if (table == 1 && !rows.isEmpty() && on(val)) wt.header.set(rows.size() - 1, true);
+                            break;
+                        case "w:trHeight":
+                            if (table == 1 && !rows.isEmpty() && val != null) {
+                                String rule = p.getAttributeValue(null, "w:hRule");
+                                float[] h = wt.heights.get(rows.size() - 1);
+                                h[0] = "exact".equals(rule) ? Table.EXACTLY : "auto".equals(rule) ? Table.AUTO : Table.AT_LEAST;
+                                h[1] = parse(val) / 20f;
+                            }
+                            break;
+                        case "w:tblPr": if (table == 1) inTblPr = true; break;
+                        case "w:tblStyle": if (table == 1 && inTblPr) wt.styled = true; break;
+                        case "w:tblW":
+                            if (table == 1 && inTblPr) {
+                                wt.widthType = String.valueOf(p.getAttributeValue(null, "w:type"));
+                                String ww = String.valueOf(p.getAttributeValue(null, "w:w"));
+                                wt.width = ww.endsWith("%") ? Math.round(Float.parseFloat("0" + ww.replace("%", "").trim()) * 50) : parse(ww);
+                            }
+                            break;
+                        case "w:tblLayout": if (table == 1 && inTblPr) wt.layout = String.valueOf(p.getAttributeValue(null, "w:type")); break;
+                        case "w:tblCellMar": if (table == 1) inCellMar = true; break;
+                        case "w:tcMar": inCellMar = true; break;
+                        case "w:tblLook":
+                            if (table == 1 && inTblPr) {
+                                int v = val == null ? 0x04A0 : parseHex(val);
+                                wt.look = new boolean[] {
+                                        flag(p, "w:firstRow", (v & 0x20) != 0), flag(p, "w:lastRow", (v & 0x40) != 0),
+                                        flag(p, "w:firstColumn", (v & 0x80) != 0), flag(p, "w:lastColumn", (v & 0x100) != 0),
+                                        !flag(p, "w:noHBand", (v & 0x200) != 0), !flag(p, "w:noVBand", (v & 0x400) != 0)};
+                            }
                             break;
                         case "w:tblBorders": if (table == 1) inBorders = true; break;
+                        case "w:tcBorders": if (table == 1) inTcBorders = true; break;
+                        case "w:noWrap": if (table == 1 && inTcPr && wc != null && on(val)) wc.nowrap = true; break;
+                        case "w:textDirection":
+                            if (table == 1 && inTcPr && wc != null && val != null) {
+                                wc.dir = val.startsWith("tbRl") || val.equals("tbV") ? Table.DOWN : val.equals("btLr") ? Table.UP : Table.HORIZONTAL;
+                            }
+                            break;
+                        case "w:fldSimple":
+                            if (table == 1 && wc != null) wc.field(p.getAttributeValue(null, "w:instr"));
+                            break;
+                        case "w:fldChar": {
+                            String kind = p.getAttributeValue(null, "w:fldCharType");
+                            if ("begin".equals(kind)) instr = new StringBuilder();
+                            else if ("separate".equals(kind) || "end".equals(kind)) {
+                                if (instr != null && table == 1 && wc != null) wc.field(instr.toString());
+                                instr = null;
+                            }
+                            break;
+                        }
+                        case "w:instrText": inInstr = instr != null; break;
                         case "w:tc":
                             if (table == 1) {
                                 cell = new SpannableStringBuilder();
@@ -1789,7 +2034,7 @@ final class RichText {
                             }
                             break;
                         case "w:b":
-                            if (inRun) run[BOLD] = !on(val) ? 0 : "true".equals(val) && headerRow && rows.size() == 1 ? 2 : 1;
+                            if (inRun) run[BOLD] = !on(val) ? 0 : "true".equals(val) ? 2 : 1;
                             break;
                         case "w:i": if (inRun) run[ITALIC] = on(val) ? 1 : 0; break;
                         case "w:u": if (inRun) run[UNDERLINE] = val != null && !val.equals("none") ? 1 : 0; break;
@@ -1801,7 +2046,8 @@ final class RichText {
                             if (table == 1 && inTcPr && wc != null) wc.v = "center".equals(val) ? 1 : "bottom".equals(val) ? 2 : 0;
                             break;
                         case "w:jc":
-                            if (table == 1 && wc != null && wc.h < 0 && !inTcPr)
+                            if (table == 1 && inTblPr) wt.align = "center".equals(val) ? 1 : "right".equals(val) || "end".equals(val) ? 2 : 0;
+                            else if (table == 1 && wc != null && wc.h < 0 && !inTcPr)
                                 wc.h = "center".equals(val) ? 1 : "right".equals(val) || "end".equals(val) ? 2 : 0;
                             break;
                         case "w:p":
@@ -1814,10 +2060,20 @@ final class RichText {
                             break;
                         case "w:tab": if (cell != null) cell.append('\t'); break;
                         default:
-                            // The table's border colour: the first one its borders name.
-                            if (table == 1 && inBorders && tableBorder == 0) {
-                                int bc = cellColor(p.getAttributeValue(null, "w:color"));
-                                if (bc != 0 && !"nil".equals(val) && !"none".equals(val)) tableBorder = bc;
+                            if (table != 1) break;
+                            if (inCellMar) {
+                                // Cell margins: left and right, top and bottom (a cell's own margins are not kept).
+                                if (wt != null && !inTcPr) {
+                                    int m = parse(String.valueOf(p.getAttributeValue(null, "w:w")));
+                                    if (tag.equals("w:left") || tag.equals("w:start")) wt.padH = m / 20f;
+                                    if (tag.equals("w:top")) wt.padV = m / 20f;
+                                }
+                            } else if (inBorders || inTcBorders) {
+                                int side = wordSide(tag);
+                                if (side < 0) break;
+                                int edge = wordEdge(val, p.getAttributeValue(null, "w:sz"), p.getAttributeValue(null, "w:color"));
+                                if (inTcBorders && wc != null) wc.edges[side] = edge;
+                                else if (inBorders) wt.borders[side] = edge;
                             }
                             break;
                     }
@@ -1927,6 +2183,8 @@ final class RichText {
                         break;
                     default: break;
                 }
+            } else if (ev == XmlPullParser.TEXT && inInstr && instr != null) {
+                instr.append(p.getText());
             } else if (ev == XmlPullParser.TEXT && inText && fallback == 0 && drawing == 0) {
                 String text = p.getText().replace('\n', ' ');
                 if (table > 0) {
@@ -1974,8 +2232,11 @@ final class RichText {
                             if (table == 1 && cell != null && cell.length() > cellT) {
                                 for (int k = BOLD; k <= LAST; k++) {
                                     if (run[k] == 0 || k == SIZE && run[k] == BASE_PT) continue;
-                                    // The header row's own bold, not the text's.
-                                    if (k == BOLD && run[k] == 2) continue;
+                                    // Bold from the table's look, not the text's: kept aside in case the look has none.
+                                    if (k == BOLD && run[k] == 2) {
+                                        if (wc != null) wc.lookBold.add(new int[] {cellT, cell.length()});
+                                        continue;
+                                    }
                                     place(cell, inlineSpan(k, run[k]), cellT, cell.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                                 }
                             }
@@ -1992,9 +2253,16 @@ final class RichText {
                             }
                             break;
                         case "w:tcPr": if (table == 1) inTcPr = false; break;
+                        case "w:tblPr": if (table == 1) inTblPr = false; break;
+                        case "w:tblCellMar": case "w:tcMar": inCellMar = false; break;
                         case "w:tblBorders": if (table == 1) inBorders = false; break;
+                        case "w:tcBorders": if (table == 1) inTcBorders = false; break;
+                        case "w:instrText": inInstr = false; break;
                         case "w:tbl":
-                            if (--table == 0) addTable(out, paras, rows, grid, tableBorder, headerRow, count++ > 0);
+                            if (--table == 0) {
+                                TableSpan added = addTable(out, paras, rows, grid, wt, count++ > 0);
+                                if (added != null && "dxa".equals(wt.widthType) && wt.width > 0) sized.add(new Object[] {added, wt.width});
+                            }
                             break;
                         default: break;
                     }
@@ -2032,6 +2300,11 @@ final class RichText {
             if (q[3] > 0) out.setSpan(new IndentSpan(q[3], margin), q[1], q[2], Spanned.SPAN_INCLUSIVE_INCLUSIVE);
             if (q[5] != LEFT) out.setSpan(new AlignSpan(q[5]), q[1], q[2], Spanned.SPAN_INCLUSIVE_INCLUSIVE);
         }
+        int contentTwips = pageSize[0] > 0 ? pageSize[0] - (margins[1] >= 0 ? margins[1] : 1440) - (margins[3] >= 0 ? margins[3] : 1440) : 9360;
+        for (Object[] z : sized) {
+            Table t = ((TableSpan) z[0]).table;
+            t.widthPct = Math.max(10, Math.min(100, Math.round(100f * (Integer) z[1] / Math.max(1, contentTwips))));
+        }
         if (page != null && pageSize[0] > 0 && pageSize[1] > 0) {
             page[0] = pageSize[0];
             page[1] = pageSize[1];
@@ -2052,7 +2325,77 @@ final class RichText {
     /** A Word table cell as read: its text and the formatting Write keeps. */
     private static final class WordCell {
         CharSequence text = "";
-        int span = 1, vMerge, fill, v, h = -1;
+        int span = 1, vMerge, fill, v, h = -1, dir;
+        boolean nowrap;
+        /** Top, right, bottom, left as Table edges; -1 where the cell names none. */
+        final int[] edges = {-1, -1, -1, -1};
+        String formula, format;
+        /** Bold that came from the table's look, kept in case the table read back has no such look. */
+        final ArrayList<int[]> lookBold = new ArrayList<>();
+
+        /** A field in the cell: a formula ("=SUM(ABOVE) \# "0.00"") is kept, other fields are not. */
+        void field(String instruction) {
+            if (instruction == null) return;
+            String f = instruction.trim();
+            if (!f.startsWith("=")) return;
+            int sw = f.indexOf("\\#");
+            if (sw >= 0) {
+                String rest = f.substring(sw + 2).trim();
+                if (rest.startsWith("\"")) {
+                    int q = rest.indexOf('"', 1);
+                    format = q > 0 ? rest.substring(1, q) : rest.substring(1);
+                } else {
+                    format = rest.split("\\s+")[0];
+                }
+                f = f.substring(0, sw).trim();
+            }
+            int other = f.indexOf('\\');
+            if (other >= 0) f = f.substring(0, other).trim();
+            formula = f;
+        }
+    }
+
+    /** A Word table's own properties as read. */
+    private static final class WordTable {
+        String widthType = "", layout = "";
+        int width, align;
+        float padH = -1, padV = -1;
+        boolean styled;
+        /** Header row, total row, first column, last column, banded rows, banded columns; null if not given. */
+        boolean[] look;
+        /** Top, right, bottom, left, inside horizontal, inside vertical; -1 where not given. */
+        final int[] borders = {-1, -1, -1, -1, -1, -1};
+        final ArrayList<float[]> heights = new ArrayList<>();
+        final ArrayList<Boolean> header = new ArrayList<>();
+    }
+
+    private static int wordSide(String tag) {
+        switch (tag) {
+            case "w:top": return Table.TOP;
+            case "w:right": case "w:end": return Table.RIGHT;
+            case "w:bottom": return Table.BOTTOM;
+            case "w:left": case "w:start": return Table.LEFT;
+            case "w:insideH": return 4;
+            case "w:insideV": return 5;
+            default: return -1;
+        }
+    }
+
+    /** A Word border as a Table edge: weight in eighths of a point and colour, 0 for none. */
+    private static int wordEdge(String val, String sz, String color) {
+        if (val == null || val.equals("nil") || val.equals("none")) return 0;
+        int eighths = sz == null ? 4 : Math.max(1, parse(sz));
+        int c = cellColor(color);
+        return Table.edge(eighths, c == 0 ? Table.DEFAULT_BORDER : c);
+    }
+
+    private static boolean flag(XmlPullParser p, String name, boolean otherwise) {
+        String v = p.getAttributeValue(null, name);
+        return v == null ? otherwise : on(v);
+    }
+
+    private static int parseHex(String v) {
+        try { return Integer.parseInt(v.trim(), 16); } catch (NumberFormatException e) { return 0; }
     }
 
     /** A colour written as six hex digits, opaque; 0 for "auto" or anything else. */
@@ -2065,21 +2408,24 @@ final class RichText {
         }
     }
 
-    private static void addTable(SpannableStringBuilder out, ArrayList<int[]> paras, ArrayList<ArrayList<WordCell>> rows,
-            ArrayList<Integer> grid, int border, boolean header, boolean newline) {
+    private static TableSpan addTable(SpannableStringBuilder out, ArrayList<int[]> paras, ArrayList<ArrayList<WordCell>> rows,
+            ArrayList<Integer> grid, WordTable wt, boolean newline) {
         int cols = 0;
         for (ArrayList<WordCell> r : rows) {
             int w = 0;
             for (WordCell c : r) w += c.span;
             cols = Math.max(cols, w);
         }
-        if (rows.isEmpty() || cols == 0) return;
+        if (rows.isEmpty() || cols == 0) return null;
         int n = rows.size();
         CharSequence[][] cells = new CharSequence[n][cols];
         int[][] fill = new int[n][cols], align = new int[n][cols];
+        WordCell[][] from = new WordCell[n][cols];
         for (CharSequence[] row : cells) Arrays.fill(row, "");
         // Merged areas, grown downwards as cells that continue them ("vMerge") are met.
         ArrayList<int[]> areas = new ArrayList<>();
+        // Each area's cells as read: the first one, and the last one (for the bottom border).
+        java.util.IdentityHashMap<int[], WordCell[]> ends = new java.util.IdentityHashMap<>();
         for (int r = 0; r < n; r++) {
             int x = 0;
             for (WordCell wc : rows.get(r)) {
@@ -2090,18 +2436,22 @@ final class RichText {
                 }
                 if (above != null) {
                     above[2] = r;
+                    ends.get(above)[1] = wc;
                     for (int c = x; c <= Math.min(cols - 1, above[3]); c++) {
                         fill[r][c] = fill[above[0]][above[1]];
                         align[r][c] = align[above[0]][above[1]];
                     }
                 } else {
                     cells[r][x] = wc.text;
+                    from[r][x] = wc;
                     int position = wc.v * 3 + Math.max(0, wc.h);
                     for (int c = x; c <= last; c++) {
                         fill[r][c] = wc.fill;
                         align[r][c] = position;
                     }
-                    areas.add(new int[] {r, x, r, last});
+                    int[] area = {r, x, r, last};
+                    areas.add(area);
+                    ends.put(area, new WordCell[] {wc, wc});
                 }
                 x = last + 1;
                 if (x >= cols) break;
@@ -2115,12 +2465,80 @@ final class RichText {
             for (int g : grid) sum += Math.max(0, g);
             if (sum > 0) for (int c = 0; c < cols; c++) widths[c] = Math.max(0, grid.get(c)) / sum;
         }
-        Table t = new Table(cells, widths, fill, align, merges, border == 0 ? 0xFF1F1F1F : border, header);
+        int border = 0;
+        for (int e : wt.borders) if (border == 0 && e > 0) border = Table.color(e);
+        Table t = new Table(cells, widths, fill, align, merges, border == 0 ? Table.DEFAULT_BORDER : border, false);
+        // Header rows: the rows at the top marked to repeat on each page.
+        int head = 0;
+        while (head < n && head < wt.header.size() && wt.header.get(head)) head++;
+        t.headerRows = head;
+        for (int r = 0; r < n && r < wt.heights.size(); r++) {
+            t.rowRule[r] = Math.round(wt.heights.get(r)[0]);
+            t.rowPt[r] = wt.heights.get(r)[1];
+        }
+        boolean auto = "autofit".equals(wt.layout);
+        if (auto && "auto".equals(wt.widthType)) t.autofit = Table.CONTENTS;
+        else if (auto && "pct".equals(wt.widthType) && wt.width >= 5000) t.autofit = Table.WINDOW;
+        if ("pct".equals(wt.widthType) && wt.width > 0) t.widthPct = Math.max(10, Math.min(100, Math.round(wt.width / 50f)));
+        t.tableAlign = wt.align;
+        if (wt.padH >= 0) t.padH = wt.padH;
+        if (wt.padV >= 0) t.padV = wt.padV;
+        // Word's look options only mean something with a table style; tables without one are Write's own.
+        if (wt.look != null && !wt.styled) {
+            t.totalRow = wt.look[1];
+            t.firstColumn = wt.look[2];
+            t.lastColumn = wt.look[3];
+            t.bandedRows = wt.look[4];
+            t.bandedColumns = wt.look[5];
+        }
+        // Borders: the cell's own, else the table's (outside at the edges, inside between cells), else a plain line.
+        boolean anyBorders = false;
+        for (int e : wt.borders) if (e >= 0) anyBorders = true;
+        for (int[] area : areas) {
+            WordCell[] ab = ends.get(area);
+            int r = area[0], c = area[1];
+            int[] own = {ab[0].edges[Table.TOP], ab[0].edges[Table.RIGHT], ab[1].edges[Table.BOTTOM], ab[0].edges[Table.LEFT]};
+            int[] fromTable = {
+                    area[0] == 0 ? wt.borders[Table.TOP] : wt.borders[4],
+                    area[3] == cols - 1 ? wt.borders[Table.RIGHT] : wt.borders[5],
+                    area[2] == n - 1 ? wt.borders[Table.BOTTOM] : wt.borders[4],
+                    area[1] == 0 ? wt.borders[Table.LEFT] : wt.borders[5]};
+            for (int side = 0; side < 4; side++) {
+                int v = own[side] >= 0 ? own[side] : fromTable[side] >= 0 ? fromTable[side] : anyBorders ? 0 : Table.edge(4, t.border);
+                t.edges[r][c][side] = v;
+            }
+            WordCell wc = ab[0];
+            for (int rr = area[0]; rr <= area[2]; rr++) {
+                for (int cc = area[1]; cc <= area[3]; cc++) {
+                    t.dir[rr][cc] = wc.dir;
+                    t.nowrap[rr][cc] = wc.nowrap;
+                }
+            }
+            if (wc.formula != null) {
+                t.formula[r][c] = wc.formula;
+                t.format[r][c] = wc.format;
+            }
+        }
+        t.done();
+        // Bold that the file marked as the table's own, in cells this table doesn't make bold.
+        for (int r = 0; r < n; r++) {
+            for (int c = 0; c < cols; c++) {
+                WordCell wc = from[r][c];
+                if (wc == null || wc.lookBold.isEmpty() || t.boldAt(r, c) || t.formula[r][c] != null) continue;
+                SpannableStringBuilder e = new SpannableStringBuilder(t.text[r][c]);
+                for (int[] range : wc.lookBold) {
+                    if (range[1] <= e.length()) place(e, inlineSpan(BOLD, 1), range[0], range[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                t.text[r][c] = cellText(e);
+            }
+        }
         if (newline) out.append('\n');
         int at = out.length();
         out.append(OBJ);
-        out.setSpan(new TableSpan(t, Math.round(6.5f * 72 * pxPerPt), pxPerPt), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TableSpan span = new TableSpan(t, Math.round(6.5f * 72 * pxPerPt), pxPerPt);
+        out.setSpan(span, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         paras.add(new int[] {NORMAL, at, at + 1, 0, 0, LEFT});
+        return span;
     }
 
     private static HashMap<String, String> relationTargets(String rels) throws Exception {

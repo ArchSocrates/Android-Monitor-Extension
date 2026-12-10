@@ -35,7 +35,8 @@ import java.util.zip.ZipInputStream;
 
 /**
  * Word-like tables in Write: the table model (merging, rows and columns), saving and reading
- * the formatting in .docx, and editing a table on the page through the table toolbar.
+ * the formatting in .docx, and editing a table on the page: the rulers, the toolbar and the
+ * table tools that "Edit table" opens on the right.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
@@ -259,8 +260,12 @@ public class TableTest {
         a.insertTable(3, 3);
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
         TableEditor ed = a.tableEditor();
+        View root = a.getWindow().getDecorView();
         assertNotNull(ed);
-        assertNotNull("the table toolbar is showing", find(a.getWindow().getDecorView(), "Merge cells"));
+        // The toolbar stays; "Edit table" joins it, and the table tools stay hidden until it is tapped.
+        assertNotNull("Edit table is on the toolbar", find(root, "Edit table"));
+        assertNotNull("the main toolbar is still there", findByDescription(root, "Bold"));
+        assertNull("the tools are hidden", find(root, "Merge cells"));
 
         // Typing in a cell writes into the table on the page.
         ed.cell.setText("Item");
@@ -272,50 +277,87 @@ public class TableTest {
         assertEquals("Count", only(a).table.at(0, 1));
         assertEquals("Apples", only(a).table.at(1, 0));
 
-        // Formatting text in the cell being typed in, then in a whole selected row.
+        // The main toolbar formats text in the cell being typed in, then in a whole selected row.
         ed.cell.setSelection(0, 3);
-        HomeLayoutTest.tap(findByDescription(a.getWindow().getDecorView(), "Bold"));
+        HomeLayoutTest.tap(findByDescription(root, "Bold"));
         assertNotNull("bold in the cell", RichText.spanAt((Spanned) only(a).table.rich(1, 0), 1, RichText.BOLD));
         HomeLayoutTest.shot(a, "write-table-text");
         ed.selectRange(0, 0, 0, 2);
-        HomeLayoutTest.tap(findByDescription(a.getWindow().getDecorView(), "Italic"));
+        HomeLayoutTest.tap(findByDescription(root, "Italic"));
         assertNotNull(RichText.spanAt((Spanned) only(a).table.rich(0, 0), 0, RichText.ITALIC));
         assertNotNull(RichText.spanAt((Spanned) only(a).table.rich(0, 1), 0, RichText.ITALIC));
+        // Align buttons move the text across the cells.
+        HomeLayoutTest.tap(findByDescription(root, "Align right"));
+        assertEquals(2, only(a).table.align[0][1]);
         ed.select(0, 1);
+
+        // Edit table opens the tools on the right.
+        HomeLayoutTest.tap(find(root, "Edit table"));
+        assertTrue(a.tablePanel().isShown());
+        assertNotNull("the tools are showing", find(root, "Merge cells"));
 
         // Drag across two cells and merge them.
         ed.selectRange(2, 0, 2, 1);
-        HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Merge cells"));
+        HomeLayoutTest.tap(find(root, "Merge cells"));
         assertEquals(1, only(a).table.merges.size());
         assertArrayEquals(new int[] {2, 0, 2, 1}, only(a).table.merges.get(0));
-        assertNotNull("the merged cell can be split again", find(a.getWindow().getDecorView(), "Split cells"));
+        assertNotNull("the merged cell can be unmerged", find(root, "Unmerge"));
 
-        HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Row below"));
+        HomeLayoutTest.tap(find(root, "Row below"));
         assertEquals(4, only(a).table.rows());
-        HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Column right"));
+        HomeLayoutTest.tap(find(root, "Column right"));
         assertEquals(4, only(a).table.columns());
-        HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Delete column"));
+        HomeLayoutTest.tap(find(root, "Columns"));
         assertEquals(3, only(a).table.columns());
 
-        // Header row, a style, then the middle of the merged cell.
+        // Header rows, alignment and shading.
         ed.select(0, 0);
-        HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Header row"));
-        assertTrue(only(a).table.header);
-        HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Align"));
-        HomeLayoutTest.shot(a, "write-table-align");
-        View centre = findByDescription(a.getWindow().getDecorView(), "Centre");
+        HomeLayoutTest.tap(find(root, "Repeat header rows"));
+        assertEquals(1, only(a).table.headerRows);
+        View centre = findByDescription(root, "Centre");
         assertNotNull(centre);
         HomeLayoutTest.tap(centre);
         assertEquals(Table.MIDDLE_CENTER, only(a).table.align[0][0]);
-        HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Cell colour"));
-        HomeLayoutTest.tap((View) find(a.getWindow().getDecorView(), "Teal").getParent());
+        HomeLayoutTest.tap(find(root, "Shading…"));
+        HomeLayoutTest.tap((View) find(root, "Teal").getParent());
         assertEquals(0xFFBFE6E0, only(a).table.fill[0][0]);
-        HomeLayoutTest.shot(a, "write-table-editing");
+        HomeLayoutTest.shot(a, "write-table-panel");
 
-        // Done gives the toolbar back.
-        HomeLayoutTest.tap(find(a.getWindow().getDecorView(), "Done"));
+        // The rulers: drag the mark between the first two columns, then the bottom of the first row.
+        ed = a.tableEditor();
+        RichText.TableSpan span = only(a);
+        int R = ed.ruler;
+        float before = span.table.cols[0];
+        drag(ed, R + span.colX(1), R / 2f, R + span.colX(1) + 60, R / 2f);
+        assertTrue("the first column is wider", only(a).table.cols[0] > before + 0.02f);
+        span = only(a);
+        android.graphics.Rect first = span.cellBox(a.editor().getPaint(), 0, 0);
+        drag(ed, R / 2f, R + first.bottom, R / 2f, R + first.bottom + 50);
+        assertEquals("a dragged row keeps at least that height", Table.AT_LEAST, only(a).table.rowRule[0]);
+        assertTrue(only(a).table.rowPt[0] > first.height() / RichText.pxPerPt);
+        // A tap on the left ruler selects that row; the corner selects the whole table.
+        span = only(a);
+        android.graphics.Rect second = span.cellBox(a.editor().getPaint(), 1, 0);
+        drag(ed, R / 2f, R + second.centerY(), R / 2f, R + second.centerY());
+        assertArrayEquals(new int[] {1, 0, 1, 2}, ed.selection());
+        drag(ed, R / 2f, R / 2f, R / 2f, R / 2f);
+        assertArrayEquals(new int[] {0, 0, 3, 2}, ed.selection());
+        HomeLayoutTest.shot(a, "write-table-rulers");
+
+        // Draw lines: a stroke down a cell divides it in two.
+        ed.select(1, 1);
+        HomeLayoutTest.tap(find(root, "Draw lines"));
+        span = only(a);
+        android.graphics.Rect cell = span.cellBox(a.editor().getPaint(), 1, 1);
+        drag(ed, R + cell.centerX(), R + cell.top + 4, R + cell.centerX(), R + cell.bottom - 4);
+        assertEquals(4, only(a).table.columns());
+        HomeLayoutTest.tap(find(root, "Draw lines"));
+
+        // Done gives the plain toolbar back.
+        HomeLayoutTest.tap(find(root, "Done"));
         assertNull(a.tableEditor());
-        assertNull(find(a.getWindow().getDecorView(), "Merge cells"));
+        assertNull(find(root, "Merge cells"));
+        assertNull(find(root, "Edit table"));
 
         // The PDF draws what the page shows.
         DocPdf pdf = new DocPdf(a.editor().getText(), RichText.pxPerPt, a.pageSetup(), Fonts.get(a).variant(0, false, false));
@@ -332,6 +374,133 @@ public class TableTest {
         try (FileOutputStream out = new FileOutputStream("build/screenshots/write-table-pdf.png")) {
             page.compress(Bitmap.CompressFormat.PNG, 100, out);
         }
+    }
+
+    /** On a phone the rulers and the tools panel fit the screen. */
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    public void tableToolsFitAPhone() throws Exception {
+        WriteActivity a = Robolectric.buildActivity(WriteActivity.class).setup().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        a.editor().setText("Plan\n");
+        a.editor().setSelection(a.editor().length());
+        a.insertTable(4, 3);
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        View root = a.getWindow().getDecorView();
+        press(root, "Edit table");
+        View panel = a.tablePanel();
+        assertTrue(panel.isShown());
+        int[] at = new int[2];
+        panel.getLocationOnScreen(at);
+        assertTrue("the panel is inside the screen", at[0] >= 0 && at[0] + panel.getWidth() <= root.getWidth());
+        HomeLayoutTest.shot(a, "write-table-phone");
+        press(root, "Hide");
+        assertTrue(!panel.isShown() || panel.getAlpha() < 0.1f);
+    }
+
+    /** Each sheet the table tools open, and what the main ones do. */
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-hdpi")
+    public void everyTableToolWorks() throws Exception {
+        WriteActivity a = Robolectric.buildActivity(WriteActivity.class).setup().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        View root = a.getWindow().getDecorView();
+        // Convert text to table: lines split at commas.
+        a.editor().setText("Fruit, Count\nPears, 12\nApples, 3\nTotal, ");
+        a.editor().setSelection(0, a.editor().length());
+        HomeLayoutTest.tap(findByDescription(root, "Insert table"));
+        press(root, "Convert text to table");
+        press(root, "Commas");
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        Table t = only(a).table;
+        assertEquals(4, t.rows());
+        assertEquals(2, t.columns());
+        assertEquals("Pears", t.at(1, 0));
+        assertEquals("12", t.at(1, 1));
+        TableEditor ed = a.tableEditor();
+        assertNotNull(ed);
+        press(root, "Edit table");
+
+        // Formula in the last cell.
+        ed.select(3, 1);
+        press(root, "Formula…");
+        android.widget.EditText f = (android.widget.EditText) findByDescription(root, "Formula text");
+        assertEquals("=SUM(ABOVE)", f.getText().toString());
+        press(root, "Insert formula");
+        assertEquals("15", only(a).table.at(3, 1));
+        assertEquals("=SUM(ABOVE)", only(a).table.formula[3][1]);
+
+        // Sort by the numbers, keeping the header row and the total out of it.
+        press(root, "Options…");
+        press(root, "Total row");
+        press(root, "Header row");
+        a.onBackPressed();
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        assertTrue(only(a).table.totalRow);
+        assertEquals(1, only(a).table.headerRows);
+        ed.select(1, 1);
+        press(root, "Sort…");
+        press(root, "Sort");
+        assertEquals("Apples", only(a).table.at(1, 0));
+        assertEquals("Total", only(a).table.at(3, 0));
+
+        // Borders: no lines, then the outside only, thick.
+        ed.selectRange(0, 0, 3, 1);
+        press(root, "Borders…");
+        press(root, "No border");
+        assertEquals(0, only(a).table.edges[1][0][Table.RIGHT]);
+        press(root, "Borders…");
+        press(root, "Pen weight");
+        press(root, "2¼ pt");
+        press(root, "Outside borders");
+        assertEquals(18, Table.weight(only(a).table.edges[0][0][Table.TOP]));
+        assertEquals(0, only(a).table.edges[1][0][Table.RIGHT]);
+
+        // Properties: a narrower table in the middle of the line.
+        ed.select(0, 0);
+        press(root, "Properties…");
+        HomeLayoutTest.shot(a, "write-table-properties");
+        press(root, "Alignment");
+        press(root, "Centre");
+        assertEquals(1, only(a).table.tableAlign);
+        a.onBackPressed();
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+
+        // The other sheets open, and the long press menu.
+        for (String name : new String[] {"Cells…", "Split cells…", "AutoFit…", "Direction…", "Cell margins…", "Styles…", "Shading…", "Convert to text…"}) {
+            press(root, name);
+            assertTrue(name + " opens a sheet", a.sheetOpen());
+            a.onBackPressed();
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        }
+        press(root, "Split cells…");
+        press(root, "Split");
+        assertEquals("the cell became two side by side", 3, only(a).table.columns());
+        long now = android.os.SystemClock.uptimeMillis();
+        android.graphics.Rect box = only(a).cellBox(a.editor().getPaint(), 2, 2);
+        ed.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, ed.ruler + box.centerX(), ed.ruler + box.centerY(), 0));
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        ed.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now + 1000, android.view.MotionEvent.ACTION_UP, ed.ruler + box.centerX(), ed.ruler + box.centerY(), 0));
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        assertNotNull("a long press opens the cell menu", find(root, "Insert row above"));
+        HomeLayoutTest.shot(a, "write-table-menu");
+        press(root, "Insert row above");
+        assertEquals(5, only(a).table.rows());
+
+        // Convert the table back to text, cells split by tabs.
+        press(root, "Convert to text…");
+        press(root, "Tabs");
+        assertNull(a.tableEditor());
+        assertEquals(0, a.editor().getText().getSpans(0, a.editor().length(), RichText.TableSpan.class).length);
+        assertTrue(a.editor().getText().toString().contains("Apples\t3"));
+
+        // Insert table with an exact size.
+        HomeLayoutTest.tap(findByDescription(root, "Insert table"));
+        press(root, "Insert table…");
+        press(root, "Insert");
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        assertEquals(3, only(a).table.rows());
+        assertEquals(3, only(a).table.columns());
     }
 
     @Test
@@ -367,6 +536,26 @@ public class TableTest {
         int[] starts = new int[l.getLineCount()];
         for (int i = 0; i < starts.length; i++) starts[i] = l.getLineStart(i);
         return starts;
+    }
+
+    /** Taps the control showing this text (the row it sits in, for rows of a sheet). */
+    private static void press(View root, String text) {
+        View v = find(root, text);
+        assertNotNull(text, v);
+        while (!v.isClickable() && v.getParent() instanceof View) v = (View) v.getParent();
+        HomeLayoutTest.tap(v);
+    }
+
+    /** A finger put down on the table editor at (x0, y0) and lifted at (x1, y1). */
+    private static void drag(View v, float x0, float y0, float x1, float y1) {
+        long t = android.os.SystemClock.uptimeMillis();
+        v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x0, y0, 0));
+        for (int i = 1; i <= 4; i++) {
+            v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 10 * i, android.view.MotionEvent.ACTION_MOVE,
+                    x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4, 0));
+        }
+        v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 60, android.view.MotionEvent.ACTION_UP, x1, y1, 0));
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300));
     }
 
     private static View findByDescription(View v, String d) {

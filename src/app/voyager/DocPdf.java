@@ -208,7 +208,15 @@ final class DocPdf {
         if (cols.find()) gaps.add("columns (the text is shown in one column)");
         if (document.contains("<w:del ") || document.contains("<w:ins ")) gaps.add("tracked changes (shown as accepted)");
         if (comments) gaps.add("comments");
-        if (document.contains("<w:tcBorders")) gaps.add("borders set cell by cell (each table keeps one border colour)");
+        // Word's built-in table styles colour tables from a style sheet Write doesn't read; plain grids are fine.
+        Matcher style = Pattern.compile("<w:tblStyle w:val=\"([^\"]+)\"").matcher(document);
+        while (style.find()) {
+            String name = style.group(1).replace(" ", "");
+            if (!name.equalsIgnoreCase("TableGrid") && !name.equalsIgnoreCase("TableNormal")) {
+                gaps.add("table styles (tables keep the colours set in their cells)");
+                break;
+            }
+        }
         int sections = 0;
         for (int i = document.indexOf("<w:sectPr"); i >= 0; i = document.indexOf("<w:sectPr", i + 1)) sections++;
         if (sections > 1) gaps.add("a different page size or margins per section (one is used for the whole document)");
