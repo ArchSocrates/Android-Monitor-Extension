@@ -9,6 +9,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -119,19 +120,38 @@ final class Ui {
         private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint lit = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF box = new RectF();
+        private final int top, bottom;
+        /** How much brighter it shows while pressed, 0 to 1. */
+        private float lift;
 
         Glass(float radius, int tint) {
+            this(radius, tint, tint);
+        }
+
+        /** Coloured glass, shading from one colour at the top to another at the bottom. */
+        Glass(float radius, int top, int bottom) {
             this.radius = radius;
-            body.setColor(tint);
+            this.top = top;
+            this.bottom = bottom;
+            body.setColor(top);
+            lit.setColor(0xFFFFF4E6);
             rim.setStyle(Paint.Style.STROKE);
             rim.setStrokeWidth(Math.max(1, dp(1)));
+        }
+
+        void setLift(float lift) {
+            this.lift = lift;
+            invalidateSelf();
         }
 
         @Override
         protected void onBoundsChange(Rect b) {
             float half = rim.getStrokeWidth() / 2;
             box.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
+            body.setShader(top == bottom ? null : new LinearGradient(b.left, b.top, b.right * 0.3f, b.bottom,
+                    top, bottom, Shader.TileMode.CLAMP));
             sheen.setShader(new LinearGradient(0, b.top, 0, b.top + b.height() * 0.55f,
                     0x24FFF1E0, 0x00FFF1E0, Shader.TileMode.CLAMP));
             // Ivory light catches the top edge; a warm ochre glow the bottom one.
@@ -146,6 +166,10 @@ final class Ui {
             c.drawRoundRect(box, r, r, body);
             c.drawRoundRect(box, r, r, sheen);
             c.drawRoundRect(box, r, r, rim);
+            if (lift > 0) {
+                lit.setAlpha(Math.round(lift * 34));
+                c.drawRoundRect(box, r, r, lit);
+            }
         }
 
         @Override public void setAlpha(int alpha) { }
@@ -236,13 +260,37 @@ final class Ui {
     }
 
     /** Squeezes on touch and springs back like a drop of liquid, then runs the action. */
+    /**
+     * Makes a view a button that feels like soft glass: pressed, it lights up and stretches a
+     * little towards the finger, follows it a few pixels, and springs back when let go. A bigger
+     * squeeze (a smaller number) stretches it more.
+     */
     static void pressable(View v, float squeeze, Runnable action) {
         v.setClickable(true);
+        final float[] down = new float[2];
         v.setOnTouchListener((view, e) -> {
             switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    view.animate().scaleX(squeeze).scaleY(squeeze).setDuration(110).setInterpolator(EASE).start();
+                case MotionEvent.ACTION_DOWN: {
+                    down[0] = e.getRawX();
+                    down[1] = e.getRawY();
+                    int w = Math.max(1, view.getWidth()), h = Math.max(1, view.getHeight());
+                    // Stretch from the finger: a few dp wider, a touch flatter, like pressed jelly.
+                    float give = Math.max(0.02f, 1 - squeeze);
+                    float grow = Math.min(dp(10) + w * give * 0.5f, dp(22));
+                    view.setPivotX(Math.max(0, Math.min(w, e.getX())));
+                    view.setPivotY(h / 2f);
+                    view.animate().scaleX(1 + grow / w).scaleY(1 - Math.min(give * 0.35f, dp(3) / (float) h))
+                            .setDuration(160).setInterpolator(EASE).start();
+                    light(view, 1);
                     return true;
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    // Follows the finger a little, with resistance, like something elastic.
+                    float dx = e.getRawX() - down[0], dy = e.getRawY() - down[1];
+                    view.setTranslationX(rubber(dx));
+                    view.setTranslationY(rubber(dy) * 0.6f);
+                    return true;
+                }
                 case MotionEvent.ACTION_UP:
                     release(view);
                     if (e.getX() >= 0 && e.getY() >= 0 && e.getX() <= view.getWidth() && e.getY() <= view.getHeight()) {
@@ -259,8 +307,44 @@ final class Ui {
         });
     }
 
+    /** Pull with resistance: the first pixels move it most, never more than 14 dp. */
+    private static float rubber(float d) {
+        float max = dp(14);
+        return Math.signum(d) * max * (1 - (float) Math.exp(-Math.abs(d) / (max * 2.5f)));
+    }
+
+    private static void light(View view, float to) {
+        if (!(view.getBackground() instanceof Glass)) return;
+        Glass g = (Glass) view.getBackground();
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(g.lift, to);
+        a.setDuration(to > 0 ? 120 : 380);
+        a.addUpdateListener(x -> g.setLift((float) x.getAnimatedValue()));
+        a.start();
+    }
+
     private static void release(View view) {
-        view.animate().scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(SPRING).start();
+        view.animate().scaleX(1f).scaleY(1f).translationX(0).translationY(0)
+                .setDuration(520).setInterpolator(JELLY).start();
+        light(view, 0);
+    }
+
+    /** Settles like jelly: overshoots, comes back a little past, then rests. */
+    static final Interpolator JELLY = t -> (float) (1 - Math.exp(-6.5 * t) * Math.cos(11 * t));
+
+    private static final java.util.HashMap<String, Typeface> FACES = new java.util.HashMap<>();
+
+    /** A bundled font from assets/fonts, such as "Montserrat-Bold" for headings. */
+    static Typeface face(Context c, String file) {
+        Typeface t = FACES.get(file);
+        if (t == null) {
+            try {
+                t = Typeface.createFromAsset(c.getAssets(), "fonts/" + file + ".ttf");
+            } catch (RuntimeException e) {
+                t = Typeface.DEFAULT_BOLD;
+            }
+            FACES.put(file, t);
+        }
+        return t;
     }
 
     private Ui() { }

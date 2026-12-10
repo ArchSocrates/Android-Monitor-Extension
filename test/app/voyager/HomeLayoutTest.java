@@ -46,7 +46,8 @@ public class HomeLayoutTest {
 
     private HomeActivity start() {
         controller = Robolectric.buildActivity(HomeActivity.class).setup();
-        shadowOf(android.os.Looper.getMainLooper()).idle();
+        // Lets the cards' entrance animation finish.
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
         return controller.get();
     }
 
@@ -119,7 +120,8 @@ public class HomeLayoutTest {
 
     /** Saves any screen as shown, into build/screenshots. */
     static void shot(android.app.Activity a, String name) throws Exception {
-        shadowOf(android.os.Looper.getMainLooper()).idle();   // lets the screen lay out what just changed
+        // Lets the screen lay out what just changed and its animations finish.
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500));
         View decor = a.getWindow().getDecorView();
         Bitmap screen = Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
         decor.draw(new Canvas(screen));
@@ -216,5 +218,73 @@ public class HomeLayoutTest {
         connectMonitor();
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
         assertTrue("banner appears when the monitor is plugged in", bannerShown(a));
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
+    public void plusOpensQuickActions() throws Exception {
+        addRecents();
+        HomeActivity a = start();
+        a.openQuick();
+        shot(a, "home-quick-actions");
+        android.view.ViewGroup menu = a.quickMenu();
+        assertTrue("the + menu is open", menu != null);
+        java.util.List<String> want = java.util.Arrays.asList("New document", "Open a file", "Photos to PDF",
+                "Combine PDFs", "Edit a photo", "Show photos", "Play a video");
+        assertEquals(want.size(), menu.getChildCount());
+        int width = a.getWindow().getDecorView().getWidth();
+        for (int i = 0; i < menu.getChildCount(); i++) {
+            View pill = menu.getChildAt(i);
+            assertEquals(want.get(i), pill.getContentDescription().toString());
+            int[] at = new int[2];
+            pill.getLocationOnScreen(at);
+            assertTrue("pill on screen", at[0] >= 0 && at[0] + pill.getWidth() <= width && at[1] >= 0);
+            assertEquals("pill settled", 1f, pill.getAlpha(), 0.01f);
+        }
+        a.onBackPressed();
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        assertTrue("Back closes it", a.quickMenu() == null);
+        assertTrue("Back doesn't leave Home", !a.isFinishing());
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-port-xhdpi")
+    public void dotsOpenTheMenu() throws Exception {
+        addRecents();
+        HomeActivity a = start();
+        a.openDropdown();
+        shot(a, "home-menu");
+        ArrayList<View> found = new ArrayList<>();
+        find(a.getWindow().getDecorView(), View.class, found);
+        boolean diagnostics = false;
+        for (View v : found) diagnostics |= "Diagnostics".contentEquals(String.valueOf(v.getContentDescription()));
+        assertTrue("Diagnostics is in the menu", diagnostics);
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
+    public void filtersShowOneKind() throws Exception {
+        addRecents();
+        HomeActivity a = start();
+        ArrayList<View> found = new ArrayList<>();
+        find(a.getWindow().getDecorView(), android.widget.TextView.class, found);
+        for (View v : found) if ("PDFs".contentEquals(((android.widget.TextView) v).getText())) tap(v);
+        shot(a, "home-filter-pdfs");
+        found.clear();
+        find(a.getWindow().getDecorView(), View.class, found);
+        java.util.Set<String> tiles = new java.util.HashSet<>();
+        for (View v : found) {
+            CharSequence d = v.getContentDescription();
+            if (d != null && java.util.Arrays.asList("Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos")
+                    .contains(d.toString())) tiles.add(d.toString());
+        }
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("PDF", "PDF tools", "Make PDF")), tiles);
+    }
+
+    static void tap(View v) {
+        long t = android.os.SystemClock.uptimeMillis();
+        v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, 5, 5, 0));
+        v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 50, android.view.MotionEvent.ACTION_UP, 5, 5, 0));
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
     }
 }

@@ -47,6 +47,8 @@ import java.util.Arrays;
 
 /** A Google Docs-style editor: type on the tablet, read it large on the monitor. */
 public class WriteActivity extends GlassActivity {
+    /** Intent extra: start a new, empty document (asking first if the open one isn't saved). */
+    static final String NEW = "new";
     private static final int OPEN = 1, SAVE_DOCX = 2, SAVE_MD = 3, IMAGE = 4, SAVE_PDF = 5;
     /** Paper sizes in twips (1/1440 inch), portrait, with Docs' names. */
     private static final String[] PAPER_NAMES = {"Letter (8.5\" × 11\")", "Legal (8.5\" × 14\")", "Tabloid (11\" × 17\")",
@@ -285,6 +287,7 @@ public class WriteActivity extends GlassActivity {
         loadDraft();
         // Opened from Recent files on the home screen.
         if (state == null && getIntent().getData() != null) read(getIntent().getData());
+        else if (state == null && getIntent().getBooleanExtra(NEW, false)) handler.post(() -> confirmThen(this::newDocument));
     }
 
     // ---------------------------------------------------------------- pages

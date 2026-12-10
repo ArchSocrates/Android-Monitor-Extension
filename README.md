@@ -6,7 +6,7 @@ The app works fully on the phone alone. The monitor is optional.
 
 ## Home screen
 
-Large tiles for Photos, Edit photo, PDF, PDF tools, Make PDF, Write and Videos: two per row on a phone held upright, fewer, wider rows on a wider screen. Below them, **Recent files** lists what you opened or made, newest first; tap one to open it again in its tool. Voyager keeps permission to read those files (and only those) so they still open after a restart, and gives it back when a file leaves the list. A file that was moved or deleted is removed when you tap it. **Clear** empties the list.
+A big title, filters (All, Photos, PDFs, Documents, Videos) and a coloured card for each tool: Photos, Edit photo, PDF, PDF tools, Make PDF, Write and Videos, two per row on a phone held upright and more on a wider screen. The **+** button at the bottom opens quick actions (new document, open a file, photos to PDF, combine PDFs, edit a photo, show photos, play a video); the folder button beside it opens any file in the right tool. The dots at the top open Diagnostics, Clear recent files and About. Below them, **Recent** lists what you opened or made, newest first, with the date; the filters apply to it too; tap one to open it again in its tool. Voyager keeps permission to read those files (and only those) so they still open after a restart, and gives it back when a file leaves the list. A file that was moved or deleted is removed when you tap it. **Clear** empties the list.
 
 While a monitor is connected, a banner shows its name and resolution, with a **Send to monitor** switch. On, each tool you open appears on the monitor and the phone keeps the controls. Off, tools stay on the phone; each tool's own monitor button still sends it. Without a monitor the banner is hidden and nothing asks for one.
 
@@ -86,5 +86,6 @@ Voyager started as **Display Test**, an app that checked whether a Xiaomi Pad 8 
 - v2: PDF tools (merge, split, reorder, turn, delete, compress, save as pictures). Save annotated copy keeps the text, with the ink as lines. New Jupiter design with line icons and lettering instead of dot-matrix, and a Voyager app icon.
 
 - v2.1: Write saves PDFs that match its pages, with real text. Opening a Word file names what Write can't show from it. Long paragraphs in Write no longer spread their lines further apart line by line, and an opened document gets its line spacing straight away.
+- v2.2: cleaner home screen with filters, coloured tool cards, a + menu of quick actions, a menu behind the dots, and soft, springy press and entrance animations throughout.
 
-v1.15 to v1.17, v1.21, v2 and v2.1 were never tested on a device.
+v1.15 to v1.17, v1.21, v2, v2.1 and v2.2 were never tested on a device.

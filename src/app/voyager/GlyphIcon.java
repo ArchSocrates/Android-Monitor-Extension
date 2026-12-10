@@ -18,7 +18,7 @@ final class GlyphIcon extends View {
             WRITE = 15, PEN = 16, HIGHLIGHT = 17, UNDO = 18, REDO = 19, SAVE = 20, BULLETS = 21, NUMBERS = 22,
             CLEAR = 23, TEXT = 24, ALIGN_LEFT = 25, ALIGN_CENTER = 26, ALIGN_RIGHT = 27, CHECKLIST = 28,
             INDENT = 29, OUTDENT = 30, CLEAR_FORMAT = 31, KEYBOARD = 32, OUTLINE = 33, MONITOR = 34,
-            TABLE = 35, PAGE_BREAK = 36, ROTATE = 37, CROP = 38, ADD = 39, FILTER = 40, PAGES = 41;
+            TABLE = 35, PAGE_BREAK = 36, ROTATE = 37, CROP = 38, ADD = 39, FILTER = 40, PAGES = 41, DOTS = 42;
     static final int DECO_NONE = 0, DECO_UNDERLINE = 1, DECO_STRIKE = 2, DECO_BAR = 3;
     private String text = "";
     private int deco;
@@ -67,6 +67,12 @@ final class GlyphIcon extends View {
     void setColor(int color) {
         line.setColor(color);
         fill.setColor(color);
+        invalidate();
+    }
+
+    /** The colour of the fine accent lines, ochre unless set. */
+    void setAccent(int color) {
+        accent.setColor(color);
         invalidate();
     }
 
@@ -346,6 +352,13 @@ final class GlyphIcon extends View {
                 poly(c, line, false, -0.24f, -0.46f, -0.24f, 0.24f, 0.46f, 0.24f);
                 poly(c, line, false, -0.46f, -0.24f, 0.24f, -0.24f, 0.24f, 0.46f);
                 acc(c, -0.1f, 0.1f, 0.1f, -0.1f);
+                break;
+            case DOTS:
+                // Four dots in a square: the menu of everything else.
+                dot(c, -0.17f, -0.17f, 0.085f, line.getColor());
+                dot(c, 0.17f, -0.17f, 0.085f, line.getColor());
+                dot(c, -0.17f, 0.17f, 0.085f, line.getColor());
+                dot(c, 0.17f, 0.17f, 0.085f, Ui.OCHRE);
                 break;
             case ADD:
                 ln(c, 0, -0.34f, 0, 0.34f);

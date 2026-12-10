@@ -56,7 +56,7 @@ public class IconTest {
     public void lineIconsDraw() throws Exception {
         Context c = RuntimeEnvironment.getApplication();
         int cell = 120, cols = 7;
-        int[] types = new int[42];
+        int[] types = new int[43];
         for (int i = 0; i < types.length; i++) types[i] = i;
         Bitmap sheet = Bitmap.createBitmap(cols * cell, (types.length + cols - 1) / cols * cell, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(sheet);
