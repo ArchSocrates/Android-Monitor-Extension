@@ -390,8 +390,13 @@ final class RichText {
         }
     }
 
-    /** A table drawn in the text. Cells hold plain text; the table spans the writing width. */
+    /**
+     * A table drawn in the text, spanning the writing width. Cells hold plain text; the table
+     * keeps Word's formatting: merged cells, shading, where text sits in each cell, the border
+     * colour and a bold header row.
+     */
     static final class TableSpan extends ReplacementSpan {
+        final Table table;
         final String[][] cells;
         final float[] cols;
         final int width;
@@ -399,46 +404,100 @@ final class RichText {
         private float laidSize = -1;
         private Typeface laidFace;
         private StaticLayout[][] layouts;
-        private int[] rowHeights;
+        private int[] rowHeights, rowTops;
         private int total;
         TableSpan(String[][] cells, float[] cols, int width, float pxPerPoint) {
-            this.cells = cells;
-            this.cols = cols;
+            this(new Table(cells, cols), width, pxPerPoint);
+        }
+        TableSpan(Table table, int width, float pxPerPoint) {
+            this.table = table;
+            this.cells = table.text;
+            this.cols = table.cols;
             this.width = Math.max(1, width);
             this.pxPerPoint = pxPerPoint;
         }
-        int rows() { return cells.length; }
-        int columns() { return cells.length == 0 ? 0 : cells[0].length; }
-        private int pad() { return Math.max(2, Math.round(5 * pxPerPoint)); }
-        private float line() { return Math.max(1f, 0.75f * pxPerPoint); }
-        private int colX(int c) {
+        int rows() { return table.rows(); }
+        int columns() { return table.columns(); }
+        int pad() { return Math.max(2, Math.round(5 * pxPerPoint)); }
+        float line() { return Math.max(1f, 0.75f * pxPerPoint); }
+        /** Where column c starts, from the table's left edge (c == columns() is the right edge). */
+        int colX(int c) {
             float f = 0;
             for (int i = 0; i < c; i++) f += cols[i];
             return Math.round(f * width);
+        }
+        /** Where row r starts, from the table's top (r == rows() is the bottom). */
+        int rowY(Paint p, int r) {
+            layout(p);
+            return rowTops[r];
+        }
+        /** The box of a cell's whole area, from the table's top-left corner. */
+        android.graphics.Rect cellBox(Paint p, int r, int c) {
+            layout(p);
+            int[] e = table.extent(r, c);
+            return new android.graphics.Rect(colX(e[1]), rowTops[e[0]], colX(e[3] + 1), rowTops[e[2] + 1]);
+        }
+        /** The cell under a point measured from the table's top-left corner, or null outside it. */
+        int[] cellAt(Paint p, float x, float y) {
+            layout(p);
+            if (x < 0 || y < 0 || x > width || y > total) return null;
+            int r = rows() - 1, c = columns() - 1;
+            for (int i = 0; i < rows(); i++) if (y < rowTops[i + 1]) { r = i; break; }
+            for (int i = 0; i < columns(); i++) if (x < colX(i + 1)) { c = i; break; }
+            return new int[] {r, c};
+        }
+        private TextPaint paint(Paint p, boolean bold) {
+            TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            tp.setTextSize(p.getTextSize());
+            tp.setTypeface(bold ? Typeface.create(p.getTypeface(), Typeface.BOLD) : p.getTypeface());
+            tp.setColor(0xFF1F1F1F);
+            return tp;
+        }
+        private static Layout.Alignment alignment(int position) {
+            switch (position % 3) {
+                case 1: return Layout.Alignment.ALIGN_CENTER;
+                case 2: return Layout.Alignment.ALIGN_OPPOSITE;
+                default: return Layout.Alignment.ALIGN_NORMAL;
+            }
         }
         private void layout(Paint p) {
             if (layouts != null && laidSize == p.getTextSize() && laidFace == p.getTypeface()) return;
             laidSize = p.getTextSize();
             laidFace = p.getTypeface();
-            TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-            tp.setTextSize(laidSize);
-            tp.setTypeface(laidFace);
-            tp.setColor(0xFF1F1F1F);
-            layouts = new StaticLayout[rows()][columns()];
-            rowHeights = new int[rows()];
-            total = 0;
-            for (int r = 0; r < rows(); r++) {
-                int h = Math.round(laidSize * 1.15f);
-                for (int c = 0; c < columns(); c++) {
-                    int w = Math.max(1, colX(c + 1) - colX(c) - 2 * pad());
-                    String text = cells[r][c] == null ? "" : cells[r][c];
-                    layouts[r][c] = StaticLayout.Builder.obtain(text, 0, text.length(), tp, w)
+            TextPaint plain = paint(p, false), bold = paint(p, true);
+            int n = rows(), w = columns();
+            layouts = new StaticLayout[n][w];
+            rowHeights = new int[n];
+            int least = Math.round(laidSize * 1.15f) + 2 * pad();
+            Arrays.fill(rowHeights, least);
+            // Rows first take the height of their single-row cells ...
+            for (int r = 0; r < n; r++) {
+                for (int c = 0; c < w; c++) {
+                    if (!table.anchor(r, c)) continue;
+                    int[] e = table.extent(r, c);
+                    int cw = Math.max(1, colX(e[3] + 1) - colX(e[1]) - 2 * pad());
+                    String text = table.at(r, c);
+                    layouts[r][c] = StaticLayout.Builder.obtain(text, 0, text.length(), table.header && r == 0 ? bold : plain, cw)
+                            .setAlignment(alignment(table.align[r][c]))
                             .setIncludePad(false).setLineSpacing(0, 1.15f).build();
-                    h = Math.max(h, layouts[r][c].getHeight());
+                    if (e[0] == e[2]) rowHeights[r] = Math.max(rowHeights[r], layouts[r][c].getHeight() + 2 * pad());
                 }
-                rowHeights[r] = h + 2 * pad();
-                total += rowHeights[r];
             }
+            // ... then a merged cell that still needs room makes its last row taller.
+            for (int r = 0; r < n; r++) {
+                for (int c = 0; c < w; c++) {
+                    if (layouts[r][c] == null) continue;
+                    int[] e = table.extent(r, c);
+                    if (e[0] == e[2]) continue;
+                    int have = 0;
+                    for (int i = e[0]; i <= e[2]; i++) have += rowHeights[i];
+                    int need = layouts[r][c].getHeight() + 2 * pad();
+                    if (need > have) rowHeights[e[2]] += need - have;
+                }
+            }
+            rowTops = new int[n + 1];
+            for (int r = 0; r < n; r++) rowTops[r + 1] = rowTops[r] + rowHeights[r];
+            total = rowTops[n];
         }
         int height(Paint p) {
             layout(p);
@@ -454,30 +513,46 @@ final class RichText {
         public void draw(Canvas c, CharSequence t, int s, int e, float x, int top, int y, int bottom, Paint p) {
             layout(p);
             float y0 = y - total;
+            Paint fill = new Paint();
             Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
-            border.setColor(0xFF1F1F1F);
+            border.setColor(table.border);
             border.setStyle(Paint.Style.STROKE);
             border.setStrokeWidth(line());
-            float rowTop = y0;
             for (int r = 0; r < rows(); r++) {
                 for (int col = 0; col < columns(); col++) {
+                    StaticLayout l = layouts[r][col];
+                    if (l == null) continue;
+                    android.graphics.Rect box = cellBox(p, r, col);
+                    box.offset(Math.round(x), Math.round(y0));
+                    int shade = table.fill[r][col];
+                    if (shade != 0) {
+                        fill.setColor(shade);
+                        c.drawRect(box, fill);
+                    }
+                    int free = box.height() - 2 * pad() - l.getHeight();
+                    int v = table.align[r][col] / 3;
+                    float dy = v == 1 ? free / 2f : v == 2 ? free : 0;
                     c.save();
-                    c.translate(x + colX(col) + pad(), rowTop + pad());
-                    layouts[r][col].draw(c);
+                    c.translate(box.left + pad(), box.top + pad() + Math.max(0, dy));
+                    l.draw(c);
                     c.restore();
                 }
-                rowTop += rowHeights[r];
             }
             float half = line() / 2;
-            c.drawRect(x + half, y0 + half, x + width - half, y0 + total - half, border);
-            rowTop = y0;
-            for (int r = 0; r < rows() - 1; r++) {
-                rowTop += rowHeights[r];
-                c.drawLine(x, rowTop, x + width, rowTop, border);
+            for (int r = 0; r < rows(); r++) {
+                for (int col = 0; col < columns(); col++) {
+                    if (layouts[r][col] == null) continue;
+                    android.graphics.Rect box = cellBox(p, r, col);
+                    float l = x + box.left + (box.left == 0 ? half : 0);
+                    float rt = x + box.right - (box.right >= width ? half : 0);
+                    float tp = y0 + box.top + (box.top == 0 ? half : 0);
+                    float bt = y0 + box.bottom - (box.bottom >= total ? half : 0);
+                    c.drawRect(l, tp, rt, bt, border);
+                }
             }
-            for (int col = 1; col < columns(); col++) c.drawLine(x + colX(col), y0, x + colX(col), y0 + total, border);
         }
         TableSpan with(String[][] newCells, float[] newCols) { return new TableSpan(newCells, newCols, width, pxPerPoint); }
+        TableSpan with(Table t) { return new TableSpan(t, width, pxPerPoint); }
     }
 
     static float[] equalColumns(int n) {
@@ -514,7 +589,7 @@ final class RichText {
             replace(e, p, new PictureSpan(p.picture, w * f, h * f, pxPerPoint));
         }
         for (TableSpan t : e.getSpans(0, e.length(), TableSpan.class)) {
-            replace(e, t, new TableSpan(t.cells, t.cols, contentWidth, pxPerPoint));
+            replace(e, t, new TableSpan(t.table, contentWidth, pxPerPoint));
         }
     }
 
@@ -879,7 +954,7 @@ final class RichText {
                 replacement = new PictureSpan(p.picture, p.widthPt, p.heightPt, p.pxPerPoint * factor);
             } else if (span instanceof TableSpan) {
                 TableSpan t = (TableSpan) span;
-                replacement = new TableSpan(t.cells, t.cols, Math.round(t.width * factor), t.pxPerPoint * factor);
+                replacement = new TableSpan(t.table, Math.round(t.width * factor), t.pxPerPoint * factor);
             } else if (span instanceof PageSpan) {
                 replacement = ((PageSpan) span).scaled(factor);
             }
@@ -903,9 +978,7 @@ final class RichText {
                 parts.add("P" + System.identityHashCode(p.picture) + ":" + Math.round(p.widthPt) + "x" + Math.round(p.heightPt) + "@" + a);
             } else if (span instanceof TableSpan) {
                 TableSpan t = (TableSpan) span;
-                StringBuilder cols = new StringBuilder();
-                for (float c : t.cols) cols.append(Math.round(c * 1000)).append(',');
-                parts.add("T" + Arrays.deepHashCode(t.cells) + ":" + cols + "@" + a);
+                parts.add("T" + t.table.key() + "@" + a);
             } else if (span instanceof PageBreakSpan) parts.add("B@" + a);
             else for (int k = BOLD; k <= LAST; k++) if (isKind(span, k) && a < e) parts.add(k + ":" + valueOf(span) + "@" + a + "-" + e);
         }
@@ -1338,8 +1411,9 @@ final class RichText {
                 .append("</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>");
     }
 
-    private static void tableXml(StringBuilder b, TableSpan t, int contentTwips) {
-        String border = " w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/>";
+    private static void tableXml(StringBuilder b, TableSpan span, int contentTwips) {
+        Table t = span.table;
+        String border = " w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"" + hex(t.border) + "\"/>";
         b.append("<w:tbl><w:tblPr><w:tblW w:w=\"").append(contentTwips).append("\" w:type=\"dxa\"/><w:tblBorders>");
         for (String side : new String[] {"top", "left", "bottom", "right", "insideH", "insideV"}) b.append("<w:").append(side).append(border);
         b.append("</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>");
@@ -1349,17 +1423,38 @@ final class RichText {
             b.append("<w:gridCol w:w=\"").append(w[c]).append("\"/>");
         }
         b.append("</w:tblGrid>");
+        String[] jc = {"left", "center", "right"}, va = {"top", "center", "bottom"};
         for (int r = 0; r < t.rows(); r++) {
             b.append("<w:tr>");
-            for (int c = 0; c < t.columns(); c++) {
-                b.append("<w:tc><w:tcPr><w:tcW w:w=\"").append(w[c]).append("\" w:type=\"dxa\"/></w:tcPr>");
-                String cell = t.cells[r][c] == null ? "" : t.cells[r][c];
+            if (t.header && r == 0) b.append("<w:trPr><w:tblHeader/></w:trPr>");
+            for (int c = 0; c < t.columns(); ) {
+                // A merged area is written as one cell spanning its columns in its first row,
+                // and as cells that continue it ("vMerge") in the rows below.
+                int[] e = t.extent(r, c);
+                int span0 = e[3] - e[1] + 1, tw = 0;
+                for (int i = e[1]; i <= e[3]; i++) tw += w[i];
+                int a = t.align[e[0]][e[1]], f = t.fill[e[0]][e[1]];
+                b.append("<w:tc><w:tcPr><w:tcW w:w=\"").append(tw).append("\" w:type=\"dxa\"/>");
+                if (span0 > 1) b.append("<w:gridSpan w:val=\"").append(span0).append("\"/>");
+                if (e[0] != e[2]) b.append(r == e[0] ? "<w:vMerge w:val=\"restart\"/>" : "<w:vMerge/>");
+                if (f != 0) b.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"").append(hex(f)).append("\"/>");
+                if (a / 3 != 0) b.append("<w:vAlign w:val=\"").append(va[a / 3]).append("\"/>");
+                b.append("</w:tcPr>");
+                String cell = r == e[0] ? t.at(r, e[1]) : "";
+                boolean bold = t.header && r == 0;
                 for (String line : cell.split("\n", -1)) {
-                    b.append("<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr>");
-                    if (!line.isEmpty()) b.append("<w:r><w:t xml:space=\"preserve\">").append(xml(line)).append("</w:t></w:r>");
+                    b.append("<w:p><w:pPr><w:spacing w:after=\"0\"/>");
+                    if (a % 3 != 0) b.append("<w:jc w:val=\"").append(jc[a % 3]).append("\"/>");
+                    b.append("</w:pPr>");
+                    if (!line.isEmpty()) {
+                        b.append("<w:r>");
+                        if (bold) b.append("<w:rPr><w:b/></w:rPr>");
+                        b.append("<w:t xml:space=\"preserve\">").append(xml(line)).append("</w:t></w:r>");
+                    }
                     b.append("</w:p>");
                 }
                 b.append("</w:tc>");
+                c = e[3] + 1;
             }
             b.append("</w:tr>");
         }
@@ -1437,10 +1532,12 @@ final class RichText {
         String embed = null;
         // Tables: cells as plain text; nested tables are flattened into their cell.
         int table = 0;
-        ArrayList<ArrayList<String>> rows = null;
+        ArrayList<ArrayList<WordCell>> rows = null;
         ArrayList<Integer> grid = null;
         StringBuilder cell = null;
-        boolean cellPara = false;
+        WordCell wc = null;
+        boolean cellPara = false, inTcPr = false, inBorders = false, headerRow = false;
+        int tableBorder = 0;
         int[] pageSize = {0, 0}, margins = {-1, -1, -1, -1};
         for (int ev = p.getEventType(); ev != XmlPullParser.END_DOCUMENT; ev = p.next()) {
             String tag = p.getName();
@@ -1468,6 +1565,8 @@ final class RichText {
                     if (table++ == 0) {
                         rows = new ArrayList<>();
                         grid = new ArrayList<>();
+                        tableBorder = 0;
+                        headerRow = false;
                     }
                     continue;
                 }
@@ -1475,15 +1574,33 @@ final class RichText {
                     switch (tag) {
                         case "w:gridCol": if (table == 1) grid.add(parse(String.valueOf(p.getAttributeValue(null, "w:w")))); break;
                         case "w:tr": if (table == 1) rows.add(new ArrayList<>()); break;
+                        case "w:tblHeader":
+                            if (table == 1 && rows.size() == 1 && !"0".equals(val) && !"false".equals(val)) headerRow = true;
+                            break;
+                        case "w:tblBorders": if (table == 1) inBorders = true; break;
                         case "w:tc":
                             if (table == 1) {
                                 cell = new StringBuilder();
+                                wc = new WordCell();
                                 cellPara = false;
                             }
                             break;
+                        case "w:tcPr": if (table == 1) inTcPr = true; break;
                         case "w:gridSpan":
-                            // A merged cell: keep the columns lined up with empty cells.
-                            if (table == 1 && val != null && !rows.isEmpty()) for (int k = 1; k < parse(val); k++) rows.get(rows.size() - 1).add("");
+                            if (table == 1 && inTcPr && wc != null && val != null) wc.span = Math.max(1, parse(val));
+                            break;
+                        case "w:vMerge":
+                            if (table == 1 && inTcPr && wc != null) wc.vMerge = "restart".equals(val) ? 1 : 2;
+                            break;
+                        case "w:shd":
+                            if (table == 1 && inTcPr && wc != null) wc.fill = cellColor(p.getAttributeValue(null, "w:fill"));
+                            break;
+                        case "w:vAlign":
+                            if (table == 1 && inTcPr && wc != null) wc.v = "center".equals(val) ? 1 : "bottom".equals(val) ? 2 : 0;
+                            break;
+                        case "w:jc":
+                            if (table == 1 && wc != null && wc.h < 0 && !inTcPr)
+                                wc.h = "center".equals(val) ? 1 : "right".equals(val) || "end".equals(val) ? 2 : 0;
                             break;
                         case "w:p":
                             if (cell != null && cellPara) cell.append('\n');
@@ -1491,7 +1608,13 @@ final class RichText {
                             break;
                         case "w:t": inText = true; break;
                         case "w:tab": if (cell != null) cell.append('\t'); break;
-                        default: break;
+                        default:
+                            // The table's border colour: the first one its borders name.
+                            if (table == 1 && inBorders && tableBorder == 0) {
+                                int bc = cellColor(p.getAttributeValue(null, "w:color"));
+                                if (bc != 0 && !"nil".equals(val) && !"none".equals(val)) tableBorder = bc;
+                            }
+                            break;
                     }
                     continue;
                 }
@@ -1643,11 +1766,19 @@ final class RichText {
                     switch (tag) {
                         case "w:t": inText = false; break;
                         case "w:tc":
-                            if (table == 1 && cell != null && !rows.isEmpty()) rows.get(rows.size() - 1).add(cell.toString());
-                            if (table == 1) cell = null;
+                            if (table == 1 && cell != null && wc != null && !rows.isEmpty()) {
+                                wc.text = cell.toString();
+                                rows.get(rows.size() - 1).add(wc);
+                            }
+                            if (table == 1) {
+                                cell = null;
+                                wc = null;
+                            }
                             break;
+                        case "w:tcPr": if (table == 1) inTcPr = false; break;
+                        case "w:tblBorders": if (table == 1) inBorders = false; break;
                         case "w:tbl":
-                            if (--table == 0) addTable(out, paras, rows, grid, count++ > 0);
+                            if (--table == 0) addTable(out, paras, rows, grid, tableBorder, headerRow, count++ > 0);
                             break;
                         default: break;
                     }
@@ -1702,25 +1833,77 @@ final class RichText {
         return Math.max(0, Math.min(8, lv));
     }
 
-    private static void addTable(SpannableStringBuilder out, ArrayList<int[]> paras, ArrayList<ArrayList<String>> rows,
-            ArrayList<Integer> grid, boolean newline) {
-        int cols = 0;
-        for (ArrayList<String> r : rows) cols = Math.max(cols, r.size());
-        if (rows.isEmpty() || cols == 0) return;
-        String[][] cells = new String[rows.size()][cols];
-        for (int r = 0; r < rows.size(); r++) {
-            for (int c = 0; c < cols; c++) cells[r][c] = c < rows.get(r).size() ? rows.get(r).get(c) : "";
+    /** A Word table cell as read: its text and the formatting Write keeps. */
+    private static final class WordCell {
+        String text = "";
+        int span = 1, vMerge, fill, v, h = -1;
+    }
+
+    /** A colour written as six hex digits, opaque; 0 for "auto" or anything else. */
+    private static int cellColor(String hex) {
+        if (hex == null || hex.length() != 6) return 0;
+        try {
+            return 0xFF000000 | Integer.parseInt(hex, 16);
+        } catch (NumberFormatException e) {
+            return 0;
         }
+    }
+
+    private static void addTable(SpannableStringBuilder out, ArrayList<int[]> paras, ArrayList<ArrayList<WordCell>> rows,
+            ArrayList<Integer> grid, int border, boolean header, boolean newline) {
+        int cols = 0;
+        for (ArrayList<WordCell> r : rows) {
+            int w = 0;
+            for (WordCell c : r) w += c.span;
+            cols = Math.max(cols, w);
+        }
+        if (rows.isEmpty() || cols == 0) return;
+        int n = rows.size();
+        String[][] cells = new String[n][cols];
+        int[][] fill = new int[n][cols], align = new int[n][cols];
+        for (String[] row : cells) Arrays.fill(row, "");
+        // Merged areas, grown downwards as cells that continue them ("vMerge") are met.
+        ArrayList<int[]> areas = new ArrayList<>();
+        for (int r = 0; r < n; r++) {
+            int x = 0;
+            for (WordCell wc : rows.get(r)) {
+                int last = Math.min(cols - 1, x + wc.span - 1);
+                int[] above = null;
+                if (wc.vMerge == 2 && r > 0) {
+                    for (int[] m : areas) if (m[1] == x && m[2] == r - 1) above = m;
+                }
+                if (above != null) {
+                    above[2] = r;
+                    for (int c = x; c <= Math.min(cols - 1, above[3]); c++) {
+                        fill[r][c] = fill[above[0]][above[1]];
+                        align[r][c] = align[above[0]][above[1]];
+                    }
+                } else {
+                    cells[r][x] = wc.text;
+                    int position = wc.v * 3 + Math.max(0, wc.h);
+                    for (int c = x; c <= last; c++) {
+                        fill[r][c] = wc.fill;
+                        align[r][c] = position;
+                    }
+                    areas.add(new int[] {r, x, r, last});
+                }
+                x = last + 1;
+                if (x >= cols) break;
+            }
+        }
+        ArrayList<int[]> merges = new ArrayList<>();
+        for (int[] m : areas) if (m[0] != m[2] || m[1] != m[3]) merges.add(m);
         float[] widths = equalColumns(cols);
         if (grid.size() == cols) {
             float sum = 0;
             for (int g : grid) sum += Math.max(0, g);
             if (sum > 0) for (int c = 0; c < cols; c++) widths[c] = Math.max(0, grid.get(c)) / sum;
         }
+        Table t = new Table(cells, widths, fill, align, merges, border == 0 ? 0xFF1F1F1F : border, header);
         if (newline) out.append('\n');
         int at = out.length();
         out.append(OBJ);
-        out.setSpan(new TableSpan(cells, widths, Math.round(6.5f * 72 * pxPerPt), pxPerPt), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        out.setSpan(new TableSpan(t, Math.round(6.5f * 72 * pxPerPt), pxPerPt), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         paras.add(new int[] {NORMAL, at, at + 1, 0, 0, LEFT});
     }
 

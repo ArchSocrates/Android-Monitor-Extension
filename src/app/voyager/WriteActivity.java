@@ -265,7 +265,8 @@ public class WriteActivity extends GlassActivity {
         editor.getViewTreeObserver().addOnPreDrawListener(this::checkPagination);
 
         paper = new PaperView(this, editor, Ui.dp(10));
-        FrameLayout canvas = new FrameLayout(this);
+        canvas = new FrameLayout(this);
+        canvas.setClipChildren(false);
         canvas.setPadding(0, Ui.dp(14), 0, Ui.dp(240));
         canvas.addView(paper, at(-2, -2, Gravity.CENTER_HORIZONTAL));
         ScrollView scroll = new ScrollView(this);
@@ -395,12 +396,17 @@ public class WriteActivity extends GlassActivity {
         if (Math.hypot(ev.getX() - downX, ev.getY() - downY) < Ui.dp(10)) {
             Object span = objectAt(ev.getX(), ev.getY());
             if (span instanceof RichText.PictureSpan) handler.post(() -> openSheet(imagePage((RichText.PictureSpan) span)));
-            else if (span instanceof RichText.TableSpan) handler.post(() -> openSheet(tablePage((RichText.TableSpan) span)));
+            else if (span instanceof RichText.TableSpan) {
+                float x = ev.getX(), y = ev.getY();
+                handler.post(() -> openTable((RichText.TableSpan) span, x, y));
+            } else if (tableEditor != null) handler.post(this::closeTable);
         }
         return false;
     }
 
     private float downX, downY;
+    /** The page holder, where the table editor lies over the table it edits. */
+    private FrameLayout canvas;
 
     /** The image or table under a tap, if any. */
     private Object objectAt(float x, float y) {
@@ -580,6 +586,81 @@ public class WriteActivity extends GlassActivity {
         p.topMargin = Ui.dp(96);
         p.leftMargin = p.rightMargin = Ui.dp(28);
         root.addView(capsule, p);
+        toolbarCapsule = capsule;
+        buildTableBar(p);
+    }
+
+    private View toolbarCapsule;
+    private FrameLayout tableBar;
+    private TextView mergePill, headerPill;
+    private TableEditor tableEditor;
+
+    /** Word's Table Layout and Design tabs in one bar; it takes the toolbar's place while a table is edited. */
+    private void buildTableBar(FrameLayout.LayoutParams where) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
+        TextView done = pill("Done", this::closeTable);
+        done.setBackground(new Ui.Glass(-1, Ui.OCHRE, Ui.TAN));
+        done.setTextColor(0xFF1C1512);
+        pills(row, done);
+        pills(row,
+                pill("Row above", () -> changeTable(t -> t.insertRow(sel()[0]), s -> new int[] {s[0], s[1], s[0], s[1]})),
+                pill("Row below", () -> changeTable(t -> t.insertRow(sel()[2] + 1), s -> new int[] {s[2] + 1, s[1], s[2] + 1, s[1]})),
+                pill("Column left", () -> changeTable(t -> t.insertColumn(sel()[1]), s -> new int[] {s[0], s[1], s[0], s[1]})),
+                pill("Column right", () -> changeTable(t -> t.insertColumn(sel()[3] + 1), s -> new int[] {s[0], s[3] + 1, s[0], s[3] + 1})));
+        pills(row,
+                pill("Delete row", () -> deleteLines(true)),
+                pill("Delete column", () -> deleteLines(false)));
+        mergePill = pill("Merge cells", this::mergeOrSplit);
+        pills(row, mergePill);
+        headerPill = pill("Header row", () -> changeTable(t -> t.withHeader(!t.header), null));
+        pills(row,
+                pill("Align", () -> openSheet(cellAlignPage())),
+                pill("Cell colour", () -> openSheet(cellColourPage())),
+                pill("Table style", () -> openSheet(tableStylePage())),
+                headerPill);
+        pills(row,
+                pill("Save as PDF", this::savePdf),
+                pill("Delete table", () -> {
+                    if (tableEditor == null) return;
+                    RichText.TableSpan t = tableEditor.span;
+                    closeTable();
+                    deleteObject(t);
+                }));
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(row, new FrameLayout.LayoutParams(-2, -1));
+        tableBar = new FrameLayout(this);
+        tableBar.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        tableBar.addView(scroll, at(-2, -1, Gravity.CENTER));
+        tableBar.setVisibility(View.GONE);
+        root.addView(tableBar, new FrameLayout.LayoutParams(where));
+    }
+
+    private TextView pill(String name, Runnable action) {
+        TextView t = new TextView(this);
+        t.setText(name);
+        t.setTextColor(Ui.WHITE);
+        t.setTextSize(14);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+        t.setBackground(new Ui.Glass(-1, 0x1AFFFFFF));
+        Ui.pressable(t, 0.94f, action);
+        return t;
+    }
+
+    private void pills(LinearLayout row, View... items) {
+        LinearLayout g = new LinearLayout(this);
+        g.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < items.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, Ui.dp(40));
+            if (i > 0) lp.leftMargin = Ui.dp(6);
+            g.addView(items[i], lp);
+        }
+        addGroup(row, g);
     }
 
     private void group(LinearLayout row, View... items) {
@@ -1826,6 +1907,15 @@ public class WriteActivity extends GlassActivity {
         });
     }
 
+    /** Puts an empty table at the cursor and starts editing its first cell. */
+    void insertTable(int rows, int cols) {
+        String[][] cells = new String[rows][cols];
+        for (String[] r : cells) Arrays.fill(r, "");
+        RichText.TableSpan t = new RichText.TableSpan(cells, RichText.equalColumns(cols), contentWidth(), RichText.pxPerPt);
+        edit(() -> editor.setSelection(RichText.insertBlock(editor.getText(), selEnd(), t)));
+        handler.post(() -> openTable(t, -1, -1));
+    }
+
     /** Docs' grid: drag across to choose the number of rows and columns. */
     private Page insertTablePage() {
         return new Page("INSERT TABLE", list -> {
@@ -1860,11 +1950,8 @@ public class WriteActivity extends GlassActivity {
                 size.setText(pick[0] + " × " + pick[1]);
                 v.invalidate();
                 if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                    String[][] cells = new String[pick[0]][pick[1]];
-                    for (String[] r : cells) Arrays.fill(r, "");
-                    RichText.TableSpan t = new RichText.TableSpan(cells, RichText.equalColumns(pick[1]), contentWidth(), RichText.pxPerPt);
-                    edit(() -> editor.setSelection(RichText.insertBlock(editor.getText(), selEnd(), t)));
-                    push(tablePage(t));
+                    closeSheet();
+                    insertTable(pick[0], pick[1]);
                 }
                 return true;
             });
@@ -1877,85 +1964,234 @@ public class WriteActivity extends GlassActivity {
         });
     }
 
-    /** Edits a table's cells in a grid; changes show on the page as you type. */
-    private Page tablePage(RichText.TableSpan picked) {
-        final RichText.TableSpan[] span = {picked};
-        return new Page("TABLE", list -> {
-            RichText.TableSpan t = span[0];
+    // ---------------------------------------------------------------- tables
+
+    private final TableEditor.Host tableHost = new TableEditor.Host() {
+        @Override
+        public void apply(RichText.TableSpan old, RichText.TableSpan next) {
+            edit(() -> RichText.replace(editor.getText(), old, next));
+        }
+        @Override
+        public void tableChanged() { refreshTableBar(); }
+        @Override
+        public void tableLost() { handler.post(WriteActivity.this::closeTable); }
+    };
+
+    /** For tests. */
+    TableEditor tableEditor() { return tableEditor; }
+
+    /** Edits a table on the page; x and y (in the editor) pick the cell, or -1 for the first one. */
+    void openTable(RichText.TableSpan span, float x, float y) {
+        if (tableEditor != null && tableEditor.span != span) closeTable();
+        if (tableEditor == null) {
+            tableEditor = new TableEditor(this, editor, span, tableHost);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(span.width, 1);
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            canvas.addView(tableEditor, lp);
+            tableEditor.place();
+            swapBars(true);
+        }
+        int[] at = x < 0 ? null : tableEditor.cellAtEditor(x, y);
+        tableEditor.select(at == null ? 0 : at[0], at == null ? 0 : at[1]);
+    }
+
+    void closeTable() {
+        if (tableEditor == null) return;
+        TableEditor t = tableEditor;
+        tableEditor = null;
+        Editable text = editor.getText();
+        int a = text.getSpanStart(t.span);
+        canvas.removeView(t);
+        swapBars(false);
+        editor.requestFocus();
+        if (a >= 0) editor.setSelection(Math.min(text.length(), a + 1 < text.length() && text.charAt(a + 1) == '\n' ? a + 2 : a + 1));
+    }
+
+    private void swapBars(boolean table) {
+        View in = table ? tableBar : toolbarCapsule, out = table ? toolbarCapsule : tableBar;
+        out.animate().cancel();
+        in.animate().cancel();
+        out.animate().alpha(0).setDuration(140).withEndAction(() -> out.setVisibility(View.INVISIBLE));
+        in.setAlpha(0);
+        in.setVisibility(View.VISIBLE);
+        in.animate().alpha(1).setDuration(200);
+        if (table) refreshTableBar();
+    }
+
+    private void refreshTableBar() {
+        if (tableEditor == null || mergePill == null) return;
+        int[] s = tableEditor.selection();
+        boolean merged = tableEditor.onMerged(), single = s[0] == s[2] && s[1] == s[3];
+        mergePill.setText(merged ? "Split cells" : "Merge cells");
+        mergePill.setAlpha(single && !merged ? 0.45f : 1f);
+        boolean header = tableEditor.table().header;
+        headerPill.setTextColor(header ? 0xFF1C1512 : Ui.WHITE);
+        headerPill.setBackground(header ? new Ui.Glass(-1, Ui.OCHRE, Ui.TAN) : new Ui.Glass(-1, 0x1AFFFFFF));
+    }
+
+    private int[] sel() { return tableEditor == null ? new int[4] : tableEditor.selection(); }
+
+    /** Changes the table being edited as one step that can be undone, then selects `keep` (or the same cells). */
+    private void changeTable(java.util.function.UnaryOperator<Table> change, java.util.function.UnaryOperator<int[]> keep) {
+        if (tableEditor == null) return;
+        RichText.TableSpan now = tableEditor.span;
+        int[] s = tableEditor.selection();
+        Table t = change.apply(now.table);
+        if (t == null || t == now.table) return;
+        RichText.TableSpan next = now.with(t);
+        tableHost.apply(now, next);
+        tableEditor.show(next, keep == null ? s : keep.apply(s));
+    }
+
+    private void deleteLines(boolean rows) {
+        if (tableEditor == null) return;
+        int[] s = sel();
+        Table t = tableEditor.table();
+        Table next = rows ? t.deleteRows(s[0], s[2]) : t.deleteColumns(s[1], s[3]);
+        if (next == null) {
+            // Every row (or column) was selected: that removes the table.
+            RichText.TableSpan span = tableEditor.span;
+            closeTable();
+            deleteObject(span);
+            return;
+        }
+        int r = rows ? Math.min(s[0], next.rows() - 1) : s[0], c = rows ? s[1] : Math.min(s[1], next.columns() - 1);
+        changeTable(x -> next, x -> new int[] {r, c, r, c});
+    }
+
+    private void mergeOrSplit() {
+        if (tableEditor == null) return;
+        int[] s = sel();
+        if (tableEditor.onMerged()) changeTable(t -> t.split(s), x -> new int[] {s[0], s[1], s[0], s[1]});
+        else if (s[0] != s[2] || s[1] != s[3]) changeTable(t -> t.merge(s), null);
+        else show("Drag across cells to choose the ones to merge");
+    }
+
+    static final String[] POSITIONS = {"Top left", "Top centre", "Top right", "Middle left", "Centre", "Middle right",
+            "Bottom left", "Bottom centre", "Bottom right"};
+
+    /** Word's nine alignment buttons: where the text sits in the selected cells. */
+    private Page cellAlignPage() {
+        return new Page("ALIGN IN CELL", list -> {
+            if (tableEditor == null) return;
+            int[] s = sel();
+            int now = tableEditor.table().align[s[0]][s[1]];
+            TextView name = label(POSITIONS[now], Ui.WHITE);
+            name.setGravity(Gravity.CENTER);
+            name.setTextSize(16);
+            list.addView(name, new LinearLayout.LayoutParams(-1, Ui.dp(40)));
             LinearLayout grid = new LinearLayout(this);
             grid.setOrientation(LinearLayout.VERTICAL);
-            grid.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(12));
-            for (int r = 0; r < t.rows(); r++) {
-                LinearLayout row = new LinearLayout(this);
-                for (int c = 0; c < t.columns(); c++) {
-                    final int rr = r, cc = c;
-                    EditText cell = new EditText(this);
-                    cell.setText(t.cells[r][c]);
-                    cell.setTextColor(Ui.WHITE);
-                    cell.setTextSize(15);
-                    cell.setHint("…");
-                    cell.setHintTextColor(0x40FFFFFF);
-                    cell.setMaxLines(4);
-                    cell.setBackground(new Ui.Glass(Ui.dp(10), 0x14FFFFFF));
-                    cell.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
-                    cell.addTextChangedListener(new TextWatcher() {
-                        public void beforeTextChanged(CharSequence s, int a, int b, int n) { }
-                        public void onTextChanged(CharSequence s, int a, int b, int n) { }
-                        public void afterTextChanged(Editable e) {
-                            RichText.TableSpan now = span[0];
-                            String[][] cells = new String[now.rows()][];
-                            for (int i = 0; i < cells.length; i++) cells[i] = now.cells[i].clone();
-                            cells[rr][cc] = e.toString();
-                            RichText.TableSpan next = now.with(cells, now.cols);
-                            edit(() -> RichText.replace(editor.getText(), now, next));
-                            span[0] = next;
-                        }
+            for (int v = 0; v < 3; v++) {
+                LinearLayout line = new LinearLayout(this);
+                for (int h = 0; h < 3; h++) {
+                    final int position = v * 3 + h;
+                    View b = new AlignButton(this, position, position == now);
+                    b.setContentDescription(POSITIONS[position]);
+                    Ui.pressable(b, 0.9f, () -> {
+                        changeTable(t -> t.withAlign(sel(), position), null);
+                        closeSheet();
                     });
-                    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(150), -2);
-                    cp.setMargins(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
-                    row.addView(cell, cp);
+                    LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(Ui.dp(76), Ui.dp(64));
+                    bp.setMargins(Ui.dp(5), Ui.dp(5), Ui.dp(5), Ui.dp(5));
+                    line.addView(b, bp);
                 }
-                grid.addView(row);
+                grid.addView(line);
             }
-            HorizontalScrollView across = new HorizontalScrollView(this);
-            across.setHorizontalScrollBarEnabled(false);
-            across.addView(grid);
-            list.addView(across);
-            action(list, "Add row", () -> reshape(span, 1, 0));
-            action(list, "Add column", () -> reshape(span, 0, 1));
-            if (t.rows() > 1) action(list, "Remove last row", () -> reshape(span, -1, 0));
-            if (t.columns() > 1) action(list, "Remove last column", () -> reshape(span, 0, -1));
-            danger(list, "Delete table", () -> {
-                deleteObject(span[0]);
-                closeSheet();
+            LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-2, -2);
+            gp.gravity = Gravity.CENTER_HORIZONTAL;
+            gp.bottomMargin = Ui.dp(12);
+            list.addView(grid, gp);
+        });
+    }
+
+    /** A cell drawn with three lines of text at one of the nine positions. */
+    static final class AlignButton extends View {
+        final int position;
+        final boolean on;
+        final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG), frame = new Paint(Paint.ANTI_ALIAS_FLAG);
+        AlignButton(Context c, int position, boolean on) {
+            super(c);
+            this.position = position;
+            this.on = on;
+            setBackground(on ? new Ui.Glass(Ui.dp(12), Ui.OCHRE, Ui.TAN) : new Ui.Glass(Ui.dp(12), 0x1AFFFFFF));
+            ink.setColor(on ? 0xFF1C1512 : Ui.WHITE);
+            ink.setStrokeCap(Paint.Cap.ROUND);
+            ink.setStrokeWidth(Ui.dp(2.4f));
+        }
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), pad = Ui.dp(12), gap = Ui.dp(6);
+            float[] lengths = {0.62f, 0.42f, 0.54f};
+            float block = gap * 2, top;
+            int v = position / 3, hz = position % 3;
+            top = v == 0 ? pad : v == 1 ? (h - block) / 2 : h - pad - block;
+            float room = w - 2 * pad;
+            for (int i = 0; i < 3; i++) {
+                float len = room * lengths[i], y = top + i * gap;
+                float x0 = hz == 0 ? pad : hz == 1 ? (w - len) / 2 : w - pad - len;
+                c.drawLine(x0, y, x0 + len, y, ink);
+            }
+        }
+    }
+
+    /** Light shades, so dark text stays easy to read on them. */
+    static final int[] CELL_COLOURS = {0xFFFFF2A8, 0xFFFFD9A8, 0xFFF8B4B4, 0xFFF6C1DA, 0xFFDCCFEE, 0xFFC4DAF5,
+            0xFFBFE6E0, 0xFFCBE6C3, 0xFFE0E0E0, 0xFFF3D39A, 0xFFEADBC4, 0xFFFFFFFF};
+    static final String[] CELL_COLOUR_NAMES = {"Yellow", "Orange", "Red", "Pink", "Violet", "Blue", "Teal", "Green",
+            "Grey", "Ochre", "Tan", "White"};
+
+    private Page cellColourPage() {
+        return new Page("CELL COLOUR", list -> {
+            if (tableEditor == null) return;
+            int[] s = sel();
+            int now = tableEditor.table().fill[s[0]][s[1]];
+            swatch(list, "None", 0, now == 0, () -> changeTable(t -> t.withFill(sel(), 0), null));
+            for (int i = 0; i < CELL_COLOURS.length; i++) {
+                final int c = CELL_COLOURS[i];
+                swatch(list, CELL_COLOUR_NAMES[i], c, now == c, () -> changeTable(t -> t.withFill(sel(), c), null));
+            }
+        });
+    }
+
+    static final int[] BORDER_COLOURS = {0xFF1F1F1F, 0xFFC08A2E, 0xFFB5573D, 0xFF4D6573, 0xFF4F8A5B, 0xFF7A5BA8, 0xFF6B6B6B, 0xFFBDBDBD};
+    static final String[] BORDER_NAMES = {"Black", "Ochre", "Rust", "Slate", "Green", "Violet", "Grey", "Light grey"};
+
+    /** Colour styles like Word's table styles: border, shaded header row and banded rows. */
+    private Page tableStylePage() {
+        return new Page("TABLE STYLE", list -> {
+            if (tableEditor == null) return;
+            Table now = tableEditor.table();
+            for (Table.Style st : Table.STYLES) {
+                swatch(list, st.name, st.head == 0 ? st.border : st.head, false, () -> changeTable(t -> t.withStyle(st), null));
+            }
+            int b = Arrays.asList(Arrays.stream(BORDER_COLOURS).boxed().toArray(Integer[]::new)).indexOf(now.border);
+            row(list, "Border colour", b >= 0 ? BORDER_NAMES[b] : "Custom", () -> push(new Page("BORDER COLOUR", l -> {
+                for (int i = 0; i < BORDER_COLOURS.length; i++) {
+                    final int c = BORDER_COLOURS[i];
+                    swatch(l, BORDER_NAMES[i], c, tableEditor != null && tableEditor.table().border == c,
+                            () -> changeTable(t -> t.withBorder(c), null));
+                }
+            })));
+            choice(list, "Header row (bold, repeats in Word)", now.header, () -> {
+                changeTable(t -> t.withHeader(!t.header), null);
+                refreshSheet();
             });
         });
     }
 
-    private void reshape(RichText.TableSpan[] span, int addRows, int addCols) {
-        RichText.TableSpan t = span[0];
-        int rows = t.rows() + addRows, cols = t.columns() + addCols;
-        String[][] cells = new String[rows][cols];
-        for (int r = 0; r < rows; r++) {
-            for (int c = 0; c < cols; c++) cells[r][c] = r < t.rows() && c < t.columns() ? t.cells[r][c] : "";
-        }
-        float[] widths = new float[cols];
-        if (addCols == 0) widths = t.cols.clone();
-        else {
-            // Keep the existing proportions and give a new column an even share.
-            float share = addCols > 0 ? 1f / cols : 0;
-            float rest = 0;
-            for (int c = 0; c < Math.min(cols, t.columns()); c++) rest += t.cols[c];
-            for (int c = 0; c < cols; c++) widths[c] = c < t.columns() ? t.cols[c] / rest * (1 - share * Math.max(0, addCols)) : share;
-        }
-        RichText.TableSpan next = t.with(cells, widths);
-        edit(() -> RichText.replace(editor.getText(), t, next));
-        span[0] = next;
-        refreshSheet();
+    @Override
+    protected void onBack() {
+        if (pages.isEmpty() && tableEditor != null) closeTable();
+        else super.onBack();
     }
 
     private Page settings() {
         return new Page("DOCUMENT", list -> {
+            action(list, "Save as PDF", () -> {
+                closeSheet();
+                savePdf();
+            });
             row(list, "Save as", "", () -> push(savePage()));
             action(list, "Open", () -> confirmThen(this::openFile));
             action(list, "New document", () -> confirmThen(this::newDocument));

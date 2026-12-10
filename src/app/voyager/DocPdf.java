@@ -208,10 +208,7 @@ final class DocPdf {
         if (cols.find()) gaps.add("columns (the text is shown in one column)");
         if (document.contains("<w:del ") || document.contains("<w:ins ")) gaps.add("tracked changes (shown as accepted)");
         if (comments) gaps.add("comments");
-        boolean shaded = Pattern.compile("<w:tcPr>(?:(?!</w:tcPr>).)*<w:shd ", Pattern.DOTALL).matcher(document).find();
-        if (document.contains("<w:vMerge") || document.contains("<w:gridSpan") || shaded) {
-            gaps.add("merged or shaded table cells (tables keep their text)");
-        }
+        if (document.contains("<w:tcBorders")) gaps.add("borders set cell by cell (each table keeps one border colour)");
         int sections = 0;
         for (int i = document.indexOf("<w:sectPr"); i >= 0; i = document.indexOf("<w:sectPr", i + 1)) sections++;
         if (sections > 1) gaps.add("a different page size or margins per section (one is used for the whole document)");
