@@ -95,6 +95,7 @@ final class TableEditor extends FrameLayout {
         cell.setTextColor(0xFF1F1F1F);
         cell.setHighlightColor(0x55E3A857);
         cell.setContentDescription("Cell text");
+        cell.setOnKeyListener((v, code, e) -> navigate(code, e));
         cell.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int n) { }
             public void onTextChanged(CharSequence s, int a, int b, int n) { }
@@ -103,6 +104,60 @@ final class TableEditor extends FrameLayout {
             }
         });
         addView(cell, new LayoutParams(1, 1));
+    }
+
+    /**
+     * Arrow keys and Tab move between cells like Word: an arrow moves on when the cursor is already
+     * at that edge of the cell's text; Tab goes to the next cell (Shift+Tab the one before).
+     */
+    private boolean navigate(int code, android.view.KeyEvent e) {
+        if (e.getAction() != android.view.KeyEvent.ACTION_DOWN || e.isCtrlPressed() || e.isAltPressed()) return false;
+        int a = cell.getSelectionStart(), b = cell.getSelectionEnd();
+        Layout l = cell.getLayout();
+        int r = row, c = col, rows = span.rows(), cols = span.columns();
+        switch (code) {
+            case android.view.KeyEvent.KEYCODE_TAB:
+                if (e.isShiftPressed()) {
+                    if (c > 0) c--; else if (r > 0) { r--; c = cols - 1; }
+                } else if (sel[3] + 1 < cols) {
+                    c = sel[3] + 1;
+                } else if (r + 1 < rows) {
+                    r++;
+                    c = 0;
+                }
+                break;
+            case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                if (e.isShiftPressed() || a != 0 || b != 0 || c == 0) return false;
+                c--;
+                break;
+            case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (e.isShiftPressed() || a != cell.length() || b != cell.length() || sel[3] + 1 >= cols) return false;
+                c = sel[3] + 1;
+                break;
+            case android.view.KeyEvent.KEYCODE_DPAD_UP:
+                if (e.isShiftPressed() || r == 0 || (l != null && l.getLineForOffset(a) > 0)) return false;
+                r--;
+                break;
+            case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+                if (e.isShiftPressed() || sel[2] + 1 >= rows || (l != null && l.getLineForOffset(b) < l.getLineCount() - 1)) return false;
+                r = sel[2] + 1;
+                break;
+            default:
+                return false;
+        }
+        if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT || code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+            // Going back lands on the merged area that holds that cell.
+            int[] x = span.table.extent(r, c);
+            r = x[0];
+            c = x[1];
+        }
+        boolean forward = code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                || (code == android.view.KeyEvent.KEYCODE_TAB && !e.isShiftPressed());
+        select(r, c);
+        // Moving forward starts at the beginning of the new cell, back at its end (select() puts it at the end).
+        if (forward && code != android.view.KeyEvent.KEYCODE_TAB) cell.setSelection(0);
+        if (code == android.view.KeyEvent.KEYCODE_TAB) cell.setSelection(0, cell.length());
+        return true;
     }
 
     @Override
@@ -367,6 +422,8 @@ final class TableEditor extends FrameLayout {
     private float guide, downX, downY;
     private boolean dragged, held;
     private float[] stroke;
+    /** Set by a hold on a cell: dragging now selects cells, and lifting without dragging shows the cell menu. */
+    private boolean extending;
     private final Runnable hold = () -> {
         held = true;
         if (dragging == SELECT && !dragged) {
@@ -374,7 +431,8 @@ final class TableEditor extends FrameLayout {
             boolean inside = e[0] >= sel[0] && e[2] <= sel[2] && e[1] >= sel[1] && e[3] <= sel[3];
             if (!inside) select(startR, startC);
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            TableEditor.this.host.cellMenu(startR, startC);
+            extending = true;
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
         }
     };
 
@@ -423,11 +481,11 @@ final class TableEditor extends FrameLayout {
         float x = ev.getX() - ruler, y = ev.getY() - ruler;
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
-                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 downX = x;
                 downY = y;
                 dragged = false;
                 held = false;
+                extending = false;
                 moving = -1;
                 if (x < 0 && y < 0) {
                     dragging = NONE; // the corner: chosen on release
@@ -452,6 +510,9 @@ final class TableEditor extends FrameLayout {
                     if (dragging == SELECT) postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout());
                 }
                 guide = dragging == ROW ? y : x;
+                // Dragging a ruler mark, a line or the pencil is for this view; a plain drag on the cells
+                // is left for the page to scroll with, until a hold turns it into selecting.
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(dragging != SELECT);
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
@@ -459,7 +520,8 @@ final class TableEditor extends FrameLayout {
                     dragged = true;
                     removeCallbacks(hold);
                 }
-                if (held) return true;
+                if (held && !extending) return true;
+                if (extending && !dragged) return true;
                 switch (dragging) {
                     case COLUMN:
                         guide = limitColumn(moving, x);
@@ -481,7 +543,8 @@ final class TableEditor extends FrameLayout {
                         invalidate();
                         break;
                     case SELECT:
-                        if (dragged) {
+                        // Only after a hold: before that a drag scrolls the page.
+                        if (dragged && extending) {
                             int[] at = span.cellAt(p, Math.max(span.colX(0), Math.min(span.colX(span.columns()) - 1, x)),
                                     Math.max(0, Math.min(span.drawnHeight() - 1, y)));
                             if (at != null) selectRange(startR, startC, at[0], at[1]);
@@ -495,6 +558,12 @@ final class TableEditor extends FrameLayout {
                 removeCallbacks(hold);
                 int was = dragging;
                 dragging = NONE;
+                if (extending) {
+                    extending = false;
+                    if (!dragged) host.cellMenu(startR, startC);
+                    invalidate();
+                    return true;
+                }
                 if (held) {
                     invalidate();
                     return true;
@@ -529,6 +598,7 @@ final class TableEditor extends FrameLayout {
             }
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(hold);
+                extending = false;
                 dragging = NONE;
                 stroke = null;
                 invalidate();

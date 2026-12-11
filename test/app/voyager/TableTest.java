@@ -252,6 +252,45 @@ public class TableTest {
 
     @Test
     @Config(qualifiers = "w800dp-h1280dp-hdpi")
+    public void arrowKeysAndTabMoveBetweenCells() throws Exception {
+        WriteActivity a = Robolectric.buildActivity(WriteActivity.class).setup().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        a.editor().setText("T\n");
+        a.editor().setSelection(a.editor().length());
+        a.insertTable(3, 3);
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+        TableEditor ed = a.tableEditor();
+        ed.select(0, 0);
+        ed.cell.setText("ab");
+        ed.cell.setSelection(1);
+        // The cursor is inside the text: the arrow keys move it, not the cell.
+        key(ed, android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertArrayEquals(new int[] {0, 0, 0, 0}, ed.selection());
+        // At the end of the text, right goes to the next cell; left at its start comes back.
+        ed.cell.setSelection(2);
+        key(ed, android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertArrayEquals(new int[] {0, 1, 0, 1}, ed.selection());
+        key(ed, android.view.KeyEvent.KEYCODE_DPAD_LEFT);
+        assertArrayEquals(new int[] {0, 0, 0, 0}, ed.selection());
+        // Down and up change rows; Tab goes along the row and wraps to the next.
+        ed.cell.setSelection(0);
+        key(ed, android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+        assertArrayEquals(new int[] {1, 0, 1, 0}, ed.selection());
+        key(ed, android.view.KeyEvent.KEYCODE_DPAD_UP);
+        assertArrayEquals(new int[] {0, 0, 0, 0}, ed.selection());
+        key(ed, android.view.KeyEvent.KEYCODE_TAB);
+        key(ed, android.view.KeyEvent.KEYCODE_TAB);
+        key(ed, android.view.KeyEvent.KEYCODE_TAB);
+        assertArrayEquals(new int[] {1, 0, 1, 0}, ed.selection());
+    }
+
+    private static void key(TableEditor ed, int code) {
+        ed.cell.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code));
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-hdpi")
     public void tablesAreEditedOnThePage() throws Exception {
         WriteActivity a = Robolectric.buildActivity(WriteActivity.class).setup().get();
         shadowOf(Looper.getMainLooper()).idle();

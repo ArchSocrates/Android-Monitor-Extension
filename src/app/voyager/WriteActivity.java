@@ -31,6 +31,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.view.ScaleGestureDetector;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -269,10 +270,65 @@ public class WriteActivity extends GlassActivity {
         canvas.setClipChildren(false);
         canvas.setPadding(0, Ui.dp(14), 0, Ui.dp(240));
         canvas.addView(paper, at(-2, -2, Gravity.CENTER_HORIZONTAL));
-        ScrollView scroll = new ScrollView(this);
+        // Sideways too, for when the page is zoomed wider than the screen.
+        HorizontalScrollView across = new HorizontalScrollView(this);
+        across.setHorizontalScrollBarEnabled(false);
+        across.setFillViewport(true);
+        across.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        across.addView(canvas, new FrameLayout.LayoutParams(-2, -2));
+        pageAcross = across;
+        ScrollView scroll = new ScrollView(this) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                if (!pinchTouch(ev)) return super.dispatchTouchEvent(ev);
+                if (!pinchSent) {
+                    // The children are told their touch is over when two fingers start zooming.
+                    pinchSent = true;
+                    MotionEvent cancel = MotionEvent.obtain(ev);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                }
+                int action = ev.getActionMasked();
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    pinching = false;
+                    pinchSent = false;
+                }
+                return true;
+            }
+        };
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
-        scroll.addView(canvas, new FrameLayout.LayoutParams(-1, -2));
+        scroll.addView(across, new FrameLayout.LayoutParams(-1, -2));
+        pageScroll = scroll;
+        pinch = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScaleBegin(ScaleGestureDetector d) {
+                pinchScale = 1;
+                canvas.setPivotX(pageAcross.getScrollX() + d.getFocusX());
+                canvas.setPivotY(pageScroll.getScrollY() + d.getFocusY());
+                return true;
+            }
+
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                float now = zoomNow();
+                pinchScale = Math.max(MIN_ZOOM / now, Math.min(MAX_ZOOM / now, pinchScale * d.getScaleFactor()));
+                canvas.setScaleX(pinchScale);
+                canvas.setScaleY(pinchScale);
+                return true;
+            }
+
+            @Override
+            public void onScaleEnd(ScaleGestureDetector d) {
+                float fx = (pageAcross.getScrollX() + d.getFocusX()) / Math.max(1, canvas.getWidth());
+                float fy = (pageScroll.getScrollY() + d.getFocusY()) / Math.max(1, canvas.getHeight());
+                float scale = pinchScale;
+                canvas.setScaleX(1);
+                canvas.setScaleY(1);
+                if (Math.abs(scale - 1) > 0.02f) zoomTo(zoomNow() * scale, fx, fy, d.getFocusX(), d.getFocusY());
+            }
+        });
         page = scroll;
         FrameLayout.LayoutParams pp = at(-1, -1, Gravity.TOP);
         pp.topMargin = Ui.dp(176);
@@ -299,8 +355,10 @@ public class WriteActivity extends GlassActivity {
     private void setGeometry(int[] setup) {
         pageSetup = setup.clone();
         int avail = getResources().getDisplayMetrics().widthPixels - pageLeft - pageRight - 2 * Ui.dp(10);
-        float zoom = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, prefs.getInt("zoom", 1)))];
-        int width = zoom == 0 ? avail : Math.min(avail, Math.round(setup[0] / 15f * Ui.dp(1) * zoom));
+        float zoom = zoomSetting();
+        // Wider than the screen is fine: the page then scrolls sideways.
+        int width = zoom == 0 ? avail : Math.round(setup[0] / 15f * Ui.dp(1) * zoom);
+        pageWidthPx = width;
         pxPerTwip = width / (float) setup[0];
         int height = Math.round(setup[1] * pxPerTwip);
         int top = Math.round(setup[2] * pxPerTwip), right = Math.round(setup[3] * pxPerTwip);
@@ -318,6 +376,8 @@ public class WriteActivity extends GlassActivity {
             return l == null ? 0 : l.getLineTop(l.getLineForOffset(offset));
         };
     }
+
+    private int pageWidthPx = 1;
 
     private int contentWidth() { return Math.round((pageSetup[0] - pageSetup[3] - pageSetup[5]) * pxPerTwip); }
 
@@ -404,6 +464,61 @@ public class WriteActivity extends GlassActivity {
             } else if (tableEditor != null) handler.post(this::closeTable);
         }
         return false;
+    }
+
+    // ---- pinch to zoom
+
+    private static final float MIN_ZOOM = 0.4f, MAX_ZOOM = 3f;
+    private ScaleGestureDetector pinch;
+    private HorizontalScrollView pageAcross;
+    private ScrollView pageScroll;
+    private float pinchScale = 1;
+    private boolean pinching, pinchSent;
+
+    /** Zoom now, as a multiple of Docs' 100%. */
+    private float zoomNow() {
+        return pageWidthPx / Math.max(1f, pageSetup[0] / 15f * Ui.dp(1));
+    }
+
+    /** Feeds a touch to the pinch detector; true while two fingers are zooming (the page should not see the touch). */
+    private boolean pinchTouch(MotionEvent ev) {
+        if (pinch == null) return false;
+        pinch.onTouchEvent(ev);
+        if (pinch.isInProgress()) pinching = true;
+        return pinching;
+    }
+
+    /** Zooms the page to this multiple of 100%, keeping the point (fx, fy) of the page under the fingers at (px, py). */
+    private void zoomTo(float zoom, float fx, float fy, float px, float py) {
+        zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+        // Close to the width of the screen means "Fit width".
+        float fit = fitWidthPx() / Math.max(1f, pageSetup[0] / 15f * Ui.dp(1));
+        prefs.edit().putFloat("zoomf", Math.abs(zoom - fit) < 0.04f ? 0 : Math.round(zoom * 100) / 100f).apply();
+        changePage(pageSetup);
+        pageScroll.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                pageScroll.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                pageAcross.scrollTo(Math.round(fx * canvas.getWidth() - px), 0);
+                pageScroll.scrollTo(0, Math.round(fy * canvas.getHeight() - py));
+            }
+        });
+    }
+
+    private int fitWidthPx() {
+        return getResources().getDisplayMetrics().widthPixels - pageLeft - pageRight - 2 * Ui.dp(10);
+    }
+
+    /** The zoom setting: 0 for Fit width, else a multiple of 100%. Older versions saved a choice number. */
+    private float zoomSetting() {
+        if (prefs.contains("zoomf")) return prefs.getFloat("zoomf", 1);
+        return ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, prefs.getInt("zoom", 1)))];
+    }
+
+    private String zoomName() {
+        float z = zoomSetting();
+        for (int i = 0; i < ZOOMS.length; i++) if (ZOOMS[i] == z) return ZOOM_NAMES[i];
+        return Math.round(z * 100) + "%";
     }
 
     private float downX, downY;
@@ -1971,11 +2086,11 @@ public class WriteActivity extends GlassActivity {
                     });
                 }
             })));
-            row(list, "Zoom", ZOOM_NAMES[prefs.getInt("zoom", 1)], () -> push(new Page("ZOOM", l -> {
+            row(list, "Zoom", zoomName(), () -> push(new Page("ZOOM", l -> {
                 for (int i = 0; i < ZOOMS.length; i++) {
                     final int z = i;
-                    choice(l, ZOOM_NAMES[i], prefs.getInt("zoom", 1) == i, () -> {
-                        prefs.edit().putInt("zoom", z).apply();
+                    choice(l, ZOOM_NAMES[i], zoomSetting() == ZOOMS[i], () -> {
+                        prefs.edit().putFloat("zoomf", ZOOMS[z]).apply();
                         changePage(pageSetup);
                     });
                 }
