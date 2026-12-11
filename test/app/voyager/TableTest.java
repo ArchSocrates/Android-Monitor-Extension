@@ -566,7 +566,7 @@ public class TableTest {
         // The same pages as the PDF.
         DocPdf pdf = new DocPdf(a.editor().getText(), RichText.pxPerPt, a.pageSetup(), Fonts.get(a).variant(0, false, false));
         assertArrayEquals(lineStarts(l), pdf.lineStarts());
-        View scroll = (View) a.editor().getParent().getParent().getParent();
+        View scroll = (View) a.editor().getParent().getParent().getParent().getParent();
         scroll.scrollTo(0, g.stride - Ui.dp(320));
         HomeLayoutTest.shot(a, "write-table-split-editor");
     }

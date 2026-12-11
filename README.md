@@ -107,5 +107,6 @@ Voyager started as **Display Test**, an app that checked whether a Xiaomi Pad 8 
 - v2.3: Word-like tables in Write: edit cells on the page, a table toolbar, merged cells, nine cell alignments, cell colours, table styles, header rows and column resizing, all saved in .docx; Save as PDF straight from the settings menu.
 - v2.4: formatted text in table cells (bold, italic, underline, strikethrough, colour, highlight, font, size); tables carry on across pages a row at a time, with the header row repeated.
 - v2.5: Word's table tools: rulers above and beside a table like Google Docs, Edit table with the tools in a panel on the right, split cells, draw lines, delete cells, borders cell by cell, sort, formulas, AutoFit, row heights, table width and alignment, text direction, cell margins, style options, convert text to table and back, and an Insert Table dialog.
+- v2.6: in Write, a drag over a table scrolls the page (hold a cell, then drag, to select cells); pinch to zoom the page from 40% to 300% with sideways scrolling; arrow keys and Tab move between cells.
 
-v1.15 to v1.17, v1.21 and v2 to v2.5 were never tested on a device.
+v1.15 to v1.17, v1.21 and v2 to v2.6 were never tested on a device.
