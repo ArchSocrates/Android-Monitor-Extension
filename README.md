@@ -65,6 +65,8 @@ Voyager has no internet permission. Nothing you open or make leaves the phone.
 
 Connect the monitor (USB-C or a dock) and turn on mirroring. Voyager finds the monitor and shows the open tool on it while the phone keeps its own controls.
 
+**Cast to TV:** a TV that supports wireless casting (Miracast, Smart View, Screen mirroring) works the same way. Choose **Cast to TV** in the home screen's menu (the dots), under the monitor banner, or press any tool's monitor button while nothing is connected: Voyager opens Android's own cast screen, where you pick the TV. Once it connects, Android treats it as a second display, so Voyager shows the open tool on it like on a cable monitor. Voyager does not send anything itself, so it still needs no internet permission and works offline. It does not find Chromecast or DLNA devices by itself the way VLC does, because that needs network access; to put the whole screen on a Chromecast, use Android's Cast option in the quick settings.
+
 ## Install
 
 Download `Voyager-v<version>.apk` from the latest entry under **Releases** on GitHub and open it on the phone.
@@ -108,5 +110,6 @@ Voyager started as **Display Test**, an app that checked whether a Xiaomi Pad 8 
 - v2.4: formatted text in table cells (bold, italic, underline, strikethrough, colour, highlight, font, size); tables carry on across pages a row at a time, with the header row repeated.
 - v2.5: Word's table tools: rulers above and beside a table like Google Docs, Edit table with the tools in a panel on the right, split cells, draw lines, delete cells, borders cell by cell, sort, formulas, AutoFit, row heights, table width and alignment, text direction, cell margins, style options, convert text to table and back, and an Insert Table dialog.
 - v2.6: in Write, a drag over a table scrolls the page (hold a cell, then drag, to select cells); pinch to zoom the page from 40% to 300% with sideways scrolling; arrow keys and Tab move between cells.
+- v2.7: Cast to TV: opens Android's cast screen to pick a TV that supports wireless casting; the tools then show on it like on a monitor.
 
-v1.15 to v1.17, v1.21 and v2 to v2.6 were never tested on a device.
+v1.15 to v1.17, v1.21 and v2 to v2.7 were never tested on a device.

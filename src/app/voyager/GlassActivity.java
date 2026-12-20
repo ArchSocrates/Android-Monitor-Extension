@@ -290,10 +290,32 @@ public abstract class GlassActivity extends Activity {
         for (ImageView f : frames) f.animate().alpha(0).setDuration(600).start();
     }
 
+    /**
+     * Opens Android's own wireless display picker, where a TV that supports casting (Miracast,
+     * Smart View, Cast) can be chosen. Once it connects, it is a monitor like one on a cable, and
+     * the tools put their content on it. Nothing is sent by Voyager itself, so it needs no
+     * network permission. Returns false if this device has no such screen.
+     */
+    protected boolean castToTv() {
+        String[] actions = {Settings.ACTION_CAST_SETTINGS, "android.settings.WIFI_DISPLAY_SETTINGS"};
+        for (String action : actions) {
+            try {
+                startActivity(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return true;
+            } catch (RuntimeException e) {
+                // Not on this device: try the next one.
+            }
+        }
+        show("Open Cast, Smart View or Screen mirroring from the quick settings and choose the TV");
+        return false;
+    }
+
     /** True when a monitor is connected and the app may draw on it; otherwise explains why not. */
     protected boolean ensureMonitor() {
         if (PlayerService.monitor(this) == null) {
-            show("No monitor found. Connect it and tap Mirror.");
+            // Like VLC's cast button: with nothing connected, offer the TVs that can be cast to.
+            show("No monitor found. Choose a TV to cast to, or connect a cable.");
+            castToTv();
             return false;
         }
         if (!Settings.canDrawOverlays(this)) {

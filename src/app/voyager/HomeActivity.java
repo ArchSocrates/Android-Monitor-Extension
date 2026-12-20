@@ -492,6 +492,7 @@ public class HomeActivity extends GlassActivity {
         dropdown.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
         dropdown.setBackground(new Ui.Glass(Ui.dp(26), 0xF2302018, 0xF21C120D));
         dropdown.setElevation(Ui.dp(12));
+        menuRow(GlyphIcon.MONITOR, "Cast to TV", this::castToTv);
         menuRow(GlyphIcon.MONITOR, "Diagnostics", () -> startActivity(new Intent(this, DisplayDiagnosticsActivity.class)));
         if (!Recents.load(this).isEmpty()) menuRow(GlyphIcon.CLEAR, "Clear recent files", () -> {
             for (Recents.Entry e : Recents.load(this)) Recents.remove(this, e);
@@ -636,6 +637,15 @@ public class HomeActivity extends GlassActivity {
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
         rp.topMargin = Ui.dp(14);
         b.addView(row, rp);
+
+        TextView cast = text(14, Ui.OCHRE, false);
+        cast.setGravity(Gravity.START);
+        cast.setText("Cast to another TV");
+        cast.setContentDescription("Cast to TV");
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, Ui.dp(36));
+        cp.topMargin = Ui.dp(6);
+        b.addView(cast, cp);
+        Ui.pressable(cast, 0.95f, this::castToTv);
 
         bannerShowing = text(13, 0xCCFFFFFF, false);
         bannerShowing.setGravity(Gravity.START);

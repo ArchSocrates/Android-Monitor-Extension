@@ -261,6 +261,32 @@ public class HomeLayoutTest {
         assertTrue("Diagnostics is in the menu", diagnostics);
     }
 
+    /** Cast to TV opens Android's own cast picker, and needs no network permission. */
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-port-xhdpi")
+    public void castToTvOpensTheSystemPicker() throws Exception {
+        HomeActivity a = start();
+        // A device with a cast screen: something answers the intent.
+        android.content.pm.ResolveInfo info = new android.content.pm.ResolveInfo();
+        info.activityInfo = new android.content.pm.ActivityInfo();
+        info.activityInfo.packageName = "com.android.settings";
+        info.activityInfo.name = "CastSettings";
+        shadowOf(a.getPackageManager()).addResolveInfoForIntent(new android.content.Intent(android.provider.Settings.ACTION_CAST_SETTINGS), info);
+        a.openDropdown();
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        ArrayList<View> found = new ArrayList<>();
+        find(a.getWindow().getDecorView(), View.class, found);
+        View cast = null;
+        for (View v : found) if ("Cast to TV".contentEquals(String.valueOf(v.getContentDescription())) && v.isShown()) cast = v;
+        assertTrue("Cast to TV is in the menu", cast != null);
+        tap(cast);
+        android.content.Intent next = shadowOf(a).getNextStartedActivity();
+        assertTrue("the cast picker opens, got " + next, next != null && android.provider.Settings.ACTION_CAST_SETTINGS.equals(next.getAction()));
+        // Voyager sends nothing itself: still no internet permission.
+        String[] asked = a.getPackageManager().getPackageInfo(a.getPackageName(), android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions;
+        for (String p : asked == null ? new String[0] : asked) assertTrue(p, !p.equals("android.permission.INTERNET"));
+    }
+
     @Test
     @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
     public void filtersShowOneKind() throws Exception {
