@@ -82,6 +82,8 @@ public class PlayerService extends Service {
     private int layoutCallbacks, aspectSets, voutEvents;
     private int lastDisplayed = -1, lastLost, lastDecoded;
     private long lastSample;
+    /** For the stats: when playback was asked to start, how long until the picture, how long the last seek call took. */
+    private long playRequested, firstPictureMs = -1, lastSeekMs = -1;
     private String rates = "measuring...";
     private String statsText = "";
     private final Runnable sampler = new Runnable() {
@@ -135,8 +137,37 @@ public class PlayerService extends Service {
         }
     }
 
+    /**
+     * Jumps to a time. The jump goes to the nearest keyframe rather than the exact frame: an exact
+     * seek in a 4K film has to decode forward from an earlier keyframe first, which the TV shows
+     * as a long pause (and a cast screen adds its own delay on top).
+     */
     void seekTo(int position) {
-        if (ready) player.setTime(Math.max(0, Math.min(position, duration())));
+        if (!ready) return;
+        long started = android.os.SystemClock.elapsedRealtime();
+        player.setTime(Math.max(0, Math.min(position, duration())), true);
+        lastSeekMs = android.os.SystemClock.elapsedRealtime() - started;
+    }
+
+    // ---- sound against picture
+
+    static final int MAX_AUDIO_DELAY_MS = 2000;
+
+    /** How far the sound is moved later (plus) or earlier (minus), in milliseconds; kept between videos. */
+    int audioDelayMs() { return getSharedPreferences("video", MODE_PRIVATE).getInt("audioDelay", 0); }
+
+    /**
+     * Moves the sound against the picture. A TV on a cast link often plays the sound a little
+     * before or after what it shows; this lines them up again.
+     */
+    void setAudioDelayMs(int ms) {
+        ms = Math.max(-MAX_AUDIO_DELAY_MS, Math.min(MAX_AUDIO_DELAY_MS, ms));
+        getSharedPreferences("video", MODE_PRIVATE).edit().putInt("audioDelay", ms).apply();
+        applyAudioDelay();
+    }
+
+    private void applyAudioDelay() {
+        if (player != null) player.setAudioDelay(audioDelayMs() * 1000L);
     }
 
     void setMode(int modeId) {
@@ -224,6 +255,9 @@ public class PlayerService extends Service {
                 .append(test(0) ? "software only" : "automatic (hardware if possible)").append('\n');
         b.append("Frame rate hint: ").append(hintNote).append(". Audio: ")
                 .append(test(2) ? "stereo downmix" : "as file").append(optionNote).append('\n');
+        b.append("Start: ").append(firstPictureMs >= 0 ? "picture after " + firstPictureMs + " ms" : "waiting for the picture")
+                .append(". Last seek call: ").append(lastSeekMs >= 0 ? lastSeekMs + " ms" : "none")
+                .append(". Sound moved: ").append(audioDelayMs() > 0 ? "+" : "").append(audioDelayMs()).append(" ms").append('\n');
         b.append("Layout callbacks ").append(layoutCallbacks).append(", aspect sets ").append(aspectSets)
                 .append(", video outputs ").append(voutEvents).append('\n');
         b.append(systemState());
@@ -520,11 +554,13 @@ public class PlayerService extends Service {
                 switch (event.type) {
                     case MediaPlayer.Event.Vout:
                         voutEvents++;
+                        if (firstPictureMs < 0) firstPictureMs = android.os.SystemClock.elapsedRealtime() - playRequested;
                         break;
                     case MediaPlayer.Event.Playing:
                         ready = true;
                         if (resumeAt > 0) { player.setTime(resumeAt); resumeAt = -1; }
                         ended = false;
+                        applyAudioDelay();
                         wake.acquire();
                         fit();
                         notifyState();
@@ -566,6 +602,9 @@ public class PlayerService extends Service {
         media = new Media(vlc, file.getFileDescriptor());
         media.setHWDecoderEnabled(!test(0), false);
         player.setMedia(media);
+        playRequested = android.os.SystemClock.elapsedRealtime();
+        firstPictureMs = -1;
+        lastSeekMs = -1;
         player.play();
     }
 

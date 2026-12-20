@@ -882,6 +882,12 @@ public class PlayerActivity extends Activity {
         });
     }
 
+    private void action(LinearLayout list, String name, Runnable action) {
+        LinearLayout r = rowShell(list);
+        r.addView(label(name, Ui.WHITE), new LinearLayout.LayoutParams(0, -2, 1));
+        Ui.pressable(r, 0.97f, action);
+    }
+
     private void danger(LinearLayout list, String name, Runnable action) {
         LinearLayout r = rowShell(list);
         r.setGravity(Gravity.CENTER);
@@ -908,6 +914,7 @@ public class PlayerActivity extends Activity {
                 row(list, "Playback speed", speed(s.speed), () -> push(speedPage()));
                 row(list, "Captions", trackName(s.subtitleTracks(), s.subtitleTrack()), () -> push(captionsPage()));
                 row(list, "Audio track", trackName(s.audioTracks(), s.audioTrack()), () -> push(audioPage()));
+                row(list, "Audio delay", delayName(s.audioDelayMs()), () -> push(audioDelayPage()));
                 row(list, "Screen fit", PlayerService.FITS[s.screenFit].split(" ")[0], () -> push(fitPage()));
                 toggle(list, "Loop video", s.looping, s::setLooping);
             }
@@ -932,6 +939,34 @@ public class PlayerActivity extends Activity {
             for (Display.Mode m : d.getSupportedModes()) {
                 choice(list, PlayerService.describe(m), m.getModeId() == current, () -> s.setMode(m.getModeId()));
             }
+        });
+    }
+
+    private static String delayName(int ms) { return (ms > 0 ? "+" : "") + ms + " ms"; }
+
+    /**
+     * Lines the sound up with the picture. On a cast screen the TV often shows the picture a little
+     * after the sound: move the sound later (plus) until the voices match the lips.
+     */
+    private Page audioDelayPage() {
+        return new Page("AUDIO DELAY", list -> {
+            PlayerService s = PlayerService.running;
+            if (s == null) return;
+            TextView now = label(delayName(s.audioDelayMs()), Ui.WHITE);
+            now.setGravity(Gravity.CENTER);
+            now.setTextSize(22);
+            list.addView(now, new LinearLayout.LayoutParams(-1, Ui.dp(56)));
+            int[] steps = {500, 100, 50, -50, -100, -500};
+            for (int step : steps) {
+                action(list, step > 0 ? "Sound later  +" + step + " ms" : "Sound earlier  \u2212" + -step + " ms", () -> {
+                    s.setAudioDelayMs(s.audioDelayMs() + step);
+                    refreshSheet();
+                });
+            }
+            action(list, "Back to 0", () -> {
+                s.setAudioDelayMs(0);
+                refreshSheet();
+            });
         });
     }
 
