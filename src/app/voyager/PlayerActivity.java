@@ -956,7 +956,7 @@ public class PlayerActivity extends Activity {
             now.setGravity(Gravity.CENTER);
             now.setTextSize(22);
             list.addView(now, new LinearLayout.LayoutParams(-1, Ui.dp(56)));
-            int[] steps = {500, 100, 50, -50, -100, -500};
+            int[] steps = {1000, 500, 100, 50, -50, -100, -500, -1000};
             for (int step : steps) {
                 action(list, step > 0 ? "Sound later  +" + step + " ms" : "Sound earlier  \u2212" + -step + " ms", () -> {
                     s.setAudioDelayMs(s.audioDelayMs() + step);

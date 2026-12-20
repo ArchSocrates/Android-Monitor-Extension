@@ -151,7 +151,7 @@ public class PlayerService extends Service {
 
     // ---- sound against picture
 
-    static final int MAX_AUDIO_DELAY_MS = 2000;
+    static final int MAX_AUDIO_DELAY_MS = 5000;
 
     /** How far the sound is moved later (plus) or earlier (minus), in milliseconds; kept between videos. */
     int audioDelayMs() { return getSharedPreferences("video", MODE_PRIVATE).getInt("audioDelay", 0); }
