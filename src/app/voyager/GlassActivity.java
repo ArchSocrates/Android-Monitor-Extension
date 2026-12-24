@@ -178,8 +178,9 @@ public abstract class GlassActivity extends Activity {
             int room = getResources().getDisplayMetrics().widthPixels - 2 * (edge + sideSpace) - Ui.dp(56);
             title.setMaxWidth(room);
             subtitle.setMaxWidth(room);
-            pill.addView(title);
-            pill.addView(subtitle);
+            // Wrapped, not stretched: a longer title later widens the capsule.
+            pill.addView(title, new LinearLayout.LayoutParams(-2, -2));
+            pill.addView(subtitle, new LinearLayout.LayoutParams(-2, -2));
             centre = pill;
             FrameLayout.LayoutParams cp = at(-2, size, Gravity.CENTER);
             cp.leftMargin = cp.rightMargin = sideSpace;

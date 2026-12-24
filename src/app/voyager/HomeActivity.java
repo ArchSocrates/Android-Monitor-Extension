@@ -59,7 +59,8 @@ public class HomeActivity extends GlassActivity {
             new Tool(GlyphIcon.ADD, "Make PDF", "Pictures into a PDF", PdfMakerActivity.class, PDFS, 0xF0C7772F, 0xF0733712, 0xFFFFE1BC),
             new Tool(GlyphIcon.WRITE, "Write", "Documents, like Word", WriteActivity.class, DOCUMENTS, 0xF04D6573, 0xF024323B, 0xFFD8E8EF),
             new Tool(GlyphIcon.PLAY, "Videos", "Play on a monitor", PlayerActivity.class, VIDEOS, 0xF06A3A50, 0xF0331828, 0xFFF2C9DA),
-            new Tool(GlyphIcon.CALENDAR, "Calendar", "Events and reminders", CalendarActivity.class, PLANS, 0xF0A8643A, 0xF0502A14, 0xFFFFD9B5)};
+            new Tool(GlyphIcon.CALENDAR, "Calendar", "Events and reminders", CalendarActivity.class, PLANS, 0xF0A8643A, 0xF0502A14, 0xFFFFD9B5),
+            new Tool(GlyphIcon.NOTE, "Notes", "Notes and checklists", NotesActivity.class, PLANS, 0xF06B7F4A, 0xF0323D20, 0xFFE4EDC9)};
 
     private static final int OPEN_FILE = 41;
 
