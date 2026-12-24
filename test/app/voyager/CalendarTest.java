@@ -57,10 +57,11 @@ public class CalendarTest {
         CalendarStore s = new CalendarStore(f, ZONE);
         CalendarStore.Event weekly = event(s, "Gym", LocalDateTime.of(2026, 1, 5, 18, 0), 90);
         weekly.repeat = CalendarStore.WEEKLY;
-        weekly.remind = 30;
+        weekly.reminders[0] = 30;
         s.put(weekly);
         CalendarStore.Event monthly = event(s, "Rent", LocalDateTime.of(2026, 1, 31, 9, 0), 0);
         monthly.repeat = CalendarStore.MONTHLY;
+        monthly.monthly = CalendarStore.LAST_DAY;
         s.put(monthly);
         CalendarStore.Event trip = new CalendarStore.Event();
         trip.title = "Trip";
@@ -87,7 +88,7 @@ public class CalendarTest {
         assertEquals(5, gym);
         assertEquals(1, rent);
         assertEquals(1, tripDays);
-        // February has no 31st: the repeat falls on the 28th.
+        // On the last day of the month: February's is the 28th.
         assertEquals(LocalDate.of(2026, 2, 28), again.dateOf(again.on(LocalDate.of(2026, 2, 28)).get(0).start));
         // The trip shows on each of its three days and not the day it ends at midnight.
         assertEquals(1, again.on(LocalDate.of(2026, 3, 11)).size());
@@ -113,7 +114,10 @@ public class CalendarTest {
         e.place = "Plaka";
         e.notes = "Bring wine\nand a long note that goes on and on so the line has to fold past seventy five bytes ✓ ✓ ✓";
         e.repeat = CalendarStore.YEARLY;
-        e.remind = 60;
+        e.reminders[0] = 60;
+        e.reminders[1] = 1440;
+        e.interval = 2;
+        e.skipped.add(s.at(LocalDateTime.of(2028, 12, 24, 20, 30)));
         s.put(e);
         CalendarStore.Event day = new CalendarStore.Event();
         day.title = "Holiday";
@@ -138,7 +142,11 @@ public class CalendarTest {
         assertEquals(e.start, back.start);
         assertEquals(e.end, back.end);
         assertEquals(CalendarStore.YEARLY, back.repeat);
-        assertEquals(60, back.remind);
+        assertEquals(60, back.reminders[0]);
+        assertEquals(1440, back.reminders[1]);
+        assertEquals(2, back.interval);
+        assertEquals(1, back.skipped.size());
+        assertEquals("Personal", other.calendar(back.calendar).name);
         // A whole day stays the same date wherever it is opened.
         assertEquals(LocalDate.of(2026, 12, 25), other.dateOf(hol.start));
         assertEquals(LocalDate.of(2026, 12, 26), other.dateOf(hol.end));
@@ -152,7 +160,7 @@ public class CalendarTest {
         assertEquals("Standup", st.title);
         assertEquals(11, t.timeOf(st.start).getHour());
         assertEquals(15 * 60_000L, st.length());
-        assertEquals(10, st.remind);
+        assertEquals(10, st.reminders[0]);
     }
 
     private CalendarActivity start() {
@@ -165,21 +173,35 @@ public class CalendarTest {
         int[] hours = {10, 13, 16, 9, 7};
         for (int i = 0; i < names.length; i++) {
             CalendarStore.Event e = event(s, names[i], monday.plusDays(i).atTime(hours[i], 0), i == 4 ? 210 : 60);
-            e.color = CalendarStore.COLORS[i];
-            if (i == 3) e.repeat = CalendarStore.DAILY;
+            e.calendar = s.calendars.get(i % 3).id;
+            if (i == 3) {
+                e.repeat = CalendarStore.WEEKLY;
+                e.weekdays = 0x1F;
+            }
             s.put(e);
         }
         CalendarStore.Event clash = event(s, "Call with the bank", monday.atTime(10, 30), 45);
-        clash.color = CalendarStore.COLORS[5];
+        clash.calendar = s.calendars.get(1).id;
         s.put(clash);
+        CalendarStore.Event task = event(s, "Pay the bills", monday.plusDays(1).atTime(12, 0), 0);
+        task.task = true;
+        task.done.add(task.start);
+        s.put(task);
         CalendarStore.Event birthday = new CalendarStore.Event();
         birthday.title = "Nikos's birthday";
         birthday.allDay = true;
         birthday.repeat = CalendarStore.YEARLY;
         birthday.start = s.startOfDay(monday.plusDays(2));
         birthday.end = s.startOfDay(monday.plusDays(3));
-        birthday.color = CalendarStore.COLORS[1];
+        birthday.calendar = s.calendars.get(3).id;
         s.put(birthday);
+        CalendarStore.Event trip = new CalendarStore.Event();
+        trip.title = "Trip to Crete";
+        trip.allDay = true;
+        trip.start = s.startOfDay(monday.plusDays(4));
+        trip.end = s.startOfDay(monday.plusDays(10));
+        trip.calendar = s.calendars.get(2).id;
+        s.put(trip);
         s.save();
         RuntimeEnvironment.setQualifiers("w400dp-h860dp-xhdpi");
         controller = Robolectric.buildActivity(CalendarActivity.class).setup();
@@ -194,22 +216,28 @@ public class CalendarTest {
     @Test
     public void everyViewDraws() throws Exception {
         CalendarActivity a = start();
-        assertEquals(7, a.store().events.size());
-        for (int m = 0; m < 4; m++) {
-            final int mode = m;
-            a.runOnUiThread(() -> {
-                try {
-                    java.lang.reflect.Method set = CalendarActivity.class.getDeclaredMethod("setMode", int.class);
-                    set.setAccessible(true);
-                    set.invoke(a, mode);
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            });
+        assertEquals(9, a.store().events.size());
+        String[] names = {"daily", "weekly", "monthly", "month-and-day", "yearly", "list"};
+        for (int v = 0; v < CalendarActivity.VIEWS.length; v++) {
+            final int view = v;
+            a.runOnUiThread(() -> a.chooseView(view));
             idle();
-            assertEquals(m, a.mode());
-            shot(a, "calendar-" + new String[] {"month", "week", "day", "agenda"}[m]);
+            assertEquals(v, a.view());
+            shot(a, "calendar-" + names[v]);
         }
+        a.runOnUiThread(() -> a.setQuery("lunch"));
+        idle();
+        shot(a, "calendar-search");
+        a.runOnUiThread(() -> a.setQuery(""));
+        // Hiding a calendar hides its events.
+        CalendarStore.Cal work = a.store().calendars.get(1);
+        work.visible = false;
+        LocalDate today = LocalDate.now();
+        LocalDate monday = today.minusDays(today.getDayOfWeek().getValue() - 1);
+        int shown = a.store().between(a.store().startOfDay(monday), a.store().startOfDay(monday.plusDays(7))).size();
+        work.visible = true;
+        int all = a.store().between(a.store().startOfDay(monday), a.store().startOfDay(monday.plusDays(7))).size();
+        assertTrue(shown < all);
     }
 
     @Test
@@ -221,8 +249,9 @@ public class CalendarTest {
         assertTrue(a.sheetOpen());
         shot(a, "calendar-new-event");
         a.draft().title = "Haircut";
-        a.draft().remind = 15;
-        a.saveDraft();
+        a.draft().reminders[0] = 15;
+        a.draft().reminders[1] = 60;
+        a.saveDraft(0);
         idle();
         assertTrue(!a.sheetOpen());
         CalendarStore fresh = CalendarStore.open(RuntimeEnvironment.getApplication());
@@ -237,6 +266,180 @@ public class CalendarTest {
         // The reminder alarm is set.
         android.app.AlarmManager am = a.getSystemService(android.app.AlarmManager.class);
         assertNotNull(shadowOf(am).peekNextScheduledAlarm());
+    }
+
+    @Test
+    public void fossifyStyleRepeats() throws Exception {
+        CalendarStore s = new CalendarStore(null, ZONE);
+        // Every two weeks on Monday and Thursday, six times.
+        CalendarStore.Event a = event(s, "Class", LocalDateTime.of(2026, 3, 2, 18, 0), 60);
+        a.repeat = CalendarStore.WEEKLY;
+        a.interval = 2;
+        a.weekdays = CalendarStore.bit(java.time.DayOfWeek.MONDAY) | CalendarStore.bit(java.time.DayOfWeek.THURSDAY);
+        a.count = 6;
+        s.put(a);
+        List<CalendarStore.Occurrence> l = s.between(s.startOfDay(LocalDate.of(2026, 1, 1)), s.startOfDay(LocalDate.of(2027, 1, 1)));
+        assertEquals(6, l.size());
+        int[] days = {2, 5, 16, 19, 30};
+        for (int i = 0; i < 5; i++) assertEquals(days[i], s.dateOf(l.get(i).start).getDayOfMonth());
+        assertEquals(LocalDate.of(2026, 4, 2), s.dateOf(l.get(5).start));
+
+        // The fourth Tuesday of each month, until the end of June.
+        CalendarStore t = new CalendarStore(null, ZONE);
+        CalendarStore.Event b = event(t, "Board", LocalDateTime.of(2026, 1, 27, 10, 0), 60);
+        b.repeat = CalendarStore.MONTHLY;
+        b.monthly = CalendarStore.NTH_WEEKDAY;
+        b.until = t.startOfDay(LocalDate.of(2026, 7, 1)) - 1;
+        t.put(b);
+        l = t.between(t.startOfDay(LocalDate.of(2026, 1, 1)), t.startOfDay(LocalDate.of(2027, 1, 1)));
+        assertEquals(6, l.size());
+        for (CalendarStore.Occurrence o : l) {
+            LocalDate d = t.dateOf(o.start);
+            assertEquals(java.time.DayOfWeek.TUESDAY, d.getDayOfWeek());
+            assertEquals(4, CalendarStore.nth(d));
+        }
+        assertEquals("Monthly, on the fourth Tuesday, until 30 Jun 2026", CalendarStore.ruleText(b, LocalDate.of(2026, 1, 27)));
+
+        // The last Friday; the same day skips months without it.
+        CalendarStore u = new CalendarStore(null, ZONE);
+        CalendarStore.Event c = event(u, "Drinks", LocalDateTime.of(2026, 1, 30, 19, 0), 60);
+        c.repeat = CalendarStore.MONTHLY;
+        c.monthly = CalendarStore.LAST_WEEKDAY;
+        u.put(c);
+        CalendarStore.Event d = event(u, "On the 31st", LocalDateTime.of(2026, 1, 31, 8, 0), 30);
+        d.repeat = CalendarStore.MONTHLY;
+        u.put(d);
+        assertEquals(1, u.on(LocalDate.of(2026, 2, 27)).size());
+        assertEquals(1, u.on(LocalDate.of(2026, 5, 29)).size());
+        assertEquals(0, u.on(LocalDate.of(2026, 2, 28)).size());
+        assertEquals(1, u.on(LocalDate.of(2026, 3, 31)).size());
+        assertEquals(0, u.on(LocalDate.of(2026, 4, 30)).size());
+
+        // Changing or deleting one of a series.
+        long third = l.get(2).start;
+        assertEquals(2, t.indexOf(b, third));
+        t.skip(b, third);
+        assertEquals(5, t.between(t.startOfDay(LocalDate.of(2026, 1, 1)), t.startOfDay(LocalDate.of(2027, 1, 1))).size());
+        CalendarStore.Event rest = t.from(b, l.get(4).start);
+        assertTrue(t.endBefore(b, l.get(4).start));
+        rest.title = "Board, new room";
+        t.put(rest);
+        l = t.between(t.startOfDay(LocalDate.of(2026, 1, 1)), t.startOfDay(LocalDate.of(2027, 1, 1)));
+        assertEquals(5, l.size());
+        assertEquals("Board, new room", l.get(4).event.title);
+        assertEquals("Board", l.get(2).event.title);
+
+        // Rules go out and come back in .ics files.
+        CalendarStore back = new CalendarStore(null, ZONE);
+        String ics = s.toIcs() + t.toIcs() + u.toIcs();
+        assertTrue(ics.contains("BYDAY=MO,TH"));
+        assertTrue(ics.contains("BYDAY=4TU"));
+        assertTrue(ics.contains("BYDAY=-1FR"));
+        assertTrue(ics.contains("COUNT=6"));
+        assertTrue(ics.contains("EXDATE"));
+        back.importIcs(ics);
+        assertEquals(5, back.events.size());
+        for (CalendarStore.Event e : back.events) {
+            CalendarStore from = e.title.equals("Class") ? s : e.title.startsWith("Board") ? t : u;
+            CalendarStore.Event o = null;
+            for (CalendarStore.Event x : from.events) if (x.title.equals(e.title)) o = x;
+            assertEquals(e.title, o.repeat, e.repeat);
+            assertEquals(e.title, o.interval, e.interval);
+            assertEquals(e.title, o.weekdays, e.weekdays);
+            assertEquals(e.title, o.monthly, e.monthly);
+            assertEquals(e.title, o.count, e.count);
+            assertEquals(e.title, o.skipped, e.skipped);
+            assertEquals(e.title, o.until == 0, e.until == 0);
+        }
+    }
+
+    @Test
+    public void tasksCalendarsAndOldFiles() throws Exception {
+        File f = File.createTempFile("cal", ".json");
+        // A file from version 3.0.
+        String old = "{\"events\":[{\"id\":4,\"title\":\"Rent\",\"place\":\"\",\"notes\":\"\",\"start\":"
+                + LocalDateTime.of(2026, 1, 31, 9, 0).atZone(ZONE).toInstant().toEpochMilli()
+                + ",\"end\":0,\"allDay\":false,\"color\":-2054313,\"repeat\":3,\"remind\":30}]}";
+        java.nio.file.Files.write(f.toPath(), old.getBytes("UTF-8"));
+        CalendarStore s = new CalendarStore(f, ZONE);
+        assertEquals(1, s.events.size());
+        CalendarStore.Event rent = s.events.get(0);
+        assertEquals(30, rent.reminders[0]);
+        assertEquals("v3.0 colours stay", -2054313, rent.color);
+        assertEquals(-2054313, s.colorOf(rent));
+        assertEquals(5, s.calendars.size());
+        assertEquals(1, s.on(LocalDate.of(2026, 2, 28)).size());
+
+        // A task each Monday, ticked off once.
+        CalendarStore.Event task = event(s, "Bins out", LocalDateTime.of(2026, 3, 2, 20, 0), 0);
+        task.task = true;
+        task.repeat = CalendarStore.WEEKLY;
+        task.reminders[0] = 0;
+        task.calendar = s.calendars.get(2).id;
+        s.put(task);
+        task.done.add(s.at(LocalDateTime.of(2026, 3, 9, 20, 0)));
+        assertTrue(s.on(LocalDate.of(2026, 3, 9)).get(0).done());
+        assertTrue(!s.on(LocalDate.of(2026, 3, 16)).get(0).done());
+        // No reminder for a task already done.
+        assertEquals(0, s.reminders(s.at(LocalDateTime.of(2026, 3, 9, 19, 0)), s.at(LocalDateTime.of(2026, 3, 9, 21, 0))).size());
+        assertEquals(1, s.reminders(s.at(LocalDateTime.of(2026, 3, 16, 19, 0)), s.at(LocalDateTime.of(2026, 3, 16, 21, 0))).size());
+        // Hidden calendars hide their events but still remind.
+        s.calendars.get(2).visible = false;
+        assertEquals(0, s.on(LocalDate.of(2026, 3, 16)).size());
+        assertEquals(1, s.reminders(s.at(LocalDateTime.of(2026, 3, 16, 19, 0)), s.at(LocalDateTime.of(2026, 3, 16, 21, 0))).size());
+        CalendarStore.Cal club = s.addCalendar("Club", CalendarStore.COLORS[7]);
+        task.calendar = club.id;
+        task.color = 0;
+        assertEquals(CalendarStore.COLORS[7], s.colorOf(task));
+        s.save();
+        CalendarStore again = new CalendarStore(f, ZONE);
+        assertEquals(6, again.calendars.size());
+        assertTrue(!again.calendars.get(2).visible);
+        CalendarStore.Event t2 = again.find(task.id);
+        assertTrue(t2.task);
+        assertEquals(1, t2.done.size());
+        assertEquals("Club", again.calendar(t2.calendar).name);
+        again.removeCalendar(again.calendar(club.id));
+        assertEquals(again.calendars.get(0).id, again.find(task.id).calendar);
+        f.delete();
+    }
+
+    @Test
+    public void editingOneOfARepeatingEvent() throws Exception {
+        CalendarActivity a = start();
+        CalendarStore s = a.store();
+        LocalDate today = LocalDate.now();
+        LocalDate monday = today.minusDays(today.getDayOfWeek().getValue() - 1);
+        // The stand-up repeats each weekday from Thursday.
+        CalendarStore.Occurrence next = null;
+        for (CalendarStore.Occurrence o : s.on(monday.plusDays(7))) if (o.event.title.equals("Team stand-up")) next = o;
+        assertNotNull(next);
+        long id = next.event.id;
+        final CalendarStore.Occurrence open = next;
+        a.runOnUiThread(() -> a.openOccurrence(open));
+        idle();
+        a.draft().title = "Stand-up, short";
+        a.saveDraft(0);
+        idle();
+        int orig = 0, changed = 0;
+        for (CalendarStore.Occurrence o : s.between(s.startOfDay(monday), s.startOfDay(monday.plusDays(14)))) {
+            if (o.event.title.equals("Team stand-up")) orig++;
+            if (o.event.title.equals("Stand-up, short")) changed++;
+        }
+        assertEquals(1, changed);
+        assertEquals(6, orig);
+        // Delete this and later ones.
+        CalendarStore.Occurrence later = null;
+        for (CalendarStore.Occurrence o : s.on(monday.plusDays(9))) if (o.event.id == id) later = o;
+        final CalendarStore.Occurrence del = later;
+        a.runOnUiThread(() -> a.openOccurrence(del));
+        idle();
+        a.deleteDraft(1);
+        idle();
+        orig = 0;
+        for (CalendarStore.Occurrence o : s.between(s.startOfDay(monday), s.startOfDay(monday.plusDays(60)))) if (o.event.id == id) orig++;
+        assertEquals(3, orig);
+        shot(a, "calendar-after-edits");
     }
 
     static void shot(android.app.Activity a, String name) throws Exception {
