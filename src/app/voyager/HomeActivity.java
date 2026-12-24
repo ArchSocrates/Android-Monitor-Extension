@@ -54,6 +54,7 @@ public class HomeActivity extends GlassActivity {
     private static final Tool[] TOOLS = {
             new Tool(GlyphIcon.PHOTO, "Photos", "View and present", PhotoActivity.class, PHOTOS, 0xF0B98A36, 0xF0735218, 0xFFFFE4A6),
             new Tool(GlyphIcon.FILTER, "Edit photo", "Crop, adjust, add text", EditorActivity.class, PHOTOS, 0xF0B5573D, 0xF0662A1C, 0xFFFFCDB8),
+            new Tool(GlyphIcon.BRUSH, "Draw", "Pens, colours, shapes", DrawActivity.class, PHOTOS, 0xF0C2654E, 0xF05E2618, 0xFFFFD3C4),
             new Tool(GlyphIcon.DOC, "PDF", "Read and draw on", PdfActivity.class, PDFS, 0xF09A7859, 0xF0573F2C, 0xFFF7E5CF),
             new Tool(GlyphIcon.PAGES, "PDF tools", "Merge, split, compress", PdfToolsActivity.class, PDFS, 0xF07D5237, 0xF03B2416, 0xFFF3CFAA),
             new Tool(GlyphIcon.ADD, "Make PDF", "Pictures into a PDF", PdfMakerActivity.class, PDFS, 0xF0C7772F, 0xF0733712, 0xFFFFE1BC),
@@ -147,7 +148,7 @@ public class HomeActivity extends GlassActivity {
         column.addView(title, tp);
         TextView tagline = text(15, 0x99FFF1E0, false);
         tagline.setGravity(Gravity.START);
-        tagline.setText("Photos, PDFs and documents. Works offline.");
+        tagline.setText("Photos, PDFs, documents and plans. Works offline.");
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-2, -2);
         gp.topMargin = Ui.dp(8);
         column.addView(tagline, gp);

@@ -39,7 +39,7 @@ import java.util.ArrayList;
 public class HomeLayoutTest {
     private ActivityController<HomeActivity> controller;
     static final java.util.List<String> TOOL_NAMES = java.util.Arrays.asList(
-            "Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos", "Calendar", "Notes");
+            "Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos", "Calendar", "Notes", "Draw");
 
     @After
     public void tearDown() {

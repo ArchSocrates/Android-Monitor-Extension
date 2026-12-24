@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="34" android:versionName="3.1">
+    android:versionCode="35" android:versionName="3.2">
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -40,6 +40,8 @@
         android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
     <activity android:name=".NotesActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
+    <activity android:name=".DrawActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:windowSoftInputMode="adjustPan" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
     <receiver android:name=".CalendarAlarm" android:exported="false">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED"/>
