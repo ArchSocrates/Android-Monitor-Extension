@@ -19,9 +19,10 @@ final class GlyphIcon extends View {
             CLEAR = 23, TEXT = 24, ALIGN_LEFT = 25, ALIGN_CENTER = 26, ALIGN_RIGHT = 27, CHECKLIST = 28,
             INDENT = 29, OUTDENT = 30, CLEAR_FORMAT = 31, KEYBOARD = 32, OUTLINE = 33, MONITOR = 34,
             TABLE = 35, PAGE_BREAK = 36, ROTATE = 37, CROP = 38, ADD = 39, FILTER = 40, PAGES = 41, DOTS = 42,
-            CALENDAR = 43, NOTE = 44, BRUSH = 45, ERASER = 46, SHAPES = 47, SEARCH = 48, PIN = 49;
+            CALENDAR = 43, NOTE = 44, BRUSH = 45, ERASER = 46, SHAPES = 47, SEARCH = 48, PIN = 49,
+            LAYERS = 50, FILL = 51, PICKER = 52, EYE = 53;
     /** How many icons there are, for tests that draw them all. */
-    static final int COUNT = 50;
+    static final int COUNT = 54;
     static final int DECO_NONE = 0, DECO_UNDERLINE = 1, DECO_STRIKE = 2, DECO_BAR = 3;
     private String text = "";
     private int deco;
@@ -423,6 +424,39 @@ final class GlyphIcon extends View {
                 poly(c, line, true, -0.16f, -0.42f, 0.16f, -0.42f, 0.1f, -0.06f, 0.26f, 0.08f, -0.26f, 0.08f, -0.1f, -0.06f);
                 ln(c, 0, 0.08f, 0, 0.44f);
                 acc(c, -0.06f, -0.32f, -0.04f, -0.12f);
+                break;
+            case LAYERS:
+                // Three sheets stacked, the top one lit.
+                poly(c, accent, true, 0, -0.42f, 0.44f, -0.2f, 0, 0.02f, -0.44f, -0.2f);
+                poly(c, line, false, -0.44f, 0.0f, 0, 0.22f, 0.44f, 0.0f);
+                poly(c, line, false, -0.44f, 0.2f, 0, 0.42f, 0.44f, 0.2f);
+                break;
+            case FILL:
+                // A paint pail with its handle, and a drop of paint beside it.
+                poly(c, line, true, -0.36f, -0.12f, 0.2f, -0.12f, 0.12f, 0.42f, -0.28f, 0.42f);
+                arc(c, -0.08f, -0.12f, 0.24f, 180, 180, line);
+                acc(c, -0.3f, 0.08f, 0.16f, 0.08f);
+                path.reset();
+                path.moveTo(X(0.36f), Y(-0.02f));
+                path.quadTo(X(0.5f), Y(0.22f), X(0.38f), Y(0.3f));
+                path.quadTo(X(0.24f), Y(0.22f), X(0.36f), Y(-0.02f));
+                c.drawPath(path, accent);
+                break;
+            case PICKER:
+                // An eyedropper.
+                poly(c, line, true, 0.1f, -0.22f, 0.22f, -0.1f, -0.3f, 0.42f, -0.42f, 0.3f);
+                ring(c, 0.26f, -0.26f, 0.14f, line);
+                ln(c, 0.02f, -0.3f, 0.3f, -0.02f);
+                dot(c, -0.4f, 0.4f, 0.05f, accent.getColor());
+                break;
+            case EYE:
+                // An open eye: shown.
+                path.reset();
+                path.moveTo(X(-0.46f), Y(0));
+                path.quadTo(X(0), Y(-0.5f), X(0.46f), Y(0));
+                path.quadTo(X(0), Y(0.5f), X(-0.46f), Y(0));
+                c.drawPath(path, line);
+                ring(c, 0, 0, 0.15f, accent);
                 break;
             default: break;
         }
