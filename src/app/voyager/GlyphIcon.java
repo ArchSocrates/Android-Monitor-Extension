@@ -18,7 +18,10 @@ final class GlyphIcon extends View {
             WRITE = 15, PEN = 16, HIGHLIGHT = 17, UNDO = 18, REDO = 19, SAVE = 20, BULLETS = 21, NUMBERS = 22,
             CLEAR = 23, TEXT = 24, ALIGN_LEFT = 25, ALIGN_CENTER = 26, ALIGN_RIGHT = 27, CHECKLIST = 28,
             INDENT = 29, OUTDENT = 30, CLEAR_FORMAT = 31, KEYBOARD = 32, OUTLINE = 33, MONITOR = 34,
-            TABLE = 35, PAGE_BREAK = 36, ROTATE = 37, CROP = 38, ADD = 39, FILTER = 40, PAGES = 41, DOTS = 42;
+            TABLE = 35, PAGE_BREAK = 36, ROTATE = 37, CROP = 38, ADD = 39, FILTER = 40, PAGES = 41, DOTS = 42,
+            CALENDAR = 43, NOTE = 44, BRUSH = 45, ERASER = 46, SHAPES = 47, SEARCH = 48, PIN = 49;
+    /** How many icons there are, for tests that draw them all. */
+    static final int COUNT = 50;
     static final int DECO_NONE = 0, DECO_UNDERLINE = 1, DECO_STRIKE = 2, DECO_BAR = 3;
     private String text = "";
     private int deco;
@@ -369,6 +372,57 @@ final class GlyphIcon extends View {
                 ring(c, 0, -0.16f, 0.24f, line);
                 ring(c, -0.16f, 0.12f, 0.24f, accent);
                 ring(c, 0.16f, 0.12f, 0.24f, line);
+                break;
+            case CALENDAR:
+                // A page of a desk calendar with two rings and today marked.
+                rect(c, -0.42f, -0.34f, 0.42f, 0.42f, 0.07f, line);
+                ln(c, -0.42f, -0.12f, 0.42f, -0.12f);
+                ln(c, -0.2f, -0.46f, -0.2f, -0.24f);
+                ln(c, 0.2f, -0.46f, 0.2f, -0.24f);
+                for (int r = 0; r < 2; r++) for (int k = 0; k < 3; k++) {
+                    if (r == 1 && k == 2) dot(c, 0.24f, 0.24f, 0.07f, Ui.OCHRE);
+                    else dot(c, -0.24f + k * 0.24f, 0.06f + r * 0.18f, 0.035f, line.getColor());
+                }
+                break;
+            case NOTE:
+                // A sticky note with its corner turned up.
+                poly(c, line, true, -0.4f, -0.4f, 0.4f, -0.4f, 0.4f, 0.14f, 0.14f, 0.4f, -0.4f, 0.4f);
+                poly(c, accent, false, 0.4f, 0.14f, 0.14f, 0.14f, 0.14f, 0.4f);
+                acc(c, -0.24f, -0.2f, 0.24f, -0.2f);
+                acc(c, -0.24f, -0.04f, 0.24f, -0.04f);
+                acc(c, -0.24f, 0.12f, 0.0f, 0.12f);
+                break;
+            case BRUSH:
+                // A paintbrush leaning right, with a stroke of paint under it.
+                ln(c, 0.4f, -0.42f, 0.02f, 0.0f);
+                poly(c, line, true, 0.02f, -0.06f, 0.08f, 0.0f, -0.1f, 0.2f, -0.2f, 0.16f);
+                path.reset();
+                path.moveTo(X(-0.2f), Y(0.16f));
+                path.quadTo(X(-0.26f), Y(0.36f), X(-0.44f), Y(0.4f));
+                path.quadTo(X(-0.2f), Y(0.44f), X(-0.1f), Y(0.2f));
+                c.drawPath(path, line);
+                acc(c, 0.1f, 0.38f, 0.42f, 0.38f);
+                break;
+            case ERASER:
+                poly(c, line, true, -0.08f, -0.36f, 0.42f, 0.04f, 0.1f, 0.4f, -0.4f, 0.0f);
+                ln(c, -0.24f, -0.18f, 0.26f, 0.22f);
+                acc(c, -0.44f, 0.44f, 0.44f, 0.44f);
+                break;
+            case SHAPES:
+                ring(c, -0.18f, -0.16f, 0.24f, line);
+                rect(c, -0.04f, -0.02f, 0.42f, 0.42f, 0.04f, line);
+                poly(c, accent, true, -0.3f, 0.42f, -0.12f, 0.12f, 0.06f, 0.42f);
+                break;
+            case SEARCH:
+                ring(c, -0.08f, -0.08f, 0.28f, line);
+                ln(c, 0.14f, 0.14f, 0.4f, 0.4f);
+                arc(c, -0.08f, -0.08f, 0.17f, 200, 70, accent);
+                break;
+            case PIN:
+                // A push pin.
+                poly(c, line, true, -0.16f, -0.42f, 0.16f, -0.42f, 0.1f, -0.06f, 0.26f, 0.08f, -0.26f, 0.08f, -0.1f, -0.06f);
+                ln(c, 0, 0.08f, 0, 0.44f);
+                acc(c, -0.06f, -0.32f, -0.04f, -0.12f);
                 break;
             default: break;
         }

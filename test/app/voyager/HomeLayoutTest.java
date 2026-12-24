@@ -38,6 +38,8 @@ import java.util.ArrayList;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class HomeLayoutTest {
     private ActivityController<HomeActivity> controller;
+    static final java.util.List<String> TOOL_NAMES = java.util.Arrays.asList(
+            "Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos", "Calendar");
 
     @After
     public void tearDown() {
@@ -86,7 +88,7 @@ public class HomeLayoutTest {
         int width = decor.getWidth();
         ArrayList<View> views = new ArrayList<>();
         find(decor, View.class, views);
-        java.util.List<String> tools = java.util.Arrays.asList("Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos");
+        java.util.List<String> tools = TOOL_NAMES;
         ArrayList<Rect> tiles = new ArrayList<>();
         for (View tile : views) {
             if (tile.getContentDescription() == null || !tools.contains(tile.getContentDescription().toString())) continue;
@@ -97,7 +99,7 @@ public class HomeLayoutTest {
             for (Rect other : tiles) assertTrue("tiles overlap: " + r + " " + other, !Rect.intersects(r, other));
             tiles.add(r);
         }
-        assertEquals("every tool has a tile", 7, tiles.size());
+        assertEquals("every tool has a tile", TOOL_NAMES.size(), tiles.size());
     }
 
     /** Saves the screen as shown, and the whole scrolling page (content below the fold too). */
@@ -301,7 +303,7 @@ public class HomeLayoutTest {
         java.util.Set<String> tiles = new java.util.HashSet<>();
         for (View v : found) {
             CharSequence d = v.getContentDescription();
-            if (d != null && java.util.Arrays.asList("Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos")
+            if (d != null && TOOL_NAMES
                     .contains(d.toString())) tiles.add(d.toString());
         }
         assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("PDF", "PDF tools", "Make PDF")), tiles);

@@ -47,8 +47,8 @@ public class HomeActivity extends GlassActivity {
         }
     }
 
-    private static final int ALL = 0, PHOTOS = 1, PDFS = 2, DOCUMENTS = 3, VIDEOS = 4;
-    private static final String[] FILTERS = {"All", "Photos", "PDFs", "Documents", "Videos"};
+    private static final int ALL = 0, PHOTOS = 1, PDFS = 2, DOCUMENTS = 3, VIDEOS = 4, PLANS = 5;
+    private static final String[] FILTERS = {"All", "Photos", "PDFs", "Documents", "Videos", "Plans"};
 
     // Jupiter's colours: its gold and ochre belts, the red spot, the brown bands, the blue-grey poles.
     private static final Tool[] TOOLS = {
@@ -58,7 +58,8 @@ public class HomeActivity extends GlassActivity {
             new Tool(GlyphIcon.PAGES, "PDF tools", "Merge, split, compress", PdfToolsActivity.class, PDFS, 0xF07D5237, 0xF03B2416, 0xFFF3CFAA),
             new Tool(GlyphIcon.ADD, "Make PDF", "Pictures into a PDF", PdfMakerActivity.class, PDFS, 0xF0C7772F, 0xF0733712, 0xFFFFE1BC),
             new Tool(GlyphIcon.WRITE, "Write", "Documents, like Word", WriteActivity.class, DOCUMENTS, 0xF04D6573, 0xF024323B, 0xFFD8E8EF),
-            new Tool(GlyphIcon.PLAY, "Videos", "Play on a monitor", PlayerActivity.class, VIDEOS, 0xF06A3A50, 0xF0331828, 0xFFF2C9DA)};
+            new Tool(GlyphIcon.PLAY, "Videos", "Play on a monitor", PlayerActivity.class, VIDEOS, 0xF06A3A50, 0xF0331828, 0xFFF2C9DA),
+            new Tool(GlyphIcon.CALENDAR, "Calendar", "Events and reminders", CalendarActivity.class, PLANS, 0xF0A8643A, 0xF0502A14, 0xFFFFD9B5)};
 
     private static final int OPEN_FILE = 41;
 
