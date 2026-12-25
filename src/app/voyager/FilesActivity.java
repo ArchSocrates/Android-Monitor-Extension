@@ -71,6 +71,8 @@ public class FilesActivity extends GlassActivity {
     static final String SEARCH = "search", CATEGORY = "category", PLACE = "place";
     /** For tests: whether Voyager may read all files, in place of asking Android. */
     static Boolean accessForTest;
+    /** Tests make pictures on the main thread: Robolectric's graphics abort when used from others. */
+    static boolean picturesInlineForTest;
 
     // The kinds of file, each with its icon and colour.
     static final int FOLDER = 0, IMAGE = 1, VIDEO = 2, AUDIO = 3, PDF = 4, DOC = 5, SHEET = 6, SLIDES = 7,
@@ -1051,11 +1053,11 @@ public class FilesActivity extends GlassActivity {
             return;
         }
         into.setTag(key);
-        thumbWorker.execute(() -> {
+        Runnable make = () -> {
             Bitmap b = null;
             try {
                 b = makeThumb(f, kind, size);
-            } catch (Exception | OutOfMemoryError e) {
+            } catch (Exception | LinkageError | OutOfMemoryError e) {
                 Ui.warn("No picture for " + f, e);
             }
             if (b == null) return;
@@ -1066,7 +1068,9 @@ public class FilesActivity extends GlassActivity {
                 into.setImageBitmap(done);
                 icon.setVisibility(View.INVISIBLE);
             });
-        });
+        };
+        if (picturesInlineForTest) make.run();
+        else thumbWorker.execute(make);
     }
 
     private static Bitmap makeThumb(File f, int kind, int size) throws IOException {
