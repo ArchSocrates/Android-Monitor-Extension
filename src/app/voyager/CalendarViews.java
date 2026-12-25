@@ -42,7 +42,8 @@ final class CalendarViews {
         boolean weekNumbers, weekends, dimPast = true, dimDone = true;
     }
 
-    static final int TODAY = Ui.RED;
+    /** Today, in your accent's strong colour. */
+    static int today() { return Ui.RED; }
     static final int WEEKEND = 0x14D0603F;
     /** Pixels per sp for drawn text; set by the screen from the phone's font size setting. */
     static float textScale = 2;
@@ -262,7 +263,7 @@ final class CalendarViews {
                     float nx = compact ? x + (cw - number.measureText(num)) / 2 : x + Ui.dp(big ? 10 : 6);
                     float ny = compact ? y + ch * 0.45f + number.getTextSize() * 0.35f : y + number.getTextSize() + Ui.dp(big ? 8 : 5);
                     if (d.equals(today)) {
-                        fill.setColor(TODAY);
+                        fill.setColor(today());
                         float r0 = number.getTextSize() * 0.78f;
                         c.drawCircle(nx + number.measureText(num) / 2, ny - number.getTextSize() * 0.36f, r0, fill);
                     }
@@ -388,7 +389,7 @@ final class CalendarViews {
                 float x0 = (m % grid[0]) * mw + pad, y0 = (m / grid[0]) * mh + pad;
                 LocalDate first = LocalDate.of(year, m + 1, 1);
                 String n = first.getMonth().getDisplayName(TextStyle.FULL, Locale.getDefault());
-                name.setColor(first.getMonth() == today.getMonth() && year == today.getYear() ? TODAY : Ui.OCHRE);
+                name.setColor(first.getMonth() == today.getMonth() && year == today.getYear() ? today() : Ui.OCHRE);
                 c.drawText(n, x0, y0 + name.getTextSize(), name);
                 float cw = (mw - 2 * pad) / 7f, top = y0 + name.getTextSize() * 1.6f, ch = (mh - 2 * pad - name.getTextSize() * 1.6f) / 7f;
                 for (int i = 0; i < 7; i++) {
@@ -402,7 +403,7 @@ final class CalendarViews {
                     float cx = x0 + (cell % 7) * cw + cw / 2, cy = top + (cell / 7 + 1) * ch + day.getTextSize() * 0.7f;
                     String s = String.valueOf(d + 1);
                     if (date.equals(today)) {
-                        fill.setColor(TODAY);
+                        fill.setColor(today());
                         c.drawCircle(cx, cy - day.getTextSize() * 0.36f, day.getTextSize() * 0.85f, fill);
                     }
                     boolean weekend = date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY;
@@ -643,7 +644,7 @@ final class CalendarViews {
             if (ti >= 0 && ti < days) {
                 LocalTime now = LocalTime.now(store.zone());
                 float y = top + (now.toSecondOfDay() / 3600f) * hourH - scroll;
-                fill.setColor(TODAY);
+                fill.setColor(today());
                 c.drawRect(g + ti * colW, y - Ui.dp(1), g + (ti + 1) * colW, y + Ui.dp(1), fill);
                 c.drawCircle(g + ti * colW, y, Ui.dp(4), fill);
             }
@@ -660,7 +661,7 @@ final class CalendarViews {
                 String num = String.valueOf(d.getDayOfMonth());
                 float ny = headerH() - Ui.dp(big ? 12 : 9);
                 if (d.equals(today)) {
-                    fill.setColor(TODAY);
+                    fill.setColor(today());
                     c.drawCircle(cx, ny - headNum.getTextSize() * 0.36f, headNum.getTextSize() * 0.7f, fill);
                 }
                 c.drawText(num, cx - headNum.measureText(num) / 2, ny, headNum);

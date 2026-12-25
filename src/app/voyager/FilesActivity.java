@@ -1,6 +1,7 @@
 package app.voyager;
 
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -68,7 +69,7 @@ import java.util.concurrent.Executors;
  */
 public class FilesActivity extends GlassActivity {
     /** Extras: text to search for, or a category to open, when started from the home screen or a widget. */
-    static final String SEARCH = "search", CATEGORY = "category", PLACE = "place";
+    static final String SEARCH = "search", CATEGORY = "category", PLACE = "place", OPEN_FOLDER = "folder";
     /** For tests: whether Voyager may read all files, in place of asking Android. */
     static Boolean accessForTest;
     /** Tests make pictures on the main thread: Robolectric's graphics abort when used from others. */
@@ -265,7 +266,9 @@ public class FilesActivity extends GlassActivity {
         String q = getIntent().getStringExtra(SEARCH);
         int category = getIntent().getIntExtra(CATEGORY, -1);
         int asked = getIntent().getIntExtra(PLACE, HOME);
-        if (category >= 0 && category < CATEGORIES.length) openCategory(category);
+        String folder = getIntent().getStringExtra(OPEN_FOLDER);
+        if (folder != null && new File(folder).isDirectory()) openFolder(new File(folder));
+        else if (category >= 0 && category < CATEGORIES.length) openCategory(category);
         else if (asked == STARRED || asked == RECENT) go(new Place(asked, null, 0), false);
         else refresh();
         if (q != null) {
@@ -1167,10 +1170,13 @@ public class FilesActivity extends GlassActivity {
 
     // ---------------------------------------------------------------- stars
 
-    private List<File> starred() {
+    private List<File> starred() { return starred(this); }
+
+    /** Starred files and folders, newest star first: Files' Starred and Home's Favourites. */
+    static List<File> starred(Context c) {
         ArrayList<File> out = new ArrayList<>();
         try {
-            JSONArray a = new JSONArray(prefs.getString("starred", "[]"));
+            JSONArray a = new JSONArray(c.getSharedPreferences("files", MODE_PRIVATE).getString("starred", "[]"));
             for (int i = 0; i < a.length(); i++) out.add(new File(a.getString(i)));
         } catch (Exception e) {
             Ui.warn("Starred list unreadable", e);
@@ -1180,12 +1186,34 @@ public class FilesActivity extends GlassActivity {
 
     boolean isStarred(File f) { return starred().contains(f); }
 
-    void setStarred(File f, boolean on) {
+    void setStarred(File f, boolean on) { setStarred(this, f, on); }
+
+    static void setStarred(Context c, File f, boolean on) {
         LinkedHashSet<String> set = new LinkedHashSet<>();
         if (on) set.add(f.getAbsolutePath());
-        for (File s : starred()) set.add(s.getAbsolutePath());
+        for (File s : starred(c)) set.add(s.getAbsolutePath());
         if (!on) set.remove(f.getAbsolutePath());
-        prefs.edit().putString("starred", new JSONArray(set).toString()).apply();
+        c.getSharedPreferences("files", MODE_PRIVATE).edit().putString("starred", new JSONArray(set).toString()).apply();
+        Widgets.refreshAll(c);
+    }
+
+    /** Opens a file or folder from elsewhere in Voyager, such as a favourite on Home. */
+    static void open(Context c, File f) {
+        if (f.isDirectory()) {
+            c.startActivity(new Intent(c, FilesActivity.class).putExtra(OPEN_FOLDER, f.getAbsolutePath()));
+            return;
+        }
+        Uri u = FileShare.uriFor(f);
+        String mime = FileShare.mimeOf(f.getName());
+        Class<?> screen = screenFor(mime, f.getName());
+        Intent i = screen != null ? new Intent(c, screen).setData(u)
+                : Intent.createChooser(new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime), "Open with");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try {
+            c.startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            android.widget.Toast.makeText(c, "No app on this device opens this kind of file", android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void restar(File from, File to) {

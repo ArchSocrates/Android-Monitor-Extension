@@ -25,13 +25,13 @@ import android.view.animation.PathInterpolator;
 final class Ui {
     /** Ivory: text, icons and lines. */
     static final int WHITE = 0xFFF6ECDF;
-    /** The Great Red Spot: selection, "on" and the pen. */
-    static final int RED = 0xFFD0603F;
-    /** Ochre and tan: fine accent lines. */
-    static final int OCHRE = 0xFFE3A857;
-    static final int TAN = 0xFFD8B48E;
+    /** The Great Red Spot: selection, "on" and the pen. Follows your accent (Theme). */
+    static int RED = 0xFFD0603F;
+    /** Ochre and tan: fine accent lines. Ochre is your accent colour (Theme). */
+    static int OCHRE = 0xFFE3A857;
+    static int TAN = 0xFFD8B48E;
     /** Brown of Jupiter's darker belts. */
-    static final int BELT = 0xFF8E5B3C;
+    static int BELT = 0xFF8E5B3C;
     /** Light glass for controls over the picture, warmed a little. */
     static final int GLASS = 0x26FFE6CC;
     /** Dark glass for panels that hold text. */
@@ -50,6 +50,7 @@ final class Ui {
         android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
         float shortSide = Math.min(m.widthPixels, m.heightPixels) / m.density;
         density = m.density * Math.max(0.68f, Math.min(1f, shortSide / 560f));
+        Theme.load(c);
     }
 
     /** True on a phone-sized screen, where some screens use a narrower layout. */
@@ -203,7 +204,7 @@ final class Ui {
         @Override
         protected void onBoundsChange(Rect b) {
             base.setShader(new LinearGradient(0, b.top, b.width() * 0.4f, b.bottom,
-                    new int[] {0xFF0B0908, 0xFF090706, 0xFF1A110C}, new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+                    Theme.sky(Theme.planet), new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
         }
 
         @Override
@@ -211,14 +212,27 @@ final class Ui {
             Rect b = getBounds();
             float w = b.width(), h = b.height(), unit = Math.max(w, h);
             c.drawRect(b, base);
+            int planet = Theme.planet;
+            if (planet == Theme.MIDNIGHT) {
+                // No planet: two faint orbits only.
+                line.setStrokeWidth(Math.max(1f, unit * 0.0011f));
+                line.setColor(0x1AF6ECDF);
+                oval.set(b.left - w * 0.3f, b.top + h * 0.45f, b.left + w * 1.4f, b.top + h * 1.5f);
+                c.drawOval(oval, line);
+                line.setColor((Ui.OCHRE & 0x00FFFFFF) | 0x22000000);
+                oval.set(b.left - w * 0.6f, b.top + h * 0.6f, b.left + w * 1.7f, b.top + h * 1.9f);
+                c.drawOval(oval, line);
+                return;
+            }
+            int[] disc = Theme.disc(planet), tones = Theme.bands(planet);
             // The planet: a large disc low on the right, mostly off screen.
             float r = unit * 0.62f, cx = b.left + w * 0.98f, cy = b.top + h + r * 0.38f;
             glow.setShader(new android.graphics.RadialGradient(cx, cy, r * 1.25f,
-                    new int[] {0x33C77A45, 0x14C77A45, 0x00C77A45}, new float[] {0.7f, 0.85f, 1f}, Shader.TileMode.CLAMP));
+                    new int[] {disc[3], (disc[3] & 0x00FFFFFF) | 0x14000000, disc[3] & 0x00FFFFFF}, new float[] {0.7f, 0.85f, 1f}, Shader.TileMode.CLAMP));
             c.drawCircle(cx, cy, r * 1.25f, glow);
             // The disc itself, faintly lit from the upper left like a planet half in shadow.
             glow.setShader(new android.graphics.RadialGradient(cx - r * 0.55f, cy - r * 0.75f, r * 1.3f,
-                    new int[] {0xFF2E1D14, 0xFF1A110C, 0xFF0E0907}, new float[] {0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+                    new int[] {disc[0], disc[1], disc[2]}, new float[] {0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
             c.drawCircle(cx, cy, r, glow);
             glow.setShader(null);
             c.save();
@@ -227,7 +241,8 @@ final class Ui {
             c.clipPath(band);
             // Bands: gently curved lines, warm colours, close together in places like the real belts.
             float[] at = {-0.86f, -0.78f, -0.71f, -0.58f, -0.52f, -0.40f, -0.31f, -0.22f, -0.12f, 0.0f};
-            int[] colors = {Ui.TAN, Ui.OCHRE, Ui.BELT, Ui.TAN, Ui.RED, Ui.OCHRE, Ui.BELT, Ui.TAN, Ui.OCHRE, Ui.BELT};
+            int t = tones[0], o = tones[1], bl = tones[2], sp = tones[3];
+            int[] colors = {t, o, bl, t, sp, o, bl, t, o, bl};
             for (int i = 0; i < at.length; i++) {
                 float y = cy + at[i] * r;
                 line.setStrokeWidth(Math.max(1f, unit * (i % 3 == 0 ? 0.0028f : 0.0014f)));
@@ -239,19 +254,32 @@ final class Ui {
             }
             // The Great Red Spot, drawn as two fine ovals.
             float sx = cx - r * 0.24f, sy = cy - r * 0.645f;
-            line.setColor(0x80D0603F);
+            line.setColor((sp & 0x00FFFFFF) | 0x80000000);
             line.setStrokeWidth(Math.max(1f, unit * 0.0022f));
             oval.set(sx - r * 0.11f, sy - r * 0.045f, sx + r * 0.11f, sy + r * 0.045f);
             c.drawOval(oval, line);
-            line.setColor(0x40D0603F);
+            line.setColor((sp & 0x00FFFFFF) | 0x40000000);
             oval.inset(-r * 0.03f, -r * 0.017f);
             c.drawOval(oval, line);
             c.restore();
             // The planet's lit edge, and two thin orbits sweeping across the screen.
             line.setStrokeWidth(Math.max(1f, unit * 0.0018f));
-            line.setColor(0x66E3A857);
+            line.setColor((o & 0x00FFFFFF) | 0x66000000);
             oval.set(cx - r, cy - r, cx + r, cy + r);
             c.drawArc(oval, 180, 90, false, line);
+            if (planet == Theme.SATURN) {
+                // Saturn's rings, tilted across the disc.
+                c.save();
+                c.rotate(-14, cx, cy);
+                for (int i = 0; i < 3; i++) {
+                    line.setStrokeWidth(Math.max(1f, unit * (0.006f - i * 0.0016f)));
+                    line.setColor((tones[i] & 0x00FFFFFF) | 0x3A000000);
+                    float rr = r * (1.35f + i * 0.13f);
+                    oval.set(cx - rr, cy - rr * 0.22f, cx + rr, cy + rr * 0.22f);
+                    c.drawOval(oval, line);
+                }
+                c.restore();
+            }
             line.setColor(0x1FF6ECDF);
             line.setStrokeWidth(Math.max(1f, unit * 0.0011f));
             oval.set(cx - r * 1.9f, cy - r * 0.95f, cx + r * 0.9f, cy + r * 0.55f);
@@ -274,6 +302,9 @@ final class Ui {
      */
     static void pressable(View v, float squeeze, Runnable action) {
         v.setClickable(true);
+        // TalkBack, a keyboard's Enter and a mouse arrive as clicks; fingers go through the touch
+        // listener below, which uses up the touch, so a tap never runs the action twice.
+        v.setOnClickListener(x -> action.run());
         final float[] down = new float[2];
         v.setOnTouchListener((view, e) -> {
             switch (e.getActionMasked()) {

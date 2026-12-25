@@ -79,6 +79,8 @@ public class HomeActivity extends GlassActivity {
     private GlassSwitch send;
     private DisplayManager.DisplayListener displays;
     private int inner, sidePad, fullW;
+    private TextView greetingLine;
+    private LinearLayout todayBox, favouritesBox;
     /** A wide screen, such as a tablet in landscape: Home uses two columns across all of it. */
     private boolean wide;
     // The + menu, the dots menu and All tools, drawn over the screen while open.
@@ -169,7 +171,9 @@ public class HomeActivity extends GlassActivity {
 
         TextView today = text(15, 0x99FFF1E0, false);
         today.setGravity(Gravity.START);
-        today.setText(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())));
+        today.setText(Theme.greeting(java.time.LocalTime.now().getHour()) + "  ·  "
+                + LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())));
+        greetingLine = today;
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
         dp.topMargin = Ui.dp(10);
         column.addView(today, dp);
@@ -231,6 +235,10 @@ public class HomeActivity extends GlassActivity {
         column.addView(pins, pl);
 
         if (wide) {
+            favouritesBox = new LinearLayout(this);
+            favouritesBox.setOrientation(LinearLayout.VERTICAL);
+            column.addView(favouritesBox, new LinearLayout.LayoutParams(inner, -2));
+            fillFavourites();
             // Quick actions stay in view on a wide screen, as well as under the + button.
             column.addView(sectionHead("Make something", null, null), headParams(30));
             column.addView(quickGrid(inner), new LinearLayout.LayoutParams(inner, -2));
@@ -238,11 +246,17 @@ public class HomeActivity extends GlassActivity {
             inner = rightW;
         }
 
-        // What is next in the calendar, when anything is.
-        View next = upNext();
-        if (next != null) {
-            column.addView(sectionHead("Up next", null, null), headParams(26));
-            column.addView(next, new LinearLayout.LayoutParams(inner, -2));
+        // Today: what is planned, and what is left to do.
+        column.addView(sectionHead("Today", "Open calendar", () -> startActivity(new Intent(this, CalendarActivity.class))), headParams(26));
+        todayBox = new LinearLayout(this);
+        todayBox.setOrientation(LinearLayout.VERTICAL);
+        column.addView(todayBox, new LinearLayout.LayoutParams(inner, -2));
+        fillToday();
+        if (!wide) {
+            favouritesBox = new LinearLayout(this);
+            favouritesBox.setOrientation(LinearLayout.VERTICAL);
+            column.addView(favouritesBox, new LinearLayout.LayoutParams(inner, -2));
+            fillFavourites();
         }
 
         recentBox = buildRecents();
@@ -268,6 +282,14 @@ public class HomeActivity extends GlassActivity {
         content.addView(scrim, match());
 
         content.addView(buildDock(), new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+    }
+
+    /** A heading inside a box that is redrawn later, when the column width has moved on. */
+    private LinearLayout.LayoutParams boxHead() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = Ui.dp(26);
+        p.bottomMargin = Ui.dp(12);
+        return p;
     }
 
     private LinearLayout.LayoutParams headParams(int top) {
@@ -371,7 +393,8 @@ public class HomeActivity extends GlassActivity {
 
     private View card(Tool t, int height) {
         FrameLayout c = new FrameLayout(this);
-        c.setBackground(new Ui.Glass(Ui.dp(30), t.top, t.bottom));
+        int[] look = cardColours(t);
+        c.setBackground(new Ui.Glass(Ui.dp(30), look[0], look[1]));
         int icon = Math.min(Ui.dp(64), Math.round(height * 0.4f));
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(icon, icon, Gravity.TOP | Gravity.END);
         ip.topMargin = ip.rightMargin = Ui.dp(14);
@@ -383,7 +406,7 @@ public class HomeActivity extends GlassActivity {
         name.setTypeface(Ui.face(this, "PlayfairDisplay-Bold"));
         // Smaller on the short pinned cards, so long names clear the icon.
         name.setTextSize(height < Ui.dp(130) ? (Ui.compact(this) ? 23 : 26) : Ui.compact(this) ? 27 : 32);
-        name.setTextColor(t.ink);
+        name.setTextColor(look[2]);
         name.setIncludeFontPadding(false);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
@@ -485,46 +508,391 @@ public class HomeActivity extends GlassActivity {
     // ---------------------------------------------------------------- up next
 
     /** The next event or task in the coming two weeks, as one card; null when there is none. */
-    private View upNext() {
-        CalendarStore.Occurrence first = null;
+    /** A tool card's top, bottom and name colours, as Personalise asks. */
+    private int[] cardColours(Tool t) {
+        if (Theme.cards == Theme.CARDS_GLASS) return new int[] {0x38FFE6CC, 0x14FFE6CC, Ui.WHITE};
+        if (Theme.cards == Theme.CARDS_ACCENT) {
+            int i = java.util.Arrays.asList(TOOLS).indexOf(t);
+            // Shades of the accent, a little different from card to card.
+            float[] hsv = new float[3];
+            android.graphics.Color.colorToHSV(Theme.accent, hsv);
+            hsv[0] = (hsv[0] + (i % 4 - 1.5f) * 7 + 360) % 360;
+            hsv[1] = Math.min(1, hsv[1] * 0.85f + 0.05f);
+            hsv[2] = 0.62f + (i % 3) * 0.05f;
+            int top = android.graphics.Color.HSVToColor(hsv);
+            hsv[2] *= 0.42f;
+            int bottom = android.graphics.Color.HSVToColor(hsv);
+            return new int[] {(top & 0x00FFFFFF) | 0xF0000000, (bottom & 0x00FFFFFF) | 0xF0000000, Theme.mix(Theme.accent, 0xFFFFFFFF, 0.75f)};
+        }
+        return new int[] {t.top, t.bottom, t.ink};
+    }
+
+    // ---------------------------------------------------------------- today
+
+    /** What today holds: the next events, open tasks and unticked items of pinned checklists. */
+    private void fillToday() {
+        if (todayBox == null) return;
+        todayBox.removeAllViews();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(new Ui.Glass(Ui.dp(24), 0x40FFE6CC, 0x1AFFE6CC));
+        card.setPadding(Ui.dp(18), Ui.dp(14), Ui.dp(18), Ui.dp(14));
+        todayBox.addView(card, new LinearLayout.LayoutParams(-1, -2));
+
+        long now = System.currentTimeMillis();
+        List<CalendarStore.Occurrence> coming = new ArrayList<>(), tasks = new ArrayList<>();
+        CalendarStore store = null;
+        int todayEvents = 0;
         try {
-            CalendarStore store = CalendarStore.open(this);
-            long now = System.currentTimeMillis();
-            for (CalendarStore.Occurrence o : store.between(now, now + 14 * DateUtils.DAY_IN_MILLIS)) {
-                if (o.end > now) { first = o; break; }
+            store = CalendarStore.open(this);
+            long dayEnd = store.startOfDay(LocalDate.now().plusDays(1));
+            for (CalendarStore.Occurrence o : store.between(store.startOfDay(LocalDate.now()), now + 7 * DateUtils.DAY_IN_MILLIS)) {
+                if (o.event.task) {
+                    if (!o.done() && o.start < dayEnd) tasks.add(o);
+                    continue;
+                }
+                if (o.start < dayEnd && o.end > store.startOfDay(LocalDate.now())) todayEvents++;
+                if (o.end > now && coming.size() < (wide ? 4 : 3)) coming.add(o);
             }
         } catch (RuntimeException e) {
             Ui.warn("Calendar unreadable for Home", e);
         }
-        if (first == null) return null;
-        LinearLayout card = new LinearLayout(this);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(new Ui.Glass(Ui.dp(24), 0x40FFE6CC, 0x1AFFE6CC));
-        card.setPadding(Ui.dp(18), Ui.dp(14), Ui.dp(18), Ui.dp(14));
-        card.addView(new GlyphIcon(this, GlyphIcon.CALENDAR, false, 0.6f), new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+        ArrayList<Object[]> checks = new ArrayList<>();
+        NotesStore notes = null;
+        try {
+            notes = NotesStore.open(this);
+            for (NotesStore.Note n : notes.shown("", false)) {
+                if (!n.pinned || !n.checklist) continue;
+                for (NotesStore.Item it : n.items) if (!it.done && !it.text.trim().isEmpty()) checks.add(new Object[] {n, it});
+            }
+        } catch (RuntimeException e) {
+            Ui.warn("Notes unreadable for Home", e);
+        }
+
+        int left = tasks.size() + checks.size();
+        TextView summary = text(14, 0xB3FFF1E0, false);
+        summary.setGravity(Gravity.START);
+        summary.setText(todayEvents == 0 && left == 0 ? "Nothing planned today."
+                : plural(todayEvents, "event") + " today  ·  " + plural(left, "thing") + " to do");
+        card.addView(summary, new LinearLayout.LayoutParams(-1, -2));
+
+        for (CalendarStore.Occurrence o : coming) card.addView(eventRow(store, o), new LinearLayout.LayoutParams(-1, Ui.dp(54)));
+        final CalendarStore cal = store;
+        int shown = 0;
+        for (CalendarStore.Occurrence o : tasks) {
+            if (shown++ >= 4) break;
+            String title = o.event.title.isEmpty() ? "Task" : o.event.title;
+            card.addView(checkRow(title, "Calendar task", () -> {
+                o.event.done.add(o.start);
+                cal.put(o.event);
+                cal.save();
+            }), new LinearLayout.LayoutParams(-1, Ui.dp(48)));
+        }
+        final NotesStore ns = notes;
+        for (Object[] ch : checks) {
+            if (shown++ >= 6) break;
+            NotesStore.Note n = (NotesStore.Note) ch[0];
+            NotesStore.Item it = (NotesStore.Item) ch[1];
+            card.addView(checkRow(it.text.trim(), n.title.trim().isEmpty() ? "Checklist" : n.title.trim(), () -> {
+                it.done = true;
+                n.modified = System.currentTimeMillis();
+                ns.save();
+            }), new LinearLayout.LayoutParams(-1, Ui.dp(48)));
+        }
+        if (coming.isEmpty() && left == 0) {
+            TextView plan = text(14, Ui.OCHRE, false);
+            plan.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            plan.setText("Plan something  ›");
+            Ui.pressable(plan, 0.95f, () -> startActivity(new Intent(this, CalendarActivity.class).putExtra(CalendarActivity.NEW_EVENT, true)));
+            card.addView(plan, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
+        }
+    }
+
+    private static String plural(int n, String word) {
+        return (n == 0 ? "No" : String.valueOf(n)) + " " + word + (n == 1 ? "" : "s");
+    }
+
+    private View eventRow(CalendarStore store, CalendarStore.Occurrence o) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        View dot = new View(this);
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setCornerRadius(Ui.dp(3));
+        d.setColor(store.colorOf(o.event));
+        dot.setBackground(d);
+        r.addView(dot, new LinearLayout.LayoutParams(Ui.dp(5), Ui.dp(34)));
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
-        TextView name = text(16, Ui.WHITE, true);
+        TextView name = text(15, Ui.WHITE, false);
         name.setGravity(Gravity.START);
-        name.setText(first.event.title.isEmpty() ? "(No title)" : first.event.title);
-        words.addView(name, new LinearLayout.LayoutParams(-1, -2));
-        TextView when = text(13, 0xB3FFF1E0, false);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setText(o.event.title.isEmpty() ? "(No title)" : o.event.title);
+        words.addView(name);
+        TextView when = text(12, 0x99FFF1E0, false);
         when.setGravity(Gravity.START);
-        int flags = DateUtils.FORMAT_SHOW_WEEKDAY | DateUtils.FORMAT_ABBREV_WEEKDAY | DateUtils.FORMAT_SHOW_DATE
-                | DateUtils.FORMAT_ABBREV_MONTH | (first.event.allDay ? 0 : DateUtils.FORMAT_SHOW_TIME);
-        String at = DateUtils.isToday(first.start) ? (first.event.allDay ? "Today" : "Today, "
-                + DateUtils.formatDateTime(this, first.start, DateUtils.FORMAT_SHOW_TIME)) : DateUtils.formatDateTime(this, first.start, flags);
-        when.setText(at + (first.event.place.isEmpty() ? "" : "  ·  " + first.event.place));
-        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-1, -2);
-        wp.topMargin = Ui.dp(3);
-        words.addView(when, wp);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        lp.leftMargin = Ui.dp(14);
-        card.addView(words, lp);
-        long day = first.start;
-        card.setContentDescription("Up next: " + name.getText());
-        Ui.pressable(card, 0.97f, () -> startActivity(new Intent(this, CalendarActivity.class).putExtra(CalendarActivity.DAY, day)));
-        return card;
+        when.setSingleLine(true);
+        int flags = DateUtils.FORMAT_SHOW_WEEKDAY | DateUtils.FORMAT_ABBREV_WEEKDAY | (o.event.allDay ? 0 : DateUtils.FORMAT_SHOW_TIME);
+        boolean isToday = store.dateOf(o.start).equals(LocalDate.now());
+        String at = o.event.allDay ? (isToday ? "Today, all day" : DateUtils.formatDateTime(this, o.start, flags) + ", all day")
+                : isToday ? "Today, " + DateUtils.formatDateTime(this, o.start, DateUtils.FORMAT_SHOW_TIME)
+                : DateUtils.formatDateTime(this, o.start, flags);
+        when.setText(at + (o.event.place.isEmpty() ? "" : "  ·  " + o.event.place));
+        words.addView(when);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, -2, 1);
+        wp.leftMargin = Ui.dp(12);
+        r.addView(words, wp);
+        r.setContentDescription(name.getText() + ", " + at);
+        long day = o.start;
+        Ui.pressable(r, 0.97f, () -> startActivity(new Intent(this, CalendarActivity.class).putExtra(CalendarActivity.DAY, day)));
+        return r;
+    }
+
+    /** A thing to do, ticked off right here. */
+    private View checkRow(String what, String from, Runnable tick) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        View box = new View(this);
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        d.setStroke(Ui.dp(2), Ui.OCHRE);
+        box.setBackground(d);
+        r.addView(box, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+        TextView t = text(15, Ui.WHITE, false);
+        t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setText(what);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1);
+        tp.leftMargin = Ui.dp(12);
+        r.addView(t, tp);
+        TextView f = text(12, 0x80FFF1E0, false);
+        f.setSingleLine(true);
+        f.setText(from);
+        r.addView(f);
+        r.setContentDescription("Tick off " + what);
+        Ui.pressable(r, 0.97f, () -> {
+            d.setColor(Ui.OCHRE);
+            t.setPaintFlags(t.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+            tick.run();
+            handler.postDelayed(this::fillToday, 450);
+        });
+        return r;
+    }
+
+    // ---------------------------------------------------------------- favourites
+
+    /** Starred files and folders, one tap away. */
+    private void fillFavourites() {
+        if (favouritesBox == null) return;
+        favouritesBox.removeAllViews();
+        List<java.io.File> stars = new ArrayList<>();
+        for (java.io.File f : FilesActivity.starred(this)) if (f.exists()) stars.add(f);
+        favouritesBox.addView(sectionHead("Favourites", stars.isEmpty() ? null : "All", () ->
+                startActivity(new Intent(this, FilesActivity.class).putExtra(FilesActivity.PLACE, FilesActivity.STARRED))), boxHead());
+        if (stars.isEmpty()) {
+            TextView hint = text(14, 0x80FFFFFF, false);
+            hint.setGravity(Gravity.START);
+            hint.setSingleLine(false);
+            hint.setText("Star files and folders in Files to keep them here.");
+            favouritesBox.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+            return;
+        }
+        android.widget.HorizontalScrollView sv = new android.widget.HorizontalScrollView(this);
+        sv.setHorizontalScrollBarEnabled(false);
+        sv.setClipToPadding(false);
+        LinearLayout row = new LinearLayout(this);
+        for (int i = 0; i < Math.min(12, stars.size()); i++) {
+            java.io.File f = stars.get(i);
+            LinearLayout chip = new LinearLayout(this);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setBackground(new Ui.Glass(Ui.dp(18), Ui.GLASS));
+            chip.setPadding(Ui.dp(12), 0, Ui.dp(16), 0);
+            int icon = f.isDirectory() ? GlyphIcon.FOLDER : iconFor(f.getName());
+            GlyphIcon g = new GlyphIcon(this, icon, false, 0.56f);
+            g.setColor(Ui.OCHRE);
+            chip.addView(g, new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
+            TextView t = text(14, Ui.WHITE, false);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            t.setMaxWidth(Ui.dp(200));
+            t.setText(f.getName());
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            tp.leftMargin = Ui.dp(8);
+            chip.addView(t, tp);
+            chip.setContentDescription(f.getName());
+            Ui.pressable(chip, 0.95f, () -> FilesActivity.open(this, f));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, Ui.dp(52));
+            if (i > 0) cp.leftMargin = Ui.dp(10);
+            row.addView(chip, cp);
+        }
+        sv.addView(row);
+        favouritesBox.addView(sv, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private static int iconFor(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        if (n.endsWith(".pdf")) return GlyphIcon.DOC;
+        if (n.endsWith(".docx") || n.endsWith(".txt") || n.endsWith(".md")) return GlyphIcon.WRITE;
+        String m = FileShare.mimeOf(name);
+        if (m != null && m.startsWith("image/")) return GlyphIcon.PHOTO;
+        if (m != null && m.startsWith("video/")) return GlyphIcon.PLAY;
+        if (m != null && m.startsWith("audio/")) return GlyphIcon.AUDIO;
+        return GlyphIcon.FILES;
+    }
+
+    // ---------------------------------------------------------------- personalise
+
+    /** Your accent colour, the planet behind the screens, the cards' colours and your name. */
+    void openPersonalise() {
+        closeMenus();
+        openSheet(personalisePage());
+    }
+
+    private Page personalisePage() {
+        return new Page("Personalise", list -> {
+            row(list, "Accent colour", Theme.ACCENTS[0] == Theme.accent ? "Ochre" : accentName(), () -> push(accentPage()));
+            row(list, "Planet", Theme.PLANETS[Theme.planet], () -> push(planetPage()));
+            row(list, "Tool cards", Theme.CARDS[Theme.cards], () -> push(cardsPage()));
+            row(list, "Your name", Theme.name.trim().isEmpty() ? "Not set" : Theme.name.trim(), () -> push(namePage()));
+            action(list, "Back to the original look", () -> {
+                Theme.reset(this);
+                restyle();
+            });
+        });
+    }
+
+    private String accentName() {
+        for (int i = 0; i < Theme.ACCENTS.length; i++) if (Theme.ACCENTS[i] == Theme.accent) return Theme.ACCENT_NAMES[i];
+        return "Your own";
+    }
+
+    private Page accentPage() {
+        return new Page("Accent colour", list -> {
+            // A grid of swatches, then any colour at all.
+            LinearLayout grid = new LinearLayout(this);
+            grid.setOrientation(LinearLayout.VERTICAL);
+            int per = 6;
+            LinearLayout row = null;
+            for (int i = 0; i < Theme.ACCENTS.length; i++) {
+                if (i % per == 0) {
+                    row = new LinearLayout(this);
+                    row.setGravity(Gravity.CENTER);
+                    grid.addView(row, new LinearLayout.LayoutParams(-1, Ui.dp(60)));
+                }
+                int color = Theme.ACCENTS[i];
+                View sw = swatch(color, color == Theme.accent);
+                sw.setContentDescription(Theme.ACCENT_NAMES[i]);
+                Ui.pressable(sw, 0.9f, () -> {
+                    Theme.accent = color;
+                    Theme.save(this);
+                    restyle();
+                });
+                LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44));
+                sp.leftMargin = sp.rightMargin = Ui.dp(7);
+                row.addView(sw, sp);
+            }
+            LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2);
+            gp.topMargin = Ui.dp(6);
+            list.addView(grid, gp);
+            TextView own = label("Or any colour", 0x99FFF1E0);
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-1, -2);
+            op.leftMargin = Ui.dp(20);
+            op.topMargin = Ui.dp(14);
+            list.addView(own, op);
+            ColorPicker picker = new ColorPicker(this, Theme.accent, false);
+            picker.setListener(c -> {
+                Theme.accent = c;
+                Theme.save(this);
+                handler.removeCallbacks(restyleSoon);
+                handler.postDelayed(restyleSoon, 250);
+            });
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
+            pp.leftMargin = pp.rightMargin = Ui.dp(20);
+            pp.topMargin = Ui.dp(8);
+            pp.bottomMargin = Ui.dp(12);
+            list.addView(picker, pp);
+        });
+    }
+
+    private final Runnable restyleSoon = this::restyle;
+
+    private View swatch(int color, boolean on) {
+        View v = new View(this);
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        d.setColor(color);
+        if (on) d.setStroke(Ui.dp(3), Ui.WHITE);
+        v.setBackground(d);
+        return v;
+    }
+
+    private Page planetPage() {
+        return new Page("Planet", list -> {
+            for (int i = 0; i < Theme.PLANETS.length; i++) {
+                int p = i;
+                choice(list, Theme.PLANETS[i] + "  ·  " + Theme.PLANET_ABOUT[i], Theme.planet == i, () -> {
+                    Theme.planet = p;
+                    Theme.save(this);
+                    restyle();
+                });
+            }
+        });
+    }
+
+    private Page cardsPage() {
+        return new Page("Tool cards", list -> {
+            for (int i = 0; i < Theme.CARDS.length; i++) {
+                int k = i;
+                choice(list, Theme.CARDS[i], Theme.cards == i, () -> {
+                    Theme.cards = k;
+                    Theme.save(this);
+                    restyle();
+                });
+            }
+        });
+    }
+
+    private Page namePage() {
+        return new Page("Your name", list -> {
+            TextView about = label("Home greets you by it. It stays on this device.", 0x99FFF1E0);
+            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, -2);
+            ap.leftMargin = ap.rightMargin = Ui.dp(20);
+            ap.topMargin = Ui.dp(6);
+            list.addView(about, ap);
+            android.widget.EditText t = new android.widget.EditText(this);
+            t.setText(Theme.name);
+            t.setHint("Your name");
+            t.setHintTextColor(0x66FFF1E0);
+            t.setSingleLine(true);
+            t.setTextColor(Ui.WHITE);
+            t.setTextSize(16);
+            t.setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+            t.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+            np.leftMargin = np.rightMargin = Ui.dp(20);
+            np.topMargin = Ui.dp(10);
+            list.addView(t, np);
+            action(list, "Save", () -> {
+                Theme.name = t.getText().toString().trim();
+                Theme.save(this);
+                android.view.inputmethod.InputMethodManager m =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (m != null) m.hideSoftInputFromWindow(t.getWindowToken(), 0);
+                restyle();
+                pop();
+            });
+        });
+    }
+
+    /** Redraws Home and its backdrop in the new look, keeping the sheet open. */
+    void restyle() {
+        root.setBackground(new Ui.Backdrop());
+        build();
+        updateRecents();
+        updateBanner();
+        refreshSheet();
+        Widgets.refreshAll(this);
     }
 
     // ---------------------------------------------------------------- the + button and its menu
@@ -717,6 +1085,7 @@ public class HomeActivity extends GlassActivity {
         dropdown.setBackground(new Ui.Glass(Ui.dp(26), 0xF2302018, 0xF21C120D));
         dropdown.setElevation(Ui.dp(12));
         menuRow(GlyphIcon.GRID, "All tools", this::openAllTools);
+        menuRow(GlyphIcon.BRUSH, "Personalise", this::openPersonalise);
         menuRow(GlyphIcon.MONITOR, "Cast to TV", this::castToTv);
         menuRow(GlyphIcon.MONITOR, "Diagnostics", () -> startActivity(new Intent(this, DisplayDiagnosticsActivity.class)));
         menuRow(GlyphIcon.CHECK, "About Voyager", () -> show("Voyager " + version() + ". Works offline; nothing leaves your phone."));
@@ -1033,6 +1402,8 @@ public class HomeActivity extends GlassActivity {
         super.onResume();
         if (send != null && send.isOn() != Ui.sendToMonitor(this)) send.toggle();
         updateRecents();
+        fillToday();
+        fillFavourites();
         displays = StageService.watch(this, this::updateBanner);
         handler.post(tick);
     }
