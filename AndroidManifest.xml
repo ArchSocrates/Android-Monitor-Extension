@@ -147,6 +147,16 @@
         <data android:mimeType="*/*"/>
       </intent-filter>
     </activity>
+    <activity android:name=".StickerPickerActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+    <activity android:name=".StickerMakerActivity" android:exported="true" android:label="Make a sticker"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+      <intent-filter android:label="Make a sticker">
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="image/*"/>
+      </intent-filter>
+    </activity>
     <!-- Home-screen widgets. -->
     <receiver android:name=".AgendaWidget" android:exported="true" android:label="@string/widget_agenda">
       <intent-filter>

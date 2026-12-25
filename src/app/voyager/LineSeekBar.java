@@ -42,6 +42,8 @@ final class LineSeekBar extends View {
 
     void setListener(Listener l) { listener = l; }
 
+    float fraction() { return fraction; }
+
     void setFraction(float f) {
         f = Math.max(0, Math.min(1, f));
         if (Math.abs(f - fraction) < 0.0001f) return;
