@@ -527,6 +527,234 @@ public class WidgetMakerTest {
         w.pause().stop().destroy();
     }
 
+    @Test
+    public void everyShapeDraws() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        int n = WidgetDesign.SHAPES.length, cols = 6, cell = 160;
+        Bitmap sheet = Bitmap.createBitmap(cols * cell, ((n + cols - 1) / cols) * cell, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(sheet);
+        cv.drawColor(0xFF2A2420);
+        for (int i = 0; i < n; i++) {
+            WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.SHAPE);
+            e.shape = i;
+            e.color = 0xFFE3A857;
+            e.strokeStyle = i % 3 == 0 ? 1 : 0;
+            e.stroke = 0xFFFFFFFF;
+            e.strokeW = 0.02f;
+            float x = (i % cols) * cell, y = (i / cols) * cell;
+            RectF b = i == WidgetDesign.LINE ? new RectF(x + 20, y + cell / 2f - 4, x + cell - 20, y + cell / 2f + 4) : new RectF(x + 24, y + 24, x + cell - 24, y + cell - 24);
+            WidgetDesign.drawShape(cv, e, b, 400, 0, 0);
+            // Each one puts something down in its cell.
+            int painted = 0;
+            for (int yy = (int) y; yy < y + cell; yy += 4) for (int xx = (int) x; xx < x + cell; xx += 4) if (sheet.getPixel(xx, yy) != 0xFF2A2420) painted++;
+            assertTrue(WidgetDesign.SHAPES[i] + " drew", painted > 20);
+        }
+        save(sheet, "craft-shapes");
+        // A ring is empty in the middle; a square is not.
+        Bitmap one = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+        WidgetDesign.Element ring = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        ring.shape = WidgetDesign.RING;
+        ring.color = 0xFFFF0000;
+        WidgetDesign.drawShape(new Canvas(one), ring, new RectF(0, 0, 100, 100), 100, 0, 0);
+        assertEquals(0, one.getPixel(50, 50) >>> 24);
+        assertEquals(0xFFFF0000, one.getPixel(50, 5));
+    }
+
+    @Test
+    public void bordersLinesAndSides() {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        // No fill, a solid border: empty inside, the border's colour at the edge.
+        Bitmap b = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+        WidgetDesign.Element sq = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        sq.shape = WidgetDesign.SQUARE;
+        sq.color = 0x00FFFFFF;
+        sq.strokeStyle = 1;
+        sq.stroke = 0xFF0000FF;
+        sq.strokeW = 0.08f;
+        WidgetDesign.drawShape(new Canvas(b), sq, new RectF(10, 10, 90, 90), 100, 0, 0);
+        assertEquals(0, b.getPixel(50, 50) >>> 24);
+        assertEquals(0xFF0000FF, b.getPixel(50, 10));
+        // Kept, with all the new settings.
+        sq.round = 0.4f;
+        sq.sides = 7;
+        WidgetDesign.Element back = WidgetDesign.Element.fromJson(sq.toJsonForTest());
+        assertEquals(0.4f, back.round, 0.0001f);
+        assertEquals(7, back.sides);
+        assertEquals(0xFF0000FF, back.stroke);
+        assertEquals(0x00FFFFFF, back.color);
+
+        // A dashed line has gaps; a solid one has none.
+        WidgetDesign.Element line = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        line.shape = WidgetDesign.LINE;
+        line.color = 0xFF000000;
+        line.strokeStyle = 2;
+        Bitmap l = Bitmap.createBitmap(200, 20, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawShape(new Canvas(l), line, new RectF(0, 8, 200, 12), 200, 0, 0);
+        int gaps = 0;
+        for (int x = 10; x < 190; x++) if ((l.getPixel(x, 10) >>> 24) == 0) gaps++;
+        assertTrue("dashes leave gaps", gaps > 20);
+        line.strokeStyle = 1;
+        l.eraseColor(0);
+        WidgetDesign.drawShape(new Canvas(l), line, new RectF(0, 8, 200, 12), 200, 0, 0);
+        for (int x = 10; x < 190; x++) assertTrue((l.getPixel(x, 10) >>> 24) > 0);
+        // An arrowhead is wider than the line.
+        line.ends = 1;
+        l.eraseColor(0);
+        WidgetDesign.drawShape(new Canvas(l), line, new RectF(0, 8, 200, 12), 200, 0, 0);
+        assertTrue((l.getPixel(195, 5) >>> 24) > 0 || (l.getPixel(190, 5) >>> 24) > 0);
+
+        // More sides: a polygon of 3 and one of 10 are different shapes.
+        WidgetDesign.Element p = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        p.shape = WidgetDesign.POLYGON;
+        p.sides = 3;
+        Bitmap t3 = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawShape(new Canvas(t3), p, new RectF(0, 0, 100, 100), 100, 0, 0);
+        p.sides = 10;
+        Bitmap t10 = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawShape(new Canvas(t10), p, new RectF(0, 0, 100, 100), 100, 0, 0);
+        assertEquals("a triangle's top corners are empty", 0, t3.getPixel(15, 20) >>> 24);
+        assertTrue("a ten-sided one fills them more", (t10.getPixel(15, 20) >>> 24) > 0 || (t10.getPixel(20, 25) >>> 24) > 0);
+    }
+
+    @Test
+    public void textStyles() {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign.Element t = new WidgetDesign.Element(WidgetDesign.TEXT);
+        t.text = "milk\neggs\n\nbread";
+        t.w = 0.9f;
+        t.size = 0.05f;
+        t.align = 0;
+        t.list = 2;
+        assertEquals("1.  milk\n2.  eggs\n\n3.  bread", WidgetDesign.styled(t.text, t));
+        t.list = 1;
+        assertTrue(WidgetDesign.styled(t.text, t).startsWith("•  milk"));
+        t.list = 0;
+        t.textCase = 1;
+        assertEquals("MILK\nEGGS\n\nBREAD", WidgetDesign.styled(t.text, t));
+        t.textCase = 3;
+        t.text = "big summer fair";
+        assertEquals("Big Summer Fair", WidgetDesign.styled(t.text, t));
+        t.textCase = 0;
+        float plain = WidgetDesign.textPaint(t, 400).measureText("Big summer fair");
+        t.letter = 0.2f;
+        assertTrue("letters further apart", WidgetDesign.textPaint(t, 400).measureText("Big summer fair") > plain * 1.1f);
+        t.letter = 0;
+        t.bold = true;
+        t.underline = true;
+        t.strike = true;
+        t.italic = true;
+        android.text.TextPaint p = WidgetDesign.textPaint(t, 400);
+        assertTrue(p.isUnderlineText());
+        assertTrue(p.isStrikeThruText());
+        assertTrue(p.getTypeface().isBold() || p.isFakeBoldText());
+        t.text = "one\ntwo";
+        int tall = WidgetDesign.layout(c, t, 400).getHeight();
+        t.line = 2f;
+        assertTrue("more space between lines", WidgetDesign.layout(c, t, 400).getHeight() > tall * 1.4f);
+        WidgetDesign.Element back = WidgetDesign.Element.fromJson(t.toJsonForTest());
+        assertTrue(back.bold && back.italic && back.underline && back.strike);
+        assertEquals(2f, back.line, 0.001f);
+
+        // Colours typed by code or name.
+        assertEquals(Integer.valueOf(0xFFE3A857), DesignEditorActivity.parseColour("#e3a857"));
+        assertEquals(Integer.valueOf(0xFFAABBCC), DesignEditorActivity.parseColour("abc"));
+        assertEquals(Integer.valueOf(0xFF00897B), DesignEditorActivity.parseColour(" Teal "));
+        assertNull(DesignEditorActivity.parseColour("not a colour"));
+    }
+
+    @Test
+    @Config(qualifiers = "w1504dp-h1000dp-land-xhdpi")
+    public void craftShapesAndTextOnATablet() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign start = WidgetDesign.page(1080, 1350, 0);
+        start.name = "Bake sale";
+        start.style.color = 0xFFF6ECDF;
+        start.save(c);
+        ActivityController<DesignEditorActivity> ctl = Robolectric.buildActivity(DesignEditorActivity.class,
+                new Intent(c, DesignEditorActivity.class).putExtra(DesignEditorActivity.DESIGN, start.id)).setup();
+        DesignEditorActivity a = ctl.get();
+        idle();
+        a.addShape(WidgetDesign.BURST);
+        WidgetDesign.Element burst = a.chosen();
+        burst.x = 0.74f;
+        burst.y = 0.2f;
+        burst.color = 0xFFD0603F;
+        burst.strokeStyle = 2;
+        burst.stroke = 0xFF22170F;
+        a.addShape(WidgetDesign.SQUARE);
+        WidgetDesign.Element card = a.chosen();
+        card.x = 0.5f;
+        card.y = 0.62f;
+        card.w = 0.84f;
+        card.h = 0.5f;
+        card.round = 0.12f;
+        card.color = 0xFFFFFFFF;
+        card.strokeStyle = 1;
+        card.stroke = 0xFFE3A857;
+        card.strokeW = 0.006f;
+        a.addLine(3, 0);
+        WidgetDesign.Element dots = a.chosen();
+        dots.y = 0.4f;
+        dots.w = 0.6f;
+        dots.color = 0xFF8A6A50;
+        a.addText("Bake sale", 0.1f, 4);
+        WidgetDesign.Element head = a.chosen();
+        head.y = 0.24f;
+        head.x = 0.4f;
+        head.color = 0xFF22170F;
+        head.bold = true;
+        a.addText("Lemon cake\nBrownies\nScones with jam", 0.045f, 0);
+        WidgetDesign.Element items = a.chosen();
+        items.y = 0.62f;
+        items.align = 0;
+        items.list = 1;
+        items.line = 1.4f;
+        items.color = 0xFF22170F;
+        a.commit();
+        idle();
+        // The bar for text has its styles.
+        for (String s : new String[] {"Bold", "Italic", "Underline", "Strikethrough", "Letter case", "Spacing"}) {
+            assertNotNull(s, HomeLayoutTestShim.find(a.getWindow().getDecorView(), s));
+        }
+        HomeLayoutTestShim.find(a.getWindow().getDecorView(), "Italic").performClick();
+        assertTrue(a.chosen().italic);
+        a.undo();
+        assertFalse(a.design.elements.get(4).italic);
+        // The dropper takes the burst's colour for the text.
+        a.select(4);
+        DesignEditorActivity.DesignCanvas board = a.board;
+        board.place();
+        final int[] got = {0};
+        board.dropper = v -> got[0] = v;
+        float bx = board.ox + a.design.elements.get(0).x * board.dw, by = board.oy + a.design.elements.get(0).y * board.dh;
+        touch(board, MotionEvent.ACTION_DOWN, bx, by);
+        touch(board, MotionEvent.ACTION_UP, bx, by);
+        assertEquals(0xFFD0603F, got[0]);
+        assertNull(board.dropper);
+        // A shape's bar: fill, border, corners, swap.
+        a.select(1);
+        for (String s : new String[] {"Fill colour", "Border colour", "Border", "Corners", "Shape"}) {
+            assertNotNull(s, HomeLayoutTestShim.find(a.getWindow().getDecorView(), s));
+        }
+        HomeLayoutTestShim.find(a.getWindow().getDecorView(), "Elements").performClick();
+        idle();
+        assertNotNull(HomeLayoutTestShim.find(a.getWindow().getDecorView(), "Add a hexagon"));
+        HomeLayoutTest.shot(a, "pad8-craft-elements");
+        HomeLayoutTestShim.find(a.getWindow().getDecorView(), "Border").performClick();
+        idle();
+        HomeLayoutTest.shot(a, "pad8-craft-border");
+        a.select(4);
+        HomeLayoutTestShim.find(a.getWindow().getDecorView(), "Colour").performClick();
+        idle();
+        assertNotNull(HomeLayoutTestShim.find(a.getWindow().getDecorView(), "Colour code"));
+        HomeLayoutTest.shot(a, "pad8-craft-colour");
+        ctl.pause().stop().destroy();
+    }
+
     /** Finds views by what they say, for taps. */
     static final class HomeLayoutTestShim {
         static View find(View v, String said) {

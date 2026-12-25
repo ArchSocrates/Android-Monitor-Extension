@@ -241,7 +241,16 @@ public class DesignEditorActivity extends GlassActivity {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER);
-        GlyphIcon g = glyph == GlyphIcon.TEXT ? GlyphIcon.label(this, "T", GlyphIcon.DECO_NONE) : new GlyphIcon(this, glyph, false, 0.5f);
+        View g;
+        if (glyph == GlyphIcon.TEXT) {
+            TextView t = text(21, Ui.WHITE, false);
+            t.setText("T");
+            t.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+            t.setIncludeFontPadding(false);
+            g = t;
+        } else {
+            g = new GlyphIcon(this, glyph, false, 0.5f);
+        }
         item.addView(g, new LinearLayout.LayoutParams(Ui.dp(30), Ui.dp(30)));
         TextView t = text(11, 0xCCFFFFFF, false);
         t.setText(name);
@@ -495,9 +504,34 @@ public class DesignEditorActivity extends GlassActivity {
                 commit();
             });
             context.addView(al, gap(new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40))));
+            styleChip("B", "Bold", e.bold, () -> e.bold = !e.bold);
+            styleChip("I", "Italic", e.italic, () -> e.italic = !e.italic);
+            styleChip("U", "Underline", e.underline, () -> e.underline = !e.underline);
+            styleChip("S", "Strikethrough", e.strike, () -> e.strike = !e.strike);
+            TextView aa = chip("aA", e.textCase != 0);
+            aa.setContentDescription("Letter case");
+            Ui.pressable(aa, 0.94f, () -> openPanel(casePanel(e)));
+            addTool(aa);
+            if (e.type == WidgetDesign.TEXT) {
+                int[] lists = {GlyphIcon.BULLETS, GlyphIcon.BULLETS, GlyphIcon.NUMBERS};
+                GlyphIcon li = icon(lists[e.list], "List: " + WidgetDesign.LISTS[e.list], () -> {
+                    e.list = (e.list + 1) % 3;
+                    commit();
+                });
+                li.setAlpha(e.list == 0 ? 0.6f : 1f);
+                context.addView(li, gap(new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40))));
+            }
+            tool("Spacing", () -> openPanel(spacingPanel(e)));
         }
         if (e.type == WidgetDesign.DATE) tool("Format", () -> openPanel(formatPanel(e)));
-        if (e.type == WidgetDesign.SHAPE) tool("Shape", () -> openPanel(shapePanel(e)));
+        if (e.type == WidgetDesign.SHAPE && e.shape == WidgetDesign.LINE) {
+            tool("Line style", () -> openPanel(linePanel(e)));
+        } else if (e.type == WidgetDesign.SHAPE) {
+            borderDot(e);
+            tool("Border", () -> openPanel(borderPanel(e)));
+            if (WidgetDesign.canRound(e.shape) || WidgetDesign.defaultSides(e.shape) > 0) tool("Corners", () -> openPanel(cornersPanel(e)));
+            tool("Shape", () -> openPanel(shapePanel(e)));
+        }
         if (e.type == WidgetDesign.PHOTO) {
             tool("Replace", this::pickPhoto);
             tool(e.shape == 1 ? "Rounded" : "Round", () -> {
@@ -527,6 +561,38 @@ public class DesignEditorActivity extends GlassActivity {
         addTool(t);
     }
 
+    /** B, I, U or S, drawn the way it works, lit when on. */
+    private void styleChip(String letter, String name, boolean on, Runnable flip) {
+        TextView t = chip(letter, on);
+        t.setContentDescription(name);
+        if (letter.equals("B")) t.setTypeface(Typeface.DEFAULT_BOLD);
+        if (letter.equals("I")) t.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+        if (letter.equals("U")) t.getPaint().setUnderlineText(true);
+        if (letter.equals("S")) t.getPaint().setStrikeThruText(true);
+        t.setMinWidth(Ui.dp(42));
+        Ui.pressable(t, 0.92f, () -> {
+            flip.run();
+            commit();
+        });
+        addTool(t);
+    }
+
+    /** A ring in the border's colour, beside the fill's dot. */
+    private void borderDot(WidgetDesign.Element e) {
+        View dot = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(0x00000000);
+        d.setStroke(Ui.dp(5), e.strokeStyle == 0 ? 0x40FFFFFF : e.stroke);
+        dot.setBackground(d);
+        dot.setContentDescription("Border colour");
+        Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel("Border colour", e.stroke, false, c -> {
+            e.stroke = c;
+            if (e.strokeStyle == 0) e.strokeStyle = 1;
+        })));
+        context.addView(dot, gap(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32))));
+    }
+
     private void addTool(View v) {
         context.addView(v, gap(new LinearLayout.LayoutParams(-2, -2)));
     }
@@ -538,8 +604,14 @@ public class DesignEditorActivity extends GlassActivity {
         d.setColor(e.color);
         d.setStroke(Ui.dp(2), 0x80FFFFFF);
         dot.setBackground(d);
-        dot.setContentDescription("Colour");
-        Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel(e)));
+        boolean none = (e.color >>> 24) == 0;
+        if (none) {
+            d.setColor(0x00000000);
+            d.setStroke(Ui.dp(2), 0x80FFFFFF, Ui.dp(3), Ui.dp(3));
+        }
+        dot.setContentDescription(e.type == WidgetDesign.SHAPE && e.shape != WidgetDesign.LINE ? "Fill colour" : "Colour");
+        Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel(e.type == WidgetDesign.SHAPE && e.shape != WidgetDesign.LINE ? "Fill colour" : "Colour",
+                e.color, e.type == WidgetDesign.SHAPE && e.shape != WidgetDesign.LINE, c -> e.color = c)));
         context.addView(dot, gap(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32))));
     }
 
@@ -650,9 +722,29 @@ public class DesignEditorActivity extends GlassActivity {
         spread(e, 0.5f, 0.5f);
         e.shape = shape;
         e.color = Theme.accent;
+        e.stroke = ink();
         float side = Math.min(0.32f, design.aspect() * 0.5f);
-        e.w = shape == 3 ? 0.5f : shape == 2 ? side * 1.6f : side;
-        e.h = shape == 3 ? 0.008f : side;
+        boolean wideOne = shape == WidgetDesign.PILL || shape == WidgetDesign.ARROW_RIGHT || shape == WidgetDesign.ARROW_LEFT
+                || shape == WidgetDesign.DOUBLE_ARROW || shape == WidgetDesign.SLANTED || shape == WidgetDesign.CHEVRON;
+        e.w = shape == WidgetDesign.LINE ? 0.5f : wideOne ? side * 1.6f : side;
+        e.h = shape == WidgetDesign.LINE ? 0.008f : shape == WidgetDesign.BUBBLE || shape == WidgetDesign.DOCUMENT ? side * 0.8f
+                : shape == WidgetDesign.ARROW_UP || shape == WidgetDesign.ARROW_DOWN ? side * 1.4f : side;
+        if (shape == WidgetDesign.ARROW_UP || shape == WidgetDesign.ARROW_DOWN) e.w = side * 0.7f;
+        design.elements.add(e);
+        board.selected = design.elements.size() - 1;
+        commit();
+    }
+
+    /** A line: solid, dashed or dotted, with no ends, an arrowhead or two. */
+    void addLine(int style, int ends) {
+        WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        spread(e, 0.5f, 0.5f);
+        e.shape = WidgetDesign.LINE;
+        e.color = ink();
+        e.strokeStyle = style;
+        e.ends = ends;
+        e.w = 0.5f;
+        e.h = 0.008f;
         design.elements.add(e);
         board.selected = design.elements.size() - 1;
         commit();
@@ -1162,24 +1254,39 @@ public class DesignEditorActivity extends GlassActivity {
 
     private Page elementsPanel() {
         return new Page("Elements", list -> {
-            heading(list, "Shapes");
-            WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
-            row.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
-            for (int i = 0; i < WidgetDesign.SHAPES.length; i++) {
-                final int k = i;
-                ShapeTile t = new ShapeTile(this, k);
-                t.setContentDescription("Add a " + WidgetDesign.SHAPES[i].toLowerCase(Locale.ROOT));
-                t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(72), Ui.dp(72)));
-                Ui.pressable(t, 0.92f, () -> addShape(k));
-                row.addView(t);
+            heading(list, "Lines");
+            WidgetStyleActivity.FlowRow lines = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+            lines.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
+            String[] lineNames = {"Line", "Dashed line", "Dotted line", "Arrow", "Double arrow line"};
+            int[][] lineKinds = {{1, 0}, {2, 0}, {3, 0}, {1, 1}, {1, 2}};
+            for (int i = 0; i < lineNames.length; i++) {
+                final int[] k = lineKinds[i];
+                LineTile t = new LineTile(this, k[0], k[1]);
+                t.setContentDescription("Add a " + lineNames[i].toLowerCase(Locale.ROOT));
+                t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(64)));
+                Ui.pressable(t, 0.92f, () -> addLine(k[0], k[1]));
+                lines.addView(t);
             }
-            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            list.addView(lines, new LinearLayout.LayoutParams(-1, -2));
+            for (int g = 0; g < WidgetDesign.SHAPE_GROUPS.length; g++) {
+                heading(list, WidgetDesign.SHAPE_GROUPS[g]);
+                WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+                row.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
+                for (int k : WidgetDesign.SHAPE_GROUP_ITEMS[g]) {
+                    ShapeTile t = new ShapeTile(this, k);
+                    t.setContentDescription("Add a " + WidgetDesign.SHAPES[k].toLowerCase(Locale.ROOT));
+                    t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(64)));
+                    Ui.pressable(t, 0.92f, () -> addShape(k));
+                    row.addView(t);
+                }
+                list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
             heading(list, "Photos and stickers");
             button(list, "Photo frame", () -> add(WidgetDesign.PHOTO));
             button(list, "Sticker", () -> add(WidgetDesign.STICKER));
             heading(list, "Live");
             button(list, "Clock, date and more", () -> pushPanel(livePanel()));
-            note(list, "More shapes, lines, arrows, frames, charts and tables are on the way.");
+            note(list, "Frames, charts and tables are on the way.");
         });
     }
 
@@ -1313,36 +1420,119 @@ public class DesignEditorActivity extends GlassActivity {
 
     private Page shapePanel(WidgetDesign.Element e) {
         return new Page("Shape", list -> {
+            note(list, "Swap the shape and keep its colours, border and place.");
+            WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+            row.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(16), 0);
             for (int i = 0; i < WidgetDesign.SHAPES.length; i++) {
+                if (i == WidgetDesign.LINE) continue;
                 final int k = i;
-                pick(list, WidgetDesign.SHAPES[i], e.shape == i, () -> {
+                ShapeTile t = new ShapeTile(this, k);
+                t.setContentDescription(WidgetDesign.SHAPES[i]);
+                t.setSelected(e.shape == i);
+                if (e.shape == i) t.setBackground(new Ui.Glass(Ui.dp(14), 0x66E3A857));
+                t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(60), Ui.dp(60)));
+                Ui.pressable(t, 0.92f, () -> {
                     e.shape = k;
-                    if (k == 3) e.h = 0.008f;
-                    else if (e.h < 0.05f) e.h = 0.2f;
+                    e.sides = 0;
+                    if (e.h < 0.03f) e.h = e.w;
                     commit();
+                    refreshPanel();
                 });
+                row.addView(t);
             }
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
         });
     }
 
-    private Page colourPanel(WidgetDesign.Element e) {
-        return new Page("Colour", list -> {
+    /** Named colours, for typing a colour's name instead of its code. */
+    static final String[] COLOUR_NAMES = {"white", "black", "grey", "red", "orange", "yellow", "gold", "green", "teal", "blue", "navy",
+            "purple", "pink", "brown", "cream", "beige", "sky", "mint", "lavender", "coral"};
+    static final int[] COLOUR_VALUES = {0xFFFFFFFF, 0xFF000000, 0xFF8A8A8A, 0xFFE53935, 0xFFF57C00, 0xFFFDD835, 0xFFE3A857, 0xFF43A047,
+            0xFF00897B, 0xFF1E88E5, 0xFF1D2A44, 0xFF8E24AA, 0xFFF4A3B5, 0xFF795548, 0xFFF6ECDF, 0xFFE8D9C0, 0xFF9BD1E5, 0xFFB8E0B5,
+            0xFFC5B3E6, 0xFFFF7F6B};
+
+    /** A colour from what was typed: #RGB, #RRGGBB, #AARRGGBB, or a name. NaN-like -1 if none. */
+    static Integer parseColour(String typed) {
+        String t = typed.trim().toLowerCase(Locale.ROOT);
+        if (t.isEmpty()) return null;
+        for (int i = 0; i < COLOUR_NAMES.length; i++) if (COLOUR_NAMES[i].equals(t)) return COLOUR_VALUES[i];
+        if (t.startsWith("#")) t = t.substring(1);
+        if (!t.matches("[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8}")) return null;
+        if (t.length() == 3) t = "" + t.charAt(0) + t.charAt(0) + t.charAt(1) + t.charAt(1) + t.charAt(2) + t.charAt(2);
+        long v = Long.parseLong(t, 16);
+        return t.length() == 6 ? (int) (0xFF000000L | v) : (int) v;
+    }
+
+    /**
+     * The colour panel: type a code or a name, pick from the page with the dropper, take one
+     * already used in the design or a default one, or any colour on the wheel. "No colour"
+     * leaves a shape's fill empty.
+     */
+    private Page colourPanel(String title, int current, boolean allowNone, java.util.function.IntConsumer set) {
+        return new Page(title, list -> {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            EditText hex = new EditText(this);
+            hex.setHint("#RRGGBB or a colour's name");
+            hex.setHintTextColor(0x66FFFFFF);
+            hex.setText((current >>> 24) == 0 ? "" : String.format("#%06X", current & 0xFFFFFF));
+            hex.setSingleLine(true);
+            hex.setTextColor(Ui.WHITE);
+            hex.setTextSize(15);
+            hex.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            hex.setBackground(new Ui.Glass(Ui.dp(12), Ui.GLASS));
+            hex.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
+            hex.setContentDescription("Colour code");
+            hex.setOnEditorActionListener((v, id, ev) -> {
+                Integer c = parseColour(hex.getText().toString());
+                if (c == null) show("Type a code like #E3A857, or a name like teal.");
+                else {
+                    set.accept(c);
+                    commit();
+                    hideKeyboard(hex);
+                    refreshPanel();
+                }
+                return true;
+            });
+            row.addView(hex, new LinearLayout.LayoutParams(0, -2, 1));
+            GlyphIcon drop = icon(GlyphIcon.PICKER, "Pick a colour from the page", () -> {
+                show("Tap the page to take its colour.");
+                board.dropper = c -> {
+                    set.accept(c);
+                    commit();
+                    refreshPanel();
+                };
+            });
+            LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44));
+            dp.leftMargin = Ui.dp(6);
+            row.addView(drop, dp);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+            rp.leftMargin = rp.rightMargin = Ui.dp(16);
+            list.addView(row, rp);
+            if (allowNone) {
+                TextView none = button(list, (current >>> 24) == 0 ? "✓ No colour" : "No colour", () -> {
+                    set.accept(0x00FFFFFF);
+                    commit();
+                    refreshPanel();
+                });
+                none.setContentDescription("No colour");
+            }
             heading(list, "Colours in this design");
-            swatches(list, designColours(), e.color, c -> {
-                e.color = c;
+            swatches(list, designColours(), current, c -> {
+                set.accept(c);
                 commit();
                 refreshPanel();
             });
             heading(list, "Default colours");
-            swatches(list, SWATCHES, e.color, c -> {
-                e.color = c;
+            swatches(list, SWATCHES, current, c -> {
+                set.accept(c);
                 commit();
                 refreshPanel();
             });
             heading(list, "Any colour");
-            ColorPicker picker = new ColorPicker(this, e.color, false);
+            ColorPicker picker = new ColorPicker(this, (current >>> 24) == 0 ? 0xFFFFFFFF : current, false);
             picker.setListener(c -> {
-                e.color = c;
+                set.accept(c);
                 board.invalidate();
                 handler.removeCallbacks(commitSoon);
                 handler.postDelayed(commitSoon, 300);
@@ -1351,6 +1541,170 @@ public class DesignEditorActivity extends GlassActivity {
             pp.leftMargin = pp.rightMargin = Ui.dp(16);
             pp.bottomMargin = Ui.dp(12);
             list.addView(picker, pp);
+        });
+    }
+
+    /** Border: none, solid, dashed or dotted; how thick; its colour. */
+    private Page borderPanel(WidgetDesign.Element e) {
+        return new Page("Border", list -> {
+            Runnable[] picks = new Runnable[WidgetDesign.STROKES.length];
+            String[] names = new String[picks.length];
+            for (int i = 0; i < picks.length; i++) {
+                final int k = i;
+                names[i] = (e.strokeStyle == i ? "✓ " : "") + WidgetDesign.STROKES[i];
+                picks[i] = () -> {
+                    e.strokeStyle = k;
+                    commit();
+                    refreshPanel();
+                };
+            }
+            pairs(list, names, picks);
+            heading(list, "Weight: " + Math.round(e.strokeW * design.widthPx()) + " px");
+            slider(list, (float) Math.sqrt(e.strokeW / 0.08f), "Border weight", new LineSeekBar.Listener() {
+                public void onScrub(float f) {
+                    e.strokeW = Math.max(0.0005f, f * f * 0.08f);
+                    if (e.strokeStyle == 0) e.strokeStyle = 1;
+                    board.invalidate();
+                }
+                public void onSeek(float f) {
+                    onScrub(f);
+                    commit();
+                    refreshPanel();
+                }
+            });
+            button(list, "Border colour", () -> pushPanel(colourPanel("Border colour", e.stroke, false, c -> {
+                e.stroke = c;
+                if (e.strokeStyle == 0) e.strokeStyle = 1;
+            })));
+        });
+    }
+
+    /** A line's look: solid, dashed or dotted, its weight, and its ends. */
+    private Page linePanel(WidgetDesign.Element e) {
+        return new Page("Line style", list -> {
+            String[] names = {"Solid", "Dashed", "Dotted"};
+            Runnable[] picks = new Runnable[3];
+            for (int i = 0; i < 3; i++) {
+                final int k = i + 1;
+                if ((e.strokeStyle == 0 ? 1 : e.strokeStyle) == k) names[i] = "✓ " + names[i];
+                picks[i] = () -> {
+                    e.strokeStyle = k;
+                    commit();
+                    refreshPanel();
+                };
+            }
+            pairs(list, names, picks);
+            heading(list, "Weight: " + Math.max(1, Math.round(e.h * design.widthPx())) + " px");
+            slider(list, (float) Math.sqrt(e.h / 0.06f), "Line weight", new LineSeekBar.Listener() {
+                public void onScrub(float f) {
+                    e.h = Math.max(0.001f, f * f * 0.06f);
+                    board.invalidate();
+                }
+                public void onSeek(float f) {
+                    onScrub(f);
+                    commit();
+                    refreshPanel();
+                }
+            });
+            heading(list, "Ends");
+            String[] ends = {"Plain", "Arrow", "Arrow at both ends"};
+            for (int i = 0; i < 3; i++) {
+                final int k = i;
+                pick(list, ends[i], e.ends == i, () -> {
+                    e.ends = k;
+                    commit();
+                });
+            }
+        });
+    }
+
+    /** Rounded corners, and how many sides or points. */
+    private Page cornersPanel(WidgetDesign.Element e) {
+        return new Page("Corners", list -> {
+            if (WidgetDesign.canRound(e.shape)) {
+                heading(list, "Corner rounding");
+                float now = e.shape == WidgetDesign.ROUNDED && e.round == 0 ? 0.44f : e.round;
+                slider(list, now, "Corner rounding", new LineSeekBar.Listener() {
+                    public void onScrub(float f) {
+                        e.round = Math.max(e.shape == WidgetDesign.ROUNDED ? 0.01f : 0, f);
+                        board.invalidate();
+                    }
+                    public void onSeek(float f) {
+                        onScrub(f);
+                        commit();
+                    }
+                });
+            }
+            int base = WidgetDesign.defaultSides(e.shape);
+            if (base > 0) {
+                boolean points = e.shape == WidgetDesign.STAR || e.shape == WidgetDesign.BURST;
+                int n = e.sides > 0 ? e.sides : base;
+                int lo = points ? (e.shape == WidgetDesign.BURST ? 4 : 3) : 3, hi = points ? 30 : 12;
+                heading(list, (points ? "Points: " : "Sides: ") + n);
+                slider(list, (n - lo) / (float) (hi - lo), points ? "Number of points" : "Number of sides", new LineSeekBar.Listener() {
+                    public void onScrub(float f) {
+                        e.sides = lo + Math.round(f * (hi - lo));
+                        board.invalidate();
+                    }
+                    public void onSeek(float f) {
+                        onScrub(f);
+                        commit();
+                        refreshPanel();
+                    }
+                });
+            }
+        });
+    }
+
+    private Page casePanel(WidgetDesign.Element e) {
+        return new Page("Letter case", list -> {
+            for (int i = 0; i < WidgetDesign.CASES.length; i++) {
+                final int k = i;
+                pick(list, WidgetDesign.CASES[i], e.textCase == i, () -> {
+                    e.textCase = k;
+                    commit();
+                });
+            }
+        });
+    }
+
+    /** Letter spacing and line spacing. */
+    private Page spacingPanel(WidgetDesign.Element e) {
+        return new Page("Spacing", list -> {
+            heading(list, "Letter spacing: " + Math.round(e.letter * 1000));
+            slider(list, (e.letter + 0.1f) / 0.6f, "Letter spacing", new LineSeekBar.Listener() {
+                public void onScrub(float f) {
+                    e.letter = Math.round((f * 0.6f - 0.1f) * 100) / 100f;
+                    board.invalidate();
+                }
+                public void onSeek(float f) {
+                    onScrub(f);
+                    commit();
+                    refreshPanel();
+                }
+            });
+            heading(list, String.format(Locale.getDefault(), "Line spacing: %.1f", e.line));
+            slider(list, (e.line - 0.5f) / 2.5f, "Line spacing", new LineSeekBar.Listener() {
+                public void onScrub(float f) {
+                    e.line = Math.round((0.5f + f * 2.5f) * 10) / 10f;
+                    board.invalidate();
+                }
+                public void onSeek(float f) {
+                    onScrub(f);
+                    commit();
+                    refreshPanel();
+                }
+            });
+            if (e.type == WidgetDesign.TEXT) {
+                heading(list, "List");
+                for (int i = 0; i < WidgetDesign.LISTS.length; i++) {
+                    final int k = i;
+                    pick(list, WidgetDesign.LISTS[i], e.list == i, () -> {
+                        e.list = k;
+                        commit();
+                    });
+                }
+            }
         });
     }
 
@@ -2056,10 +2410,32 @@ public class DesignEditorActivity extends GlassActivity {
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), m = Math.min(w, h) * 0.22f;
             RectF b = new RectF(m, m, w - m, h - m);
-            if (shape == 3) b.set(m, h / 2 - Ui.dp(2), w - m, h / 2 + Ui.dp(2));
-            else if (shape == 2) b.set(m * 0.7f, h * 0.34f, w - m * 0.7f, h * 0.66f);
+            if (shape == WidgetDesign.LINE) b.set(m, h / 2 - Ui.dp(2), w - m, h / 2 + Ui.dp(2));
+            else if (shape == WidgetDesign.PILL || shape == WidgetDesign.DOUBLE_ARROW || shape == WidgetDesign.SLANTED) b.set(m * 0.6f, h * 0.34f, w - m * 0.6f, h * 0.66f);
+            else if (shape == WidgetDesign.ARROW_RIGHT || shape == WidgetDesign.ARROW_LEFT || shape == WidgetDesign.CHEVRON) b.set(m * 0.7f, h * 0.3f, w - m * 0.7f, h * 0.7f);
+            else if (shape == WidgetDesign.ARROW_UP || shape == WidgetDesign.ARROW_DOWN) b.set(w * 0.3f, m * 0.7f, w * 0.7f, h - m * 0.7f);
             p.setColor(Theme.accent);
             c.drawPath(WidgetDesign.shapePath(shape, b, w), p);
+        }
+    }
+
+    /** A line to add: its look and its ends. */
+    static final class LineTile extends View {
+        private final WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.SHAPE);
+
+        LineTile(Context c, int style, int ends) {
+            super(c);
+            e.shape = WidgetDesign.LINE;
+            e.strokeStyle = style;
+            e.ends = ends;
+            e.color = 0xFFFFFFFF;
+            setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), m = w * 0.16f;
+            WidgetDesign.drawShape(c, e, new RectF(m, h / 2 - Ui.dp(1.5f), w - m, h / 2 + Ui.dp(1.5f)), w, 0, 0);
         }
     }
 
@@ -2092,6 +2468,8 @@ public class DesignEditorActivity extends GlassActivity {
     final class DesignCanvas extends View {
         int selected = -1;
         float zoom = 1, panX, panY;
+        /** While set, the next touch on the page takes its colour. */
+        java.util.function.IntConsumer dropper;
         private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG), knob = new Paint(Paint.ANTI_ALIAS_FLAG),
                 guide = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG), shade = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float handleR = Ui.dp(9), rotateGap = Ui.dp(34);
@@ -2359,6 +2737,16 @@ public class DesignEditorActivity extends GlassActivity {
                 }
                 return true;
             }
+            if (dropper != null) {
+                if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                    java.util.function.IntConsumer d = dropper;
+                    dropper = null;
+                    int c = colourAt(x, y);
+                    if (c != 0) d.accept(c | 0xFF000000);
+                    else show("That is outside the page.");
+                }
+                return true;
+            }
             WidgetDesign.Element e = chosen();
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
@@ -2517,6 +2905,17 @@ public class DesignEditorActivity extends GlassActivity {
                 default:
                     return true;
             }
+        }
+
+        /** The colour of the page under a point, as drawn, with nothing chosen. */
+        int colourAt(float x, float y) {
+            if (x < 0 || y < 0 || x >= dw || y >= dh) return 0;
+            int w = Math.max(1, Math.round(dw)), h = Math.max(1, Math.round(dh));
+            Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            design.draw(getContext(), new Canvas(b), dw, dh, true);
+            int c = b.getPixel(Math.min(w - 1, (int) x), Math.min(h - 1, (int) y));
+            b.recycle();
+            return c;
         }
 
         /** Scales from the start of the gesture; returns the share used, after the limits. */

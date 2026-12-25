@@ -45,7 +45,41 @@ final class WidgetDesign {
     static final String[] FONTS = {"Sans", "Light", "Heavy", "Condensed", "Serif", "Mono", "Handwriting"};
     static final String[] FAMILIES = {"sans-serif", "sans-serif-light", "sans-serif-black", "sans-serif-condensed", "serif", "monospace", "cursive"};
 
-    static final String[] SHAPES = {"Rounded", "Circle", "Pill", "Line", "Star", "Heart"};
+    /** Shapes, by number; the first six are the ones there were at first, so old designs keep theirs. */
+    static final String[] SHAPES = {"Rounded square", "Circle", "Pill", "Line", "Star", "Heart",
+            "Square", "Triangle", "Diamond", "Pentagon", "Hexagon", "Octagon", "Polygon", "Burst",
+            "Arrow right", "Arrow left", "Double arrow", "Chevron", "Slanted box", "Document", "Cylinder",
+            "Speech bubble", "Cross", "Ring", "Arrow up", "Arrow down", "Right triangle", "Trapezoid", "Moon", "Cloud"};
+    static final int ROUNDED = 0, CIRCLE = 1, PILL = 2, LINE = 3, STAR = 4, HEART = 5, SQUARE = 6, TRIANGLE = 7, DIAMOND = 8,
+            PENTAGON = 9, HEXAGON = 10, OCTAGON = 11, POLYGON = 12, BURST = 13, ARROW_RIGHT = 14, ARROW_LEFT = 15,
+            DOUBLE_ARROW = 16, CHEVRON = 17, SLANTED = 18, DOCUMENT = 19, CYLINDER = 20, BUBBLE = 21, CROSS = 22,
+            RING = 23, ARROW_UP = 24, ARROW_DOWN = 25, RIGHT_TRIANGLE = 26, TRAPEZOID = 27, MOON = 28, CLOUD = 29;
+    /** Groups of shapes for the Elements panel. */
+    static final String[] SHAPE_GROUPS = {"Basic shapes", "Polygons", "Stars", "Arrows", "Flowchart", "More"};
+    static final int[][] SHAPE_GROUP_ITEMS = {
+            {SQUARE, ROUNDED, CIRCLE, PILL, TRIANGLE, RIGHT_TRIANGLE, DIAMOND, HEART, CROSS, RING},
+            {PENTAGON, HEXAGON, OCTAGON, POLYGON, TRAPEZOID},
+            {STAR, BURST},
+            {ARROW_RIGHT, ARROW_LEFT, ARROW_UP, ARROW_DOWN, DOUBLE_ARROW, CHEVRON},
+            {SQUARE, DIAMOND, PILL, SLANTED, DOCUMENT, CYLINDER},
+            {BUBBLE, MOON, CLOUD}};
+    /** Kinds of shape that can have their number of sides or points changed, and the number they start with. */
+    static int defaultSides(int shape) {
+        switch (shape) {
+            case STAR: return 5;
+            case BURST: return 12;
+            case POLYGON: return 7;
+            case TRIANGLE: return 3;
+            case PENTAGON: return 5;
+            case HEXAGON: return 6;
+            case OCTAGON: return 8;
+            default: return 0;
+        }
+    }
+
+    static final String[] STROKES = {"None", "Solid", "Dashed", "Dotted"};
+    static final String[] CASES = {"As typed", "UPPER CASE", "lower case", "Title Case"};
+    static final String[] LISTS = {"No list", "Bullets", "Numbers"};
 
     static final String[] DATE_FORMATS = {"EEEE", "EEE d MMM", "d MMMM yyyy", "MMMM", "EEEE d MMMM"};
 
@@ -82,6 +116,16 @@ final class WidgetDesign {
         String text = "";
         String ref;                 // the sticker's id, or the photo's file
         boolean locked, hidden;
+        // Shapes and lines: the border (or a line's own look), rounding, and sides or points.
+        int stroke = 0xFF22170F, strokeStyle;
+        float strokeW = 0.008f, round;
+        int sides;
+        /** A line's end: 0 plain, 1 an arrowhead, 2 arrowheads at both ends. */
+        int ends;
+        // Text.
+        boolean bold, italic, underline, strike;
+        int textCase, list;
+        float letter, line = 1f;
 
         Element(int type) { this.type = type; }
 
@@ -97,6 +141,19 @@ final class WidgetDesign {
             if (ref != null) o.put("ref", ref);
             if (locked) o.put("locked", true);
             if (hidden) o.put("hidden", true);
+            if (type == SHAPE) {
+                o.put("stroke", stroke).put("strokeStyle", strokeStyle).put("strokeW", strokeW).put("round", round).put("sides", sides).put("ends", ends);
+            }
+            if (isText()) {
+                if (bold) o.put("bold", true);
+                if (italic) o.put("italic", true);
+                if (underline) o.put("underline", true);
+                if (strike) o.put("strike", true);
+                if (textCase != 0) o.put("case", textCase);
+                if (list != 0) o.put("list", list);
+                if (letter != 0) o.put("letter", letter);
+                if (line != 1f) o.put("line", line);
+            }
             return o;
         }
 
@@ -119,8 +176,31 @@ final class WidgetDesign {
             e.text = o.optString("text", "");
             e.ref = o.has("ref") ? o.optString("ref", null) : null;
             e.locked = o.optBoolean("locked", false);
+            e.stroke = o.optInt("stroke", 0xFF22170F);
+            e.strokeStyle = Math.max(0, Math.min(STROKES.length - 1, o.optInt("strokeStyle", 0)));
+            e.strokeW = (float) o.optDouble("strokeW", 0.008);
+            e.round = Math.max(0, Math.min(1, (float) o.optDouble("round", 0)));
+            e.sides = Math.max(0, Math.min(40, o.optInt("sides", 0)));
+            e.ends = Math.max(0, Math.min(2, o.optInt("ends", 0)));
+            e.bold = o.optBoolean("bold", false);
+            e.italic = o.optBoolean("italic", false);
+            e.underline = o.optBoolean("underline", false);
+            e.strike = o.optBoolean("strike", false);
+            e.textCase = Math.max(0, Math.min(CASES.length - 1, o.optInt("case", 0)));
+            e.list = Math.max(0, Math.min(LISTS.length - 1, o.optInt("list", 0)));
+            e.letter = (float) o.optDouble("letter", 0);
+            e.line = Math.max(0.5f, Math.min(3f, (float) o.optDouble("line", 1)));
             e.hidden = o.optBoolean("hidden", false);
             return e;
+        }
+
+        /** For tests: the part as kept. */
+        org.json.JSONObject toJsonForTest() {
+            try {
+                return toJson();
+            } catch (Exception e) {
+                return new org.json.JSONObject();
+            }
         }
 
         Element copy() {
@@ -443,9 +523,17 @@ final class WidgetDesign {
 
     static TextPaint textPaint(Element e, float width) {
         TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-        p.setTypeface(Typeface.create(FAMILIES[e.font], Typeface.NORMAL));
+        int style = (e.bold ? Typeface.BOLD : 0) | (e.italic ? Typeface.ITALIC : 0);
+        p.setTypeface(Typeface.create(FAMILIES[e.font], style));
+        // Fonts without a real bold or slant get a drawn one.
+        Typeface got = p.getTypeface();
+        if (e.bold && (got == null || !got.isBold())) p.setFakeBoldText(true);
+        if (e.italic && (got == null || !got.isItalic())) p.setTextSkewX(-0.22f);
         p.setTextSize(Math.max(1, e.size * width));
         p.setColor(withOpacity(e.color, e.opacity));
+        p.setUnderlineText(e.underline);
+        p.setStrikeThruText(e.strike);
+        p.setLetterSpacing(e.letter);
         return p;
     }
 
@@ -458,9 +546,44 @@ final class WidgetDesign {
         TextPaint p = textPaint(e, width);
         int boxW = Math.max(1, Math.round(e.w * width));
         Layout.Alignment a = e.align == 0 ? Layout.Alignment.ALIGN_NORMAL : e.align == 2 ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_CENTER;
-        String s = say(c, e);
+        String s = styled(say(c, e), e);
         return StaticLayout.Builder.obtain(s, 0, s.length(), p, boxW).setAlignment(a).setIncludePad(true)
-                .setMaxLines(e.type == CLOCK || e.type == DATE ? 1 : 12).setEllipsize(android.text.TextUtils.TruncateAt.END).build();
+                .setLineSpacing(0, e.line)
+                .setMaxLines(e.type == CLOCK || e.type == DATE ? 1 : 40).setEllipsize(android.text.TextUtils.TruncateAt.END).build();
+    }
+
+    /** Words as they are shown: in the chosen letter case, and as a list. */
+    static String styled(String s, Element e) {
+        switch (e.textCase) {
+            case 1: s = s.toUpperCase(Locale.getDefault()); break;
+            case 2: s = s.toLowerCase(Locale.getDefault()); break;
+            case 3: {
+                StringBuilder b = new StringBuilder(s.length());
+                boolean start = true;
+                for (char ch : s.toCharArray()) {
+                    b.append(start ? Character.toUpperCase(ch) : ch);
+                    start = Character.isWhitespace(ch);
+                }
+                s = b.toString();
+                break;
+            }
+            default: break;
+        }
+        if (e.list != 0 && e.type == TEXT) {
+            String[] lines = s.split("\n", -1);
+            StringBuilder b = new StringBuilder();
+            int n = 1;
+            for (int i = 0; i < lines.length; i++) {
+                if (i > 0) b.append('\n');
+                if (lines[i].trim().isEmpty()) {
+                    b.append(lines[i]);
+                    continue;
+                }
+                b.append(e.list == 1 ? "•  " : (n++) + ".  ").append(lines[i]);
+            }
+            s = b.toString();
+        }
+        return s;
     }
 
     /** A part's box before it is turned, in pixels of a design drawn width by height. */
@@ -551,9 +674,7 @@ final class WidgetDesign {
                 break;
             }
             case SHAPE: {
-                p.setColor(withOpacity(e.color, e.opacity));
-                if (e.shadow) p.setShadowLayer(shadowR, 0, shadowY, 0x66000000);
-                cv.drawPath(shapePath(e.shape, b, width), p);
+                drawShape(cv, e, b, width, shadowR, shadowY);
                 break;
             }
             default: {
@@ -567,7 +688,229 @@ final class WidgetDesign {
         cv.restore();
     }
 
+    /** A shape's fill, then its border; a line is drawn with its own look and ends. */
+    static void drawShape(Canvas cv, Element e, RectF b, float width, float shadowR, float shadowY) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (e.shape == LINE) {
+            float t = Math.max(1, b.height());
+            p.setColor(withOpacity(e.color, e.opacity));
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(t);
+            if (e.shadow) p.setShadowLayer(shadowR, 0, shadowY, 0x66000000);
+            float y = b.centerY(), x0 = b.left, x1 = b.right;
+            float head = Math.min(b.width() / 3, t * 3.2f + width * 0.01f);
+            float start = e.ends == 2 ? x0 + head * 0.8f : x0, end = e.ends >= 1 ? x1 - head * 0.8f : x1;
+            int dash = e.strokeStyle == 0 ? 1 : e.strokeStyle;
+            if (dash == 2) p.setPathEffect(new android.graphics.DashPathEffect(new float[] {t * 3, t * 2}, 0));
+            else if (dash == 3) {
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setPathEffect(new android.graphics.DashPathEffect(new float[] {0.01f, t * 2}, 0));
+            } else {
+                p.setStrokeCap(e.ends == 0 ? Paint.Cap.ROUND : Paint.Cap.BUTT);
+            }
+            cv.drawLine(start, y, end, y, p);
+            p.setPathEffect(null);
+            p.setStyle(Paint.Style.FILL);
+            if (e.ends >= 1) cv.drawPath(arrowHead(x1, y, 1, head), p);
+            if (e.ends == 2) cv.drawPath(arrowHead(x0, y, -1, head), p);
+            return;
+        }
+        Path path = shapePath(e, b, width);
+        boolean filled = (e.color >>> 24) > 0;
+        if (filled) {
+            p.setColor(withOpacity(e.color, e.opacity));
+            if (e.shadow) p.setShadowLayer(shadowR, 0, shadowY, 0x66000000);
+            if (e.round > 0 && rounds(e.shape)) p.setPathEffect(new android.graphics.CornerPathEffect(e.round * Math.min(b.width(), b.height()) * 0.3f));
+            cv.drawPath(path, p);
+        }
+        if (e.strokeStyle > 0 && e.strokeW > 0) {
+            Paint s = new Paint(Paint.ANTI_ALIAS_FLAG);
+            float w = Math.max(1, e.strokeW * width);
+            s.setStyle(Paint.Style.STROKE);
+            s.setStrokeWidth(w);
+            s.setStrokeJoin(Paint.Join.ROUND);
+            s.setColor(withOpacity(e.stroke, e.opacity));
+            if (!filled && e.shadow) s.setShadowLayer(shadowR, 0, shadowY, 0x66000000);
+            android.graphics.PathEffect corner = e.round > 0 && rounds(e.shape)
+                    ? new android.graphics.CornerPathEffect(e.round * Math.min(b.width(), b.height()) * 0.3f) : null;
+            android.graphics.PathEffect dash = null;
+            if (e.strokeStyle == 2) dash = new android.graphics.DashPathEffect(new float[] {w * 3, w * 2}, 0);
+            else if (e.strokeStyle == 3) {
+                s.setStrokeCap(Paint.Cap.ROUND);
+                dash = new android.graphics.DashPathEffect(new float[] {0.01f, w * 2}, 0);
+            }
+            s.setPathEffect(corner != null && dash != null ? new android.graphics.ComposePathEffect(dash, corner) : dash != null ? dash : corner);
+            cv.drawPath(path, s);
+        }
+    }
+
+    private static Path arrowHead(float x, float y, int dir, float size) {
+        Path p = new Path();
+        p.moveTo(x, y);
+        p.lineTo(x - dir * size, y - size * 0.62f);
+        p.lineTo(x - dir * size, y + size * 0.62f);
+        p.close();
+        return p;
+    }
+
+    /** Shapes with sharp corners that the rounding softens; the rest round their own way. */
+    static boolean rounds(int shape) {
+        return shape != ROUNDED && shape != SQUARE && shape != CIRCLE && shape != PILL && shape != HEART && shape != RING
+                && shape != MOON && shape != CLOUD && shape != CYLINDER;
+    }
+
+    /** Whether rounding applies at all: square corners, or any shape with corners. */
+    static boolean canRound(int shape) { return shape == SQUARE || shape == ROUNDED || rounds(shape); }
+
+    /** A shape of this kind with its usual settings, for previews. */
     static Path shapePath(int kind, RectF b, float width) {
+        Element e = new Element(SHAPE);
+        e.shape = kind;
+        return shapePath(e, b, width);
+    }
+
+    /** A regular polygon or star in the box: n corners, every other one pulled in by inner (1 for none). */
+    private static Path star(RectF b, int n, float inner, boolean pointsUp) {
+        Path p = new Path();
+        float cx = b.centerX(), cy = b.centerY();
+        int steps = inner < 1 ? n * 2 : n;
+        // Fit the shape to the box: work out its extent first, then stretch it.
+        float minX = 1, maxX = -1, minY = 1, maxY = -1;
+        float[][] pts = new float[steps][2];
+        for (int i = 0; i < steps; i++) {
+            double a = (pointsUp ? -Math.PI / 2 : -Math.PI / 2 + Math.PI / n) + i * 2 * Math.PI / steps;
+            float r = inner < 1 && i % 2 == 1 ? inner : 1;
+            pts[i][0] = (float) Math.cos(a) * r;
+            pts[i][1] = (float) Math.sin(a) * r;
+            minX = Math.min(minX, pts[i][0]);
+            maxX = Math.max(maxX, pts[i][0]);
+            minY = Math.min(minY, pts[i][1]);
+            maxY = Math.max(maxY, pts[i][1]);
+        }
+        for (int i = 0; i < steps; i++) {
+            float x = b.left + (pts[i][0] - minX) / Math.max(0.001f, maxX - minX) * b.width();
+            float y = b.top + (pts[i][1] - minY) / Math.max(0.001f, maxY - minY) * b.height();
+            if (i == 0) p.moveTo(x, y);
+            else p.lineTo(x, y);
+        }
+        p.close();
+        return p;
+    }
+
+    private static Path poly(float... xy) {
+        Path p = new Path();
+        p.moveTo(xy[0], xy[1]);
+        for (int i = 2; i + 1 < xy.length; i += 2) p.lineTo(xy[i], xy[i + 1]);
+        p.close();
+        return p;
+    }
+
+    static Path shapePath(Element e, RectF b, float width) {
+        int kind = e.shape;
+        float l = b.left, t = b.top, r = b.right, bt = b.bottom, w = b.width(), h = b.height(), cx = b.centerX(), cy = b.centerY();
+        int n = e.sides > 0 ? e.sides : defaultSides(kind);
+        switch (kind) {
+            case ROUNDED: {
+                Path p = new Path();
+                float rad = e.round > 0 ? e.round * Math.min(w, h) / 2 : Math.min(w, h) * 0.22f;
+                p.addRoundRect(b, rad, rad, Path.Direction.CW);
+                return p;
+            }
+            case SQUARE: {
+                Path p = new Path();
+                float rad = e.round * Math.min(w, h) / 2;
+                p.addRoundRect(b, rad, rad, Path.Direction.CW);
+                return p;
+            }
+            case TRIANGLE: return n == 3 ? poly(cx, t, r, bt, l, bt) : star(b, Math.max(3, n), 1, true);
+            case RIGHT_TRIANGLE: return poly(l, t, r, bt, l, bt);
+            case DIAMOND: return poly(cx, t, r, cy, cx, bt, l, cy);
+            case PENTAGON:
+            case HEXAGON:
+            case OCTAGON:
+            case POLYGON: return star(b, Math.max(3, n), 1, kind != HEXAGON || e.sides > 0);
+            case STAR: return star(b, Math.max(3, n), 0.45f, true);
+            case BURST: return star(b, Math.max(4, n), 0.72f, true);
+            case TRAPEZOID: return poly(l + w * 0.2f, t, r - w * 0.2f, t, r, bt, l, bt);
+            case SLANTED: return poly(l + w * 0.2f, t, r, t, r - w * 0.2f, bt, l, bt);
+            case ARROW_RIGHT: return poly(l, t + h * 0.3f, r - w * 0.38f, t + h * 0.3f, r - w * 0.38f, t, r, cy, r - w * 0.38f, bt, r - w * 0.38f, bt - h * 0.3f, l, bt - h * 0.3f);
+            case ARROW_LEFT: return poly(r, t + h * 0.3f, l + w * 0.38f, t + h * 0.3f, l + w * 0.38f, t, l, cy, l + w * 0.38f, bt, l + w * 0.38f, bt - h * 0.3f, r, bt - h * 0.3f);
+            case ARROW_UP: return poly(l + w * 0.3f, bt, l + w * 0.3f, t + h * 0.38f, l, t + h * 0.38f, cx, t, r, t + h * 0.38f, r - w * 0.3f, t + h * 0.38f, r - w * 0.3f, bt);
+            case ARROW_DOWN: return poly(l + w * 0.3f, t, l + w * 0.3f, bt - h * 0.38f, l, bt - h * 0.38f, cx, bt, r, bt - h * 0.38f, r - w * 0.3f, bt - h * 0.38f, r - w * 0.3f, t);
+            case DOUBLE_ARROW: {
+                float a = Math.min(w * 0.3f, h);
+                return poly(l, cy, l + a, t, l + a, t + h * 0.3f, r - a, t + h * 0.3f, r - a, t, r, cy, r - a, bt, r - a, bt - h * 0.3f, l + a, bt - h * 0.3f, l + a, bt);
+            }
+            case CHEVRON: return poly(l, t, r - w * 0.3f, t, r, cy, r - w * 0.3f, bt, l, bt, l + w * 0.3f, cy);
+            case CROSS: {
+                float a = w / 3, c = h / 3;
+                return poly(l + a, t, r - a, t, r - a, t + c, r, t + c, r, bt - c, r - a, bt - c, r - a, bt, l + a, bt, l + a, bt - c, l, bt - c, l, t + c, l + a, t + c);
+            }
+            case DOCUMENT: {
+                Path p = new Path();
+                p.moveTo(l, t);
+                p.lineTo(r, t);
+                p.lineTo(r, bt - h * 0.12f);
+                p.cubicTo(r - w * 0.25f, bt - h * 0.3f, l + w * 0.3f, bt + h * 0.08f, l, bt - h * 0.1f);
+                p.close();
+                return p;
+            }
+            case CYLINDER: {
+                Path p = new Path();
+                float eh = Math.min(h * 0.3f, w * 0.3f);
+                p.moveTo(l, t + eh / 2);
+                p.lineTo(l, bt - eh / 2);
+                p.arcTo(new RectF(l, bt - eh, r, bt), 180, -180);
+                p.lineTo(r, t + eh / 2);
+                p.arcTo(new RectF(l, t, r, t + eh), 0, -180);
+                p.close();
+                p.addOval(new RectF(l, t, r, t + eh), Path.Direction.CW);
+                return p;
+            }
+            case BUBBLE: {
+                Path p = new Path();
+                float rad = Math.min(w, h) * 0.18f, bodyB = t + h * 0.78f;
+                p.addRoundRect(new RectF(l, t, r, bodyB), rad, rad, Path.Direction.CW);
+                p.moveTo(l + w * 0.22f, bodyB - 1);
+                p.lineTo(l + w * 0.14f, bt);
+                p.lineTo(l + w * 0.42f, bodyB - 1);
+                p.close();
+                Path out = new Path();
+                out.op(p, new Path(), Path.Op.UNION);
+                return out;
+            }
+            case RING: {
+                Path p = new Path();
+                p.addOval(b, Path.Direction.CW);
+                RectF in = new RectF(b);
+                in.inset(w * 0.22f, h * 0.22f);
+                p.addOval(in, Path.Direction.CCW);
+                p.setFillType(Path.FillType.EVEN_ODD);
+                return p;
+            }
+            case MOON: {
+                Path p = new Path();
+                p.addOval(b, Path.Direction.CW);
+                Path bite = new Path();
+                bite.addOval(new RectF(l + w * 0.32f, t - h * 0.06f, r + w * 0.3f, bt - h * 0.1f), Path.Direction.CW);
+                p.op(bite, Path.Op.DIFFERENCE);
+                return p;
+            }
+            case CLOUD: {
+                Path p = new Path();
+                p.addOval(new RectF(l, t + h * 0.35f, l + w * 0.42f, bt), Path.Direction.CW);
+                p.addOval(new RectF(l + w * 0.2f, t + h * 0.08f, l + w * 0.65f, t + h * 0.8f), Path.Direction.CW);
+                p.addOval(new RectF(l + w * 0.48f, t + h * 0.25f, r, bt), Path.Direction.CW);
+                p.addRect(new RectF(l + w * 0.2f, t + h * 0.6f, r - w * 0.2f, bt), Path.Direction.CW);
+                Path out = new Path();
+                out.op(p, new Path(), Path.Op.UNION);
+                return out;
+            }
+            default: return shapePathOld(kind, b, width);
+        }
+    }
+
+    private static Path shapePathOld(int kind, RectF b, float width) {
         Path p = new Path();
         switch (kind) {
             case 1:
