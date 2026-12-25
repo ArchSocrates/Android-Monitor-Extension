@@ -44,6 +44,13 @@ final class WidgetDesign {
     static final String[] KINDS = {"Text", "Clock", "Date", "Sticker", "Photo", "Shape", "Next event", "Note", "Greeting",
             "Drawing", "Sticky note", "Table", "Chart"};
     static final String[] BRUSHES = {"Pen", "Marker", "Highlighter"};
+    static final String[] EFFECTS = {"None", "Drop shadow", "Lift", "Glow", "Echo", "Glitch", "Neon", "Outline"};
+    static final int FX_NONE = 0, FX_DROP = 1, FX_LIFT = 2, FX_GLOW = 3, FX_ECHO = 4, FX_GLITCH = 5, FX_NEON = 6, FX_OUTLINE = 7;
+    /** Ways in; "Path" is set by dragging the part along a path. */
+    static final String[] ANIMS = {"None", "Rise", "Fade", "Pop", "Slide", "Wipe", "Drift", "Tumble", "Bounce", "Path"};
+    static final int AN_PATH = 9;
+    static final String[] LOOPS = {"None", "Rotate", "Flicker", "Pulse", "Wiggle"};
+    static final String[] TRANSITIONS = {"None", "Fade", "Slide", "Rise", "Zoom"};
     static final String[] CHARTS = {"Columns", "Bars", "Line", "Pie", "Donut"};
     static final int[] CHART_COLOURS = {0xFFE3A857, 0xFFD0603F, 0xFF4F8A8B, 0xFF8E6BBF, 0xFF6FA35C, 0xFFE88FA4, 0xFF3F6FB5, 0xFFB0884F};
 
@@ -160,6 +167,14 @@ final class WidgetDesign {
         ArrayList<Ink> ink = new ArrayList<>();
         int fill = 0xFFE3A857;
         boolean labels = true;
+        // Effects: which, its colour, and how strong.
+        int effect, effectColor = 0x80000000;
+        float effectSize = 0.5f;
+        // Animation: the way in, a loop after it, whether it waits for a tap, and a dragged path.
+        int anim, loop;
+        boolean onClick;
+        /** Centres along the path, in units of the design's width, ending where the part is. */
+        float[] motion;
 
         Element(int type) { this.type = type; }
 
@@ -178,6 +193,15 @@ final class WidgetDesign {
             if (ref != null) o.put("ref", ref);
             if (locked) o.put("locked", true);
             if (hidden) o.put("hidden", true);
+            if (effect != 0) o.put("effect", effect).put("effectColor", effectColor).put("effectSize", effectSize);
+            if (anim != 0) o.put("anim", anim);
+            if (loop != 0) o.put("loop", loop);
+            if (onClick) o.put("onClick", true);
+            if (motion != null) {
+                JSONArray m = new JSONArray();
+                for (float v : motion) m.put(Math.round(v * 10000) / 10000.0);
+                o.put("motion", m);
+            }
             if (type == DRAWING) {
                 JSONArray a = new JSONArray();
                 for (Ink k : ink) a.put(k.toJson());
@@ -239,6 +263,18 @@ final class WidgetDesign {
             e.line = Math.max(0.5f, Math.min(3f, (float) o.optDouble("line", 1)));
             e.hidden = o.optBoolean("hidden", false);
             e.fill = o.optInt("fill", 0xFFE3A857);
+            e.effect = Math.max(0, Math.min(EFFECTS.length - 1, o.optInt("effect", 0)));
+            e.effectColor = o.optInt("effectColor", 0x80000000);
+            e.effectSize = Math.max(0, Math.min(1, (float) o.optDouble("effectSize", 0.5)));
+            e.anim = Math.max(0, Math.min(ANIMS.length - 1, o.optInt("anim", 0)));
+            e.loop = Math.max(0, Math.min(LOOPS.length - 1, o.optInt("loop", 0)));
+            e.onClick = o.optBoolean("onClick", false);
+            JSONArray mo = o.optJSONArray("motion");
+            if (mo != null && mo.length() >= 4) {
+                e.motion = new float[mo.length() / 2 * 2];
+                for (int i = 0; i < e.motion.length; i++) e.motion[i] = (float) mo.optDouble(i, 0);
+            }
+            if (e.anim == AN_PATH && e.motion == null) e.anim = 0;
             e.labels = o.optBoolean("labels", true);
             JSONArray a = o.optJSONArray("ink");
             if (a != null) for (int i = 0; i < a.length(); i++) {
@@ -246,6 +282,15 @@ final class WidgetDesign {
                 if (k != null) e.ink.add(Ink.fromJson(k));
             }
             return e;
+        }
+
+        /** A copy to draw a preview with, changes and all. */
+        Element copyForPreview() {
+            try {
+                return fromJson(toJson());
+            } catch (Exception e) {
+                return new Element(type);
+            }
         }
 
         /** For tests: the part as kept. */
@@ -271,6 +316,8 @@ final class WidgetDesign {
         WidgetStyle style;
         final ArrayList<Element> elements = new ArrayList<>();
         String notes = "";
+        /** How the page comes in when presenting. */
+        int transition;
 
         Page(WidgetStyle style) { this.style = style; }
 
@@ -279,6 +326,7 @@ final class WidgetDesign {
             for (Element e : elements) els.put(e.toJson());
             JSONObject o = new JSONObject().put("style", new JSONObject(style.toJson())).put("elements", els);
             if (!notes.isEmpty()) o.put("notes", notes);
+            if (transition != 0) o.put("transition", transition);
             return o;
         }
 
@@ -290,6 +338,7 @@ final class WidgetDesign {
             JSONArray els = o.optJSONArray("elements");
             if (els != null) for (int i = 0; i < els.length(); i++) p.elements.add(Element.fromJson(els.getJSONObject(i)));
             p.notes = o.optString("notes", "");
+            p.transition = Math.max(0, Math.min(TRANSITIONS.length - 1, o.optInt("transition", 0)));
             return p;
         }
     }
@@ -674,6 +723,302 @@ final class WidgetDesign {
     }
 
     static void drawElement(Context c, Canvas cv, Element e, float width, float height) {
+        if (e.effect == FX_NONE) drawPlain(c, cv, e, width, height);
+        else drawWithEffect(c, cv, e, width, height);
+    }
+
+    // ---------------------------------------------------------------- effects
+
+    private static final LruCache<String, Bitmap> effects = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String k, Bitmap v) { return v.getByteCount(); }
+    };
+
+    /** How far an effect reaches past the part, in pixels. */
+    static float effectReach(Element e, float width) {
+        float s = 0.3f + e.effectSize;
+        switch (e.effect) {
+            case FX_LIFT: return width * 0.06f * s;
+            case FX_GLOW: case FX_NEON: return width * 0.05f * s;
+            case FX_ECHO: return width * 0.06f * s;
+            default: return width * 0.04f * s;
+        }
+    }
+
+    /**
+     * The part drawn alone into a picture, then the effect drawn from its shape: shadows,
+     * glows and copies come from where it is painted, so any part can have any effect.
+     */
+    static void drawWithEffect(Context c, Canvas cv, Element e, float width, float height) {
+        RectF b = box(c, e, width, height);
+        float reach = effectReach(e, width);
+        int side = (int) Math.ceil(Math.hypot(b.width(), b.height()) + reach * 2 + 4);
+        float shrink = side > 3000 ? 3000f / side : 1f;
+        int px = Math.max(1, Math.round(side * shrink));
+        String key;
+        try {
+            key = e.toJson().toString() + "|" + Math.round(width) + "x" + Math.round(height) + "|" + px + "|" + (e.type == PHOTO ? e.ref : "");
+        } catch (Exception ex) {
+            key = null;
+        }
+        Bitmap out = key == null ? null : effects.get(key);
+        if (out == null) {
+            Bitmap plain = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+            Canvas pc = new Canvas(plain);
+            pc.scale(shrink, shrink);
+            pc.translate(side / 2f - b.centerX(), side / 2f - b.centerY());
+            drawPlain(c, pc, e, width, height);
+            out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+            composite(new Canvas(out), plain, e, width * shrink);
+            plain.recycle();
+            if (key != null) effects.put(key, out);
+        }
+        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+        cv.drawBitmap(out, null, new RectF(b.centerX() - side / 2f, b.centerY() - side / 2f, b.centerX() + side / 2f, b.centerY() + side / 2f), p);
+    }
+
+    /** Draws the part's shape in one colour, blurred by r pixels, moved by dx, dy. */
+    private static void silhouette(Canvas cv, Bitmap plain, int colour, float r, float dx, float dy) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (r >= 0.5f) {
+            Paint blur = new Paint();
+            blur.setMaskFilter(new android.graphics.BlurMaskFilter(r, android.graphics.BlurMaskFilter.Blur.NORMAL));
+            int[] off = new int[2];
+            Bitmap a = plain.extractAlpha(blur, off);
+            p.setColor(colour);
+            cv.drawBitmap(a, off[0] + dx, off[1] + dy, p);
+            a.recycle();
+        } else {
+            p.setColorFilter(new android.graphics.PorterDuffColorFilter(colour, android.graphics.PorterDuff.Mode.SRC_IN));
+            cv.drawBitmap(plain, dx, dy, p);
+        }
+    }
+
+    private static void composite(Canvas cv, Bitmap plain, Element e, float width) {
+        float s = 0.3f + e.effectSize, d = width * 0.02f * s, r = width * 0.018f * s;
+        int col = e.effectColor;
+        switch (e.effect) {
+            case FX_DROP:
+                silhouette(cv, plain, col, r * 0.6f, d, d);
+                break;
+            case FX_LIFT:
+                silhouette(cv, plain, (col & 0xFFFFFF) | (Math.round(((col >>> 24) & 0xFF) * 0.7f) << 24), r * 2.2f, 0, d * 1.4f);
+                break;
+            case FX_GLOW:
+                silhouette(cv, plain, col, r * 1.6f, 0, 0);
+                silhouette(cv, plain, col, r * 0.7f, 0, 0);
+                break;
+            case FX_ECHO: {
+                Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+                for (int k = 3; k >= 1; k--) {
+                    p.setAlpha(k == 3 ? 50 : k == 2 ? 95 : 150);
+                    cv.drawBitmap(plain, -d * k, -d * k * 0.6f, p);
+                }
+                break;
+            }
+            case FX_GLITCH: {
+                silhouette(cv, plain, 0xD900E5FF, 0, -d * 0.8f, 0);
+                silhouette(cv, plain, 0xD9FF2D95, 0, d * 0.8f, 0);
+                break;
+            }
+            case FX_NEON: {
+                int glow = (col >>> 24) == 0x80 && (col & 0xFFFFFF) == 0 ? mainColour(e) | 0xFF000000 : col | 0xFF000000;
+                silhouette(cv, plain, (glow & 0xFFFFFF) | 0xCC000000, r * 2f, 0, 0);
+                silhouette(cv, plain, (glow & 0xFFFFFF) | 0xFF000000, r * 0.8f, 0, 0);
+                Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+                cv.drawBitmap(plain, 0, 0, p);
+                // A bright core, like a lit tube.
+                silhouette(cv, plain, 0x99FFFFFF, 0, 0, 0);
+                return;
+            }
+            case FX_OUTLINE: {
+                float t = Math.max(1, width * 0.01f * s);
+                int c = col | 0xFF000000;
+                for (int k = 0; k < 16; k++) {
+                    double a = k * Math.PI / 8;
+                    silhouette(cv, plain, c, 0, (float) Math.cos(a) * t, (float) Math.sin(a) * t);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        cv.drawBitmap(plain, 0, 0, new Paint(Paint.FILTER_BITMAP_FLAG));
+    }
+
+    /** The colour a part mostly is: its text or fill. */
+    static int mainColour(Element e) {
+        if (e.type == DRAWING) return e.ink.isEmpty() ? 0xFFFFFFFF : e.ink.get(0).color;
+        if (e.type == STICKY) return e.color;
+        return e.color;
+    }
+
+    /** The colour an effect starts with: a soft black shadow, or a glow in the part's own colour. */
+    static int defaultEffectColour(Element e, int effect) {
+        switch (effect) {
+            case FX_GLOW: return (mainColour(e) & 0xFFFFFF) | 0xB3000000;
+            case FX_NEON: return mainColour(e) | 0xFF000000;
+            case FX_OUTLINE: return 0xFFFFFFFF;
+            case FX_LIFT: return 0x80000000;
+            default: return 0x80000000;
+        }
+    }
+
+    // ---------------------------------------------------------------- animation
+
+    /** How long a way in takes, in seconds. */
+    static float animLength(Element e) {
+        if (e.anim == AN_PATH) return 2f;
+        switch (e.anim) {
+            case 6: return 1.4f;
+            case 8: return 0.9f;
+            case 0: return 0f;
+            default: return 0.6f;
+        }
+    }
+
+    /**
+     * When each part comes in, in seconds from the page's start: one after another, a little
+     * apart; parts that wait for a tap come at their tap, or never (NaN) before it.
+     */
+    static float[] schedule(List<Element> els, float[] taps) {
+        float[] at = new float[els.size()];
+        float t = 0.15f;
+        int tap = 0;
+        for (int i = 0; i < els.size(); i++) {
+            Element e = els.get(i);
+            if (e.onClick) {
+                at[i] = taps != null && tap < taps.length ? taps[tap] : Float.NaN;
+                tap++;
+            } else if (e.anim != 0) {
+                at[i] = t;
+                t += 0.14f;
+            } else {
+                at[i] = 0;
+            }
+        }
+        return at;
+    }
+
+    static int clickCount(List<Element> els) {
+        int n = 0;
+        for (Element e : els) if (e.onClick) n++;
+        return n;
+    }
+
+    /** When everything on the page is in, in seconds, counting only parts that do not wait. */
+    static float settled(List<Element> els) {
+        float[] at = schedule(els, null);
+        float end = 0;
+        for (int i = 0; i < els.size(); i++) if (!Float.isNaN(at[i])) end = Math.max(end, at[i] + animLength(els.get(i)));
+        return end;
+    }
+
+    private static float ease(float p) { return 1 - (1 - p) * (1 - p) * (1 - p); }
+
+    private static float back(float p) {
+        float c = 1.7f;
+        float q = p - 1;
+        return 1 + (c + 1) * q * q * q + c * q * q;
+    }
+
+    private static float bounce(float p) {
+        if (p < 1 / 2.75f) return 7.5625f * p * p;
+        if (p < 2 / 2.75f) { p -= 1.5f / 2.75f; return 7.5625f * p * p + 0.75f; }
+        if (p < 2.5f / 2.75f) { p -= 2.25f / 2.75f; return 7.5625f * p * p + 0.9375f; }
+        p -= 2.625f / 2.75f;
+        return 7.5625f * p * p + 0.984375f;
+    }
+
+    /** A point along a path of centres, a share p of the way. */
+    static float[] along(float[] m, float p) {
+        int n = m.length / 2;
+        if (n == 1) return new float[] {m[0], m[1]};
+        float total = 0;
+        for (int i = 1; i < n; i++) total += Math.hypot(m[i * 2] - m[i * 2 - 2], m[i * 2 + 1] - m[i * 2 - 1]);
+        float want = total * Math.max(0, Math.min(1, p)), done = 0;
+        for (int i = 1; i < n; i++) {
+            float seg = (float) Math.hypot(m[i * 2] - m[i * 2 - 2], m[i * 2 + 1] - m[i * 2 - 1]);
+            if (done + seg >= want && seg > 0) {
+                float f = (want - done) / seg;
+                return new float[] {m[i * 2 - 2] + (m[i * 2] - m[i * 2 - 2]) * f, m[i * 2 - 1] + (m[i * 2 + 1] - m[i * 2 - 1]) * f};
+            }
+            done += seg;
+        }
+        return new float[] {m[m.length - 2], m[m.length - 1]};
+    }
+
+    /**
+     * A part as it is t seconds after the page started, given when it comes in: moved, scaled,
+     * turned, faded or uncovered by its way in, then its loop. Nothing before it comes in.
+     */
+    static void drawAnimated(Context c, Canvas cv, Element e, float width, float height, float t, float at) {
+        if (Float.isNaN(at)) return;
+        float len = animLength(e), local = t - at;
+        if (e.anim != 0 && local < 0) return;
+        float p = e.anim == 0 || len <= 0 ? 1 : Math.max(0, Math.min(1, local / len));
+        RectF b = box(c, e, width, height);
+        float cx = b.centerX(), cy = b.centerY();
+        float alpha = 1, scale = 1, turn = 0, dx = 0, dy = 0, wipe = 1;
+        float q = ease(p);
+        switch (e.anim) {
+            case 1: dy = (1 - q) * height * 0.06f; alpha = q; break;
+            case 2: alpha = q; break;
+            case 3: scale = 0.5f + 0.5f * back(p); alpha = Math.min(1, p * 2.5f); break;
+            case 4: dx = -(1 - q) * width * 0.18f; alpha = q; break;
+            case 5: wipe = q; break;
+            case 6: dy = (1 - q) * height * 0.025f; alpha = q; break;
+            case 7: turn = -(1 - q) * 120; scale = 0.4f + 0.6f * q; alpha = Math.min(1, p * 2); break;
+            case 8: dy = -(1 - bounce(p)) * height * 0.12f; alpha = Math.min(1, p * 4); break;
+            case AN_PATH: {
+                if (e.motion != null) {
+                    float[] pt = along(e.motion, q);
+                    dx = pt[0] * width - cx;
+                    dy = pt[1] * width - cy;
+                }
+                break;
+            }
+            default: break;
+        }
+        float lt = Math.max(0, local - len);
+        if (p >= 1 || e.anim == 0) {
+            switch (e.loop) {
+                case 1: turn += (lt * 90) % 360; break;
+                case 2: alpha *= 0.55f + 0.45f * (float) Math.abs(Math.cos(lt * Math.PI * 1.3)); break;
+                case 3: scale *= 1 + 0.06f * (float) Math.sin(lt * 2 * Math.PI / 1.2); break;
+                case 4: turn += 6 * (float) Math.sin(lt * 2 * Math.PI / 0.8); break;
+                default: break;
+            }
+        }
+        if (alpha <= 0.003f) return;
+        int saved = cv.save();
+        cv.translate(dx, dy);
+        if (turn != 0) cv.rotate(turn, cx, cy);
+        if (scale != 1) cv.scale(scale, scale, cx, cy);
+        if (wipe < 1) {
+            float r = (float) Math.hypot(b.width(), b.height()) / 2 + effectReach(e, width);
+            cv.clipRect(cx - r, cy - r, cx - r + 2 * r * wipe, cy + r);
+        }
+        if (alpha < 1) {
+            float r = (float) Math.hypot(b.width(), b.height()) / 2 + effectReach(e, width) + 2;
+            cv.saveLayerAlpha(cx - r, cy - r, cx + r, cy + r, Math.round(alpha * 255));
+        }
+        drawElement(c, cv, e, width, height);
+        cv.restoreToCount(saved);
+    }
+
+    /** Whether anything on the page still moves at time t: a way in, or a loop forever. */
+    static boolean moving(List<Element> els, float[] at, float t) {
+        for (int i = 0; i < els.size(); i++) {
+            Element e = els.get(i);
+            if (e.hidden || Float.isNaN(at[i])) continue;
+            if (e.loop != 0) return true;
+            if (e.anim != 0 && t < at[i] + animLength(e) + 0.05f) return true;
+        }
+        return false;
+    }
+
+    static void drawPlain(Context c, Canvas cv, Element e, float width, float height) {
         RectF b = box(c, e, width, height);
         cv.save();
         cv.rotate(e.ticks() ? 0 : e.angle, b.centerX(), b.centerY());

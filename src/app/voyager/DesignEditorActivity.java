@@ -170,6 +170,8 @@ public class DesignEditorActivity extends GlassActivity {
             GlyphIcon pages = icon(GlyphIcon.GRID, "All pages", this::showGrid);
             topRow.addView(pages, new LinearLayout.LayoutParams(s, s));
         }
+        GlyphIcon share = icon(GlyphIcon.SHARE, "Download or share", () -> openSheet(exportPage()));
+        topRow.addView(share, new LinearLayout.LayoutParams(s, s));
         GlyphIcon done = circle(GlyphIcon.CHECK, 0.5f, this::finish);
         done.setContentDescription("Done");
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(s, s);
@@ -474,6 +476,10 @@ public class DesignEditorActivity extends GlassActivity {
             if (design.widget) tool("Tap elsewhere: " + WidgetDesign.ACTIONS[design.action], () -> openPanel(tapPanel(null)));
             tool("＋ Text", () -> openPanel(textPanel()));
             tool("＋ Elements", () -> openPanel(elementsPanel()));
+            if (!design.widget) tool("Animate", () -> {
+                animTab = 0;
+                openPanel(animatePanel());
+            });
             board.invalidate();
             return;
         }
@@ -583,12 +589,17 @@ public class DesignEditorActivity extends GlassActivity {
         }
         if (e.type == WidgetDesign.STICKER) tool("Swap", () -> startActivityForResult(new Intent(this, StickerPickerActivity.class), PICK_STICKER));
         tool("See-through", () -> openPanel(opacityPanel(e)));
-        TextView sh = chip("Shadow", e.shadow);
-        Ui.pressable(sh, 0.94f, () -> {
-            e.shadow = !e.shadow;
-            commit();
+        TextView fx = chip(e.effect != 0 ? "Effects: " + WidgetDesign.EFFECTS[e.effect] : e.shadow ? "Effects: Shadow" : "Effects", e.effect != 0 || e.shadow);
+        fx.setContentDescription("Effects");
+        Ui.pressable(fx, 0.94f, () -> openPanel(effectsPanel(e)));
+        addTool(fx);
+        TextView an = chip(e.anim != 0 ? "Animate: " + WidgetDesign.ANIMS[e.anim] : "Animate", e.anim != 0 || e.loop != 0);
+        an.setContentDescription("Animate");
+        Ui.pressable(an, 0.94f, () -> {
+            animTab = 1;
+            openPanel(animatePanel());
         });
-        addTool(sh);
+        addTool(an);
         if (design.widget) tool("Tap: " + WidgetDesign.ACTIONS[e.action], () -> openPanel(tapPanel(e)));
         tool("Position", () -> {
             positionTab = 0;
@@ -943,6 +954,8 @@ public class DesignEditorActivity extends GlassActivity {
     void goToPage(int i) {
         if (i < 0 || i >= design.pages.size() || i == design.current) return;
         design.showPage(i);
+        if (presenting) board.startPage();
+        board.playStart = -1;
         board.selected = -1;
         board.invalidate();
         refreshTools();
@@ -1141,6 +1154,8 @@ public class DesignEditorActivity extends GlassActivity {
         exitPresent.bringToFront();
         board.zoom = 1;
         board.panX = board.panY = 0;
+        board.playStart = -1;
+        if (on) board.startPage();
         layoutBoard();
         refreshTools();
     }
@@ -1158,6 +1173,21 @@ public class DesignEditorActivity extends GlassActivity {
     protected boolean onKey(KeyEvent e) {
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         int k = e.getKeyCode();
+        if (presenting) {
+            if (k == KeyEvent.KEYCODE_DPAD_RIGHT || k == KeyEvent.KEYCODE_SPACE || k == KeyEvent.KEYCODE_PAGE_DOWN || k == KeyEvent.KEYCODE_ENTER
+                    || k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_CENTER) {
+                if (down) board.advance();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_PAGE_UP || k == KeyEvent.KEYCODE_DPAD_UP) {
+                if (down) board.retreat();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_ESCAPE) {
+                if (down) present(false);
+                return true;
+            }
+        }
         if (e.isCtrlPressed() && k == KeyEvent.KEYCODE_Z) {
             if (down) {
                 if (e.isShiftPressed()) redo();
@@ -1822,6 +1852,379 @@ public class DesignEditorActivity extends GlassActivity {
             });
             button(list, e.format == 2 ? "Line colour" : "First colour", () -> pushPanel(colourPanel("Chart colour", e.fill, false, c -> e.fill = c)));
             note(list, "The other bars and slices take colours that go with it.");
+        });
+    }
+
+    // ---------------------------------------------------------------- effects and animation
+
+    /** The part as it would look with each effect, to choose from. */
+    private final class EffectTile extends View {
+        private final WidgetDesign.Element e;
+        private final int effect;
+        private final boolean on;
+
+        EffectTile(Context c, WidgetDesign.Element of, int effect, boolean on) {
+            super(c);
+            this.e = of.copyForPreview();
+            this.effect = effect;
+            this.on = on;
+            setBackground(new Ui.Glass(Ui.dp(14), on ? 0x66E3A857 : Ui.GLASS));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float side = Math.min(getWidth(), getHeight());
+            if (side <= 0) return;
+            // Fit the part into the tile: work out its box at a known width, then scale.
+            float W = 400, H = W * design.aspect();
+            WidgetDesign.Element k = e;
+            k.effect = effect;
+            k.angle = 0;
+            k.anim = 0;
+            if (effect != origEffect) k.effectColor = WidgetDesign.defaultEffectColour(k, effect);
+            RectF b = WidgetDesign.box(getContext(), k, W, H);
+            float s = side * 0.6f / Math.max(1, Math.max(b.width(), b.height()));
+            float w = W * s;
+            k.x = getWidth() / 2f / w;
+            k.y = 0.5f;
+            int was = c.save();
+            if (WidgetDesign.luminance(WidgetDesign.mainColour(k)) > 0.85f) {
+                Paint d = new Paint(Paint.ANTI_ALIAS_FLAG);
+                d.setColor(0x33000000);
+                c.drawRoundRect(0, 0, getWidth(), getHeight(), Ui.dp(14), Ui.dp(14), d);
+            }
+            WidgetDesign.drawElement(getContext(), c, k, w, getHeight());
+            c.restoreToCount(was);
+        }
+
+        private int origEffect = -1;
+    }
+
+    private Page effectsPanel(WidgetDesign.Element e) {
+        return new Page("Effects", list -> {
+            WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+            row.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(4));
+            for (int i = 0; i < WidgetDesign.EFFECTS.length; i++) {
+                final int k = i;
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                EffectTile t = new EffectTile(this, e, k, e.effect == k);
+                t.origEffect = e.effect;
+                cell.addView(t, new LinearLayout.LayoutParams(Ui.dp(92), Ui.dp(92)));
+                TextView n = text(12, Ui.WHITE, e.effect == k);
+                n.setText(WidgetDesign.EFFECTS[i]);
+                cell.addView(n);
+                cell.setContentDescription("Effect: " + WidgetDesign.EFFECTS[i]);
+                Ui.pressable(cell, 0.94f, () -> {
+                    if (e.effect != k) e.effectColor = WidgetDesign.defaultEffectColour(e, k);
+                    e.effect = k;
+                    if (k != 0) e.shadow = false;
+                    commit();
+                    refreshPanel();
+                });
+                row.addView(cell);
+            }
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            if (e.effect != 0) {
+                heading(list, "Strength");
+                slider(list, e.effectSize, "Effect strength", new LineSeekBar.Listener() {
+                    public void onScrub(float f) {
+                        e.effectSize = f;
+                        board.invalidate();
+                    }
+                    public void onSeek(float f) {
+                        onScrub(f);
+                        commit();
+                    }
+                });
+                if (e.effect != WidgetDesign.FX_ECHO && e.effect != WidgetDesign.FX_GLITCH) {
+                    button(list, "Effect colour", () -> pushPanel(colourPanel("Effect colour", e.effectColor, false, c -> {
+                        int a = e.effect == WidgetDesign.FX_DROP || e.effect == WidgetDesign.FX_LIFT ? 0x80 : e.effect == WidgetDesign.FX_GLOW ? 0xB3 : 0xFF;
+                        e.effectColor = (c & 0xFFFFFF) | (a << 24);
+                    })));
+                }
+            }
+            heading(list, "Simple");
+            pick(list, "Soft shadow", e.shadow && e.effect == 0, () -> {
+                e.shadow = !e.shadow;
+                if (e.shadow) e.effect = 0;
+                commit();
+                refreshPanel();
+            });
+            if (design.widget && e.ticks()) note(list, "The home screen draws clocks and dates itself, so effects show here but not on the widget.");
+        });
+    }
+
+    int animTab;
+
+    Page animatePanelForTest() { return animatePanel(); }
+
+    boolean onKeyForTest(KeyEvent e) { return onKey(e); }
+
+    private Page animatePanel() {
+        return new Page("Animate", list -> {
+            WidgetDesign.Element e = chosen();
+            if (e == null) animTab = 0;
+            tabs(list, e == null ? new String[] {"Page"} : new String[] {"Page", "Element"}, animTab, k -> {
+                animTab = k;
+                refreshPanel();
+            });
+            TextView play = button(list, "▶  Play", () -> board.play());
+            play.setContentDescription("Play");
+            play.setTextColor(0xFF22170F);
+            play.setBackground(new Ui.Glass(Ui.dp(14), Ui.OCHRE));
+            if (animTab == 0) {
+                WidgetDesign.Page pg = design.pages.get(design.current);
+                heading(list, "How page " + (design.current + 1) + " comes in");
+                String[] names = new String[WidgetDesign.TRANSITIONS.length];
+                Runnable[] picks = new Runnable[names.length];
+                for (int i = 0; i < names.length; i++) {
+                    final int k = i;
+                    names[i] = (pg.transition == i ? "✓ " : "") + WidgetDesign.TRANSITIONS[i];
+                    picks[i] = () -> {
+                        pg.transition = k;
+                        commit();
+                        refreshPanel();
+                        board.play();
+                    };
+                }
+                pairs(list, names, picks);
+                if (design.pages.size() > 1) button(list, "Use on every page", () -> {
+                    for (WidgetDesign.Page other : design.pages) other.transition = pg.transition;
+                    commit();
+                    show("Every page comes in the same way");
+                });
+                note(list, "Shows when presenting. Choose a part on the page to give it its own animation.");
+            } else {
+                heading(list, "Way in");
+                String[] names = new String[WidgetDesign.AN_PATH];
+                Runnable[] picks = new Runnable[names.length];
+                for (int i = 0; i < names.length; i++) {
+                    final int k = i;
+                    names[i] = (e.anim == i ? "✓ " : "") + WidgetDesign.ANIMS[i];
+                    picks[i] = () -> {
+                        e.anim = k;
+                        commit();
+                        refreshPanel();
+                        board.play();
+                    };
+                }
+                pairs(list, names, picks);
+                heading(list, "Your own path");
+                if (board.recordPath) {
+                    note(list, "Now drag the part along the path you want. It ends where you let go.");
+                    button(list, "Stop", () -> {
+                        board.recordPath = false;
+                        refreshPanel();
+                    });
+                } else {
+                    button(list, e.motion != null ? "Draw the path again" : "Drag it along a path", () -> {
+                        board.recordPath = true;
+                        refreshPanel();
+                        show("Drag the part along the path you want");
+                    });
+                    if (e.motion != null) {
+                        pick(list, "Follow the path", e.anim == WidgetDesign.AN_PATH, () -> {
+                            e.anim = e.anim == WidgetDesign.AN_PATH ? 0 : WidgetDesign.AN_PATH;
+                            commit();
+                        });
+                        button(list, "Remove the path", () -> {
+                            e.motion = null;
+                            if (e.anim == WidgetDesign.AN_PATH) e.anim = 0;
+                            commit();
+                            refreshPanel();
+                        });
+                    }
+                }
+                heading(list, "Add a loop after it");
+                String[] lnames = new String[WidgetDesign.LOOPS.length];
+                Runnable[] lpicks = new Runnable[lnames.length];
+                for (int i = 0; i < lnames.length; i++) {
+                    final int k = i;
+                    lnames[i] = (e.loop == i ? "✓ " : "") + WidgetDesign.LOOPS[i];
+                    lpicks[i] = () -> {
+                        e.loop = k;
+                        commit();
+                        refreshPanel();
+                        board.play();
+                    };
+                }
+                pairs(list, lnames, lpicks);
+                pick(list, "Appear on tap", e.onClick, () -> {
+                    e.onClick = !e.onClick;
+                    commit();
+                });
+                note(list, "When presenting, a part set to appear on tap waits until you tap or press the right arrow.");
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- saving and sharing
+
+    Export.Format exportFormat = Export.Format.PNG;
+    /** 0 every page, 1 this page. */
+    int exportPages;
+    float exportScale = 1;
+    boolean exportClear;
+    private static final int SAVE_FILE = 3, SAVE_FOLDER = 4;
+
+    Page exportPage() {
+        return new Page("Download or share", list -> {
+            Export.Format[] kinds = {Export.Format.PNG, Export.Format.JPG, Export.Format.PDF, Export.Format.PRINT_PDF};
+            row(list, "File type", exportFormat.label, () -> push(new Page("File type", l2 -> {
+                for (Export.Format f : kinds) choice(l2, f.label + "  ·  " + (f == Export.Format.PNG ? "Sharpest picture, can be see-through"
+                        : f == Export.Format.JPG ? "Picture, small file" : f.note), exportFormat == f, () -> {
+                    exportFormat = f;
+                    refreshSheet();
+                });
+            })));
+            if (design.pages.size() > 1) row(list, "Pages", exportPages == 0 ? "All " + design.pages.size() + " pages" : "Page " + (design.current + 1),
+                    () -> push(new Page("Pages", l2 -> {
+                        choice(l2, "All " + design.pages.size() + " pages", exportPages == 0, () -> {
+                            exportPages = 0;
+                            refreshSheet();
+                        });
+                        choice(l2, "This page (" + (design.current + 1) + ")", exportPages == 1, () -> {
+                            exportPages = 1;
+                            refreshSheet();
+                        });
+                    })));
+            if (exportFormat.picture()) {
+                int[] px = CraftExport.pixelSize(design, exportScale);
+                row(list, "Size", "×" + fmt(exportScale) + "  ·  " + px[0] + " × " + px[1] + " px", () -> push(new Page("Size", l2 -> {
+                    float[] scales = {0.5f, 1, 2, 3};
+                    for (float sc : scales) {
+                        int[] q = CraftExport.pixelSize(design, sc);
+                        choice(l2, "×" + fmt(sc) + "  ·  " + q[0] + " × " + q[1] + " px", exportScale == sc, () -> {
+                            exportScale = sc;
+                            refreshSheet();
+                        });
+                    }
+                })));
+            }
+            if (exportFormat == Export.Format.PNG) toggle(list, "See-through background", exportClear, on -> exportClear = on);
+            action(list, "Download", this::download);
+            action(list, "Share", this::shareExport);
+            boolean moves = false;
+            for (WidgetDesign.Page p : design.pages) {
+                if (p.transition != 0) moves = true;
+                for (WidgetDesign.Element e : p.elements) moves |= e.anim != 0 || e.loop != 0;
+            }
+            if (moves) {
+                TextView n = label("Files are still pictures: animations play when you present.", 0x99FFFFFF);
+                n.setSingleLine(false);
+                LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+                np.leftMargin = np.rightMargin = Ui.dp(24);
+                list.addView(n, np);
+            }
+        });
+    }
+
+    List<Integer> exportList() {
+        ArrayList<Integer> out = new ArrayList<>();
+        if (exportPages == 1 || design.pages.size() == 1) out.add(design.current);
+        else for (int i = 0; i < design.pages.size(); i++) out.add(i);
+        return out;
+    }
+
+    private String fileName() {
+        String n = design.name.replaceAll("[\\\\/:*?\"<>|]", " ").trim();
+        return n.isEmpty() ? "Design" : n;
+    }
+
+    void download() {
+        closeSheet();
+        Intent i;
+        if (exportFormat.picture() && exportList().size() > 1) {
+            i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            startForResult(i, SAVE_FOLDER);
+        } else {
+            i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(exportFormat.mime)
+                    .putExtra(Intent.EXTRA_TITLE, fileName() + (exportFormat == Export.Format.PRINT_PDF ? " (print)" : "") + "." + exportFormat.extension);
+            startForResult(i, SAVE_FILE);
+        }
+    }
+
+    private void startForResult(Intent i, int code) {
+        try {
+            startActivityForResult(i, code);
+        } catch (android.content.ActivityNotFoundException e) {
+            show("No app here can save files.");
+        }
+    }
+
+    /** Writes into Voyager's own folder, then hands the files to the share sheet. */
+    void shareExport() {
+        closeSheet();
+        WidgetDesign snapshot = design.copy();
+        snapshot.showPage(design.current);
+        Export.Format f = exportFormat;
+        List<Integer> pages = exportList();
+        float scale = exportScale;
+        boolean clear = exportClear;
+        show("Getting it ready…");
+        worker.execute(() -> {
+            ArrayList<Uri> uris = new ArrayList<>();
+            String error = null;
+            try {
+                for (File out : CraftExport.toFolder(this, snapshot, f, pages, scale, clear, new File(getFilesDir(), "exports"), fileName())) uris.add(FileShare.uriFor(out));
+            } catch (Exception | OutOfMemoryError x) {
+                Ui.warn("Could not export", x);
+                error = x.getMessage() == null ? x.getClass().getSimpleName() : x.getMessage();
+            }
+            String failed = error;
+            handler.post(() -> {
+                if (failed != null) {
+                    show("Could not make the file: " + failed);
+                    return;
+                }
+                lastShared = uris;
+                Intent send = uris.size() == 1
+                        ? new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.get(0))
+                        : new Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                send.setType(f.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(send, "Share"));
+                } catch (android.content.ActivityNotFoundException x) {
+                    show("No app here can share it.");
+                }
+            });
+        });
+    }
+
+    /** What was last handed to the share sheet, for the tests. */
+    List<Uri> lastShared;
+
+    void writeTo(Uri out, boolean folder) {
+        WidgetDesign snapshot = design.copy();
+        snapshot.showPage(design.current);
+        Export.Format f = exportFormat;
+        List<Integer> pages = exportList();
+        float scale = exportScale;
+        boolean clear = exportClear;
+        show("Saving…");
+        worker.execute(() -> {
+            String error = null;
+            try {
+                if (folder) CraftExport.toTree(this, snapshot, f, pages, scale, clear, out, fileName());
+                else try (java.io.OutputStream o = getContentResolver().openOutputStream(out, "wt")) {
+                    if (o == null) throw new java.io.IOException("could not open the file");
+                    CraftExport.write(this, snapshot, f, pages, scale, clear, o);
+                }
+            } catch (Exception | OutOfMemoryError x) {
+                Ui.warn("Could not save " + out, x);
+                error = x.getMessage() == null ? x.getClass().getSimpleName() : x.getMessage();
+            }
+            String failed = error;
+            handler.post(() -> {
+                if (failed != null) show("Could not save: " + failed);
+                else {
+                    show(pages.size() > 1 && f.picture() ? "Saved " + pages.size() + " pictures" : "Saved");
+                    if (!folder && (f == Export.Format.PDF || f == Export.Format.PRINT_PDF)) Recents.add(this, Recents.PDF, fileName() + ".pdf", out);
+                    else if (!folder) Recents.add(this, Recents.PHOTOS, fileName() + "." + f.extension, out);
+                }
+            });
         });
     }
 
@@ -2948,6 +3351,14 @@ public class DesignEditorActivity extends GlassActivity {
             photoForBackground = false;
             return;
         }
+        if (request == SAVE_FILE && data.getData() != null) {
+            writeTo(data.getData(), false);
+            return;
+        }
+        if (request == SAVE_FOLDER && data.getData() != null) {
+            writeTo(data.getData(), true);
+            return;
+        }
         if (request == PICK_STICKER) {
             String id = data.getStringExtra(StickerPickerActivity.RESULT);
             if (id != null) addSticker(id);
@@ -3043,6 +3454,81 @@ public class DesignEditorActivity extends GlassActivity {
         List<float[]> live;
 
         void bgReset() { bgKey = null; }
+
+        // Presenting and playing: when the page started, and when each waiting part was tapped in.
+        long pageStart, playStart = -1;
+        float[] taps = new float[0];
+        /** While set, dragging the chosen part records the path it will follow. */
+        boolean recordPath;
+        List<float[]> pathRec;
+
+        /** Starts the page again from the top: its way in, then its parts in turn. */
+        void startPage() {
+            pageStart = android.os.SystemClock.uptimeMillis();
+            taps = new float[0];
+            invalidate();
+        }
+
+        /** Plays the page's animations here in the editor; waiting parts come in a beat apart. */
+        void play() {
+            playStart = android.os.SystemClock.uptimeMillis();
+            invalidate();
+        }
+
+        boolean playing() { return playStart >= 0; }
+
+        float[] previewTaps() {
+            int n = WidgetDesign.clickCount(design.elements);
+            float[] out = new float[n];
+            float s = WidgetDesign.settled(design.elements) + 0.6f;
+            for (int i = 0; i < n; i++) out[i] = s + i * 0.9f;
+            return out;
+        }
+
+        float previewEnd() {
+            int n = WidgetDesign.clickCount(design.elements);
+            float end = WidgetDesign.settled(design.elements) + 0.6f + n * 0.9f + 1.2f;
+            for (WidgetDesign.Element e : design.elements) if (e.loop != 0) end = Math.max(end, 4.5f);
+            return end;
+        }
+
+        /** The next tap when presenting: the next waiting part, or else the next page. */
+        void advance() {
+            int n = WidgetDesign.clickCount(design.elements);
+            if (taps.length < n) {
+                float[] more = java.util.Arrays.copyOf(taps, taps.length + 1);
+                more[taps.length] = (android.os.SystemClock.uptimeMillis() - pageStart) / 1000f;
+                taps = more;
+                invalidate();
+            } else if (design.current + 1 < design.pages.size()) {
+                goToPage(design.current + 1);
+            }
+        }
+
+        /** Going back shows the page before with everything on it already in. */
+        void retreat() {
+            if (design.current == 0) return;
+            goToPage(design.current - 1);
+            taps = new float[WidgetDesign.clickCount(design.elements)];
+            pageStart -= 60_000;
+            invalidate();
+        }
+
+        /** How the page comes in, for the first half second. */
+        private void transition(Canvas c, float t) {
+            int kind = design.pages.get(design.current).transition;
+            if (kind == 0 || t >= 0.5f || (!presenting && playStart < 0)) return;
+            float q = Math.max(0, t / 0.5f);
+            q = 1 - (1 - q) * (1 - q);
+            switch (kind) {
+                case 1: c.saveLayerAlpha(ox, oy, ox + dw, oy + dh, Math.round(q * 255)); break;
+                case 2: c.translate((1 - q) * dw * 0.6f, 0); c.saveLayerAlpha(ox, oy, ox + dw, oy + dh, Math.round(Math.min(1, q * 1.6f) * 255)); break;
+                case 3: c.translate(0, (1 - q) * dh * 0.25f); c.saveLayerAlpha(ox, oy, ox + dw, oy + dh, Math.round(q * 255)); break;
+                case 4: c.scale(0.85f + 0.15f * q, 0.85f + 0.15f * q, ox + dw / 2, oy + dh / 2); c.saveLayerAlpha(ox, oy, ox + dw, oy + dh, Math.round(q * 255)); break;
+                default: break;
+            }
+            postInvalidateOnAnimation();
+        }
         private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG), knob = new Paint(Paint.ANTI_ALIAS_FLAG),
                 guide = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG), shade = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float handleR = Ui.dp(9), rotateGap = Ui.dp(34);
@@ -3104,13 +3590,47 @@ public class DesignEditorActivity extends GlassActivity {
                 bg = design.style.background(ctx, Math.max(1, Math.round(dw)), Math.max(1, Math.round(dh)), radius);
                 bgKey = key;
             }
+            boolean animating = presenting || playStart >= 0;
+            float t = animating ? (android.os.SystemClock.uptimeMillis() - (presenting ? pageStart : playStart)) / 1000f : 0;
+            int around = c.save();
+            if (animating) transition(c, t);
             c.drawBitmap(bg, ox, oy, null);
             if (design.widget) c.drawRoundRect(ox, oy, ox + dw, oy + dh, radius, radius, edge);
             c.save();
             c.translate(ox, oy);
             c.clipRect(design.widget ? -dw : 0, design.widget ? -dh : 0, design.widget ? dw * 2 : dw, design.widget ? dh * 2 : dh);
-            for (WidgetDesign.Element e : design.elements) if (!e.hidden) WidgetDesign.drawElement(ctx, c, e, dw, dh);
+            if (animating) {
+                float[] at = WidgetDesign.schedule(design.elements, presenting ? taps : previewTaps());
+                for (int i = 0; i < design.elements.size(); i++) {
+                    WidgetDesign.Element e = design.elements.get(i);
+                    if (!e.hidden) WidgetDesign.drawAnimated(ctx, c, e, dw, dh, t, at[i]);
+                }
+                if (presenting || t < previewEnd()) {
+                    if (WidgetDesign.moving(design.elements, at, t) || t < 0.6f) postInvalidateOnAnimation();
+                    else if (!presenting) playStart = -1;
+                } else {
+                    playStart = -1;
+                    postInvalidateOnAnimation();
+                }
+            } else {
+                for (WidgetDesign.Element e : design.elements) if (!e.hidden) WidgetDesign.drawElement(ctx, c, e, dw, dh);
+            }
+            if (pathRec != null && pathRec.size() > 1) {
+                Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                pp.setStyle(Paint.Style.STROKE);
+                pp.setStrokeWidth(Ui.dp(2));
+                pp.setColor(Theme.accent);
+                pp.setPathEffect(new DashPathEffect(new float[] {Ui.dp(6), Ui.dp(5)}, 0));
+                Path path = new Path();
+                for (int i = 0; i < pathRec.size(); i++) {
+                    float px = pathRec.get(i)[0] * dw, py = pathRec.get(i)[1] * dw;
+                    if (i == 0) path.moveTo(px, py);
+                    else path.lineTo(px, py);
+                }
+                c.drawPath(path, pp);
+            }
             c.restore();
+            c.restoreToCount(around);
             if (live != null && live.size() > 0) {
                 float[] pts = new float[live.size() * 2];
                 for (int i = 0; i < live.size(); i++) {
@@ -3317,8 +3837,8 @@ public class DesignEditorActivity extends GlassActivity {
             float x = ev.getX() - ox, y = ev.getY() - oy;
             if (presenting) {
                 if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
-                    if (ev.getX() > getWidth() / 2f) goToPage(design.current + 1);
-                    else goToPage(design.current - 1);
+                    if (ev.getX() > getWidth() / 3f) advance();
+                    else retreat();
                 }
                 return true;
             }
@@ -3417,6 +3937,10 @@ public class DesignEditorActivity extends GlassActivity {
                         mode = 1;
                         grabX = e.x * dw - x;
                         grabY = e.y * dh - y;
+                        if (recordPath) {
+                            pathRec = new ArrayList<>();
+                            pathRec.add(new float[] {e.x, e.y * dh / dw});
+                        }
                     } else if (e == null && zoom > 1.001f) {
                         mode = 6;
                         startPanX = panX;
@@ -3471,7 +3995,14 @@ public class DesignEditorActivity extends GlassActivity {
                     if (mode == 1 && moved) {
                         e.x = (x + grabX) / dw;
                         e.y = (y + grabY) / dh;
-                        snap(e);
+                        if (recordPath) {
+                            if (pathRec == null) pathRec = new ArrayList<>();
+                            float[] last = pathRec.isEmpty() ? null : pathRec.get(pathRec.size() - 1);
+                            float px = e.x, py = e.y * dh / dw;
+                            if (last == null || Math.hypot(px - last[0], py - last[1]) > 0.004f) pathRec.add(new float[] {px, py});
+                        } else {
+                            snap(e);
+                        }
                     } else if (mode == 2) {
                         // From the opposite corner, which stays put.
                         float vx = startCorner[0] - anchor[0], vy = startCorner[1] - anchor[1];
@@ -3506,7 +4037,20 @@ public class DesignEditorActivity extends GlassActivity {
                         invalidate();
                         return true;
                     }
-                    if (moved || was >= 2) {
+                    if (recordPath && was == 1 && e != null && pathRec != null && pathRec.size() >= 2) {
+                        float[] m = new float[pathRec.size() * 2];
+                        for (int i = 0; i < pathRec.size(); i++) {
+                            m[i * 2] = pathRec.get(i)[0];
+                            m[i * 2 + 1] = pathRec.get(i)[1];
+                        }
+                        e.motion = m;
+                        e.anim = WidgetDesign.AN_PATH;
+                        recordPath = false;
+                        pathRec = null;
+                        commit();
+                        refreshPanel();
+                        show("Path kept. Play to see it move.");
+                    } else if (moved || was >= 2) {
                         commit();
                     } else if (e != null) {
                         // A second tap on text opens it for writing.

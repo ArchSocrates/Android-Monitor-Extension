@@ -1020,6 +1020,239 @@ public class WidgetMakerTest {
         g.pause().stop().destroy();
     }
 
+    @Test
+    public void effectsAndAnimationModel() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        int cell = 220;
+        int n = WidgetDesign.EFFECTS.length;
+        Bitmap sheet = Bitmap.createBitmap(cell * 4, cell * ((n + 3) / 4) * 2, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(sheet);
+        cv.drawColor(0xFFF6F1EA);
+        for (int i = 0; i < n * 2; i++) {
+            WidgetDesign.Element e;
+            if (i < n) {
+                e = new WidgetDesign.Element(WidgetDesign.TEXT);
+                e.text = "Aa";
+                e.size = 0.36f;
+                e.w = 0.8f;
+                e.font = 2;
+                e.color = 0xFFD0603F;
+            } else {
+                e = new WidgetDesign.Element(WidgetDesign.SHAPE);
+                e.shape = WidgetDesign.STAR;
+                e.w = 0.5f;
+                e.h = 0.5f;
+                e.color = 0xFF4F8A8B;
+            }
+            e.effect = i % n;
+            e.effectColor = WidgetDesign.defaultEffectColour(e, e.effect);
+            if (e.effect == WidgetDesign.FX_NEON) e.color = 0xFFFF5FA2;
+            Bitmap one = Bitmap.createBitmap(cell, cell, Bitmap.Config.ARGB_8888);
+            WidgetDesign.drawElement(c, new Canvas(one), e, cell, cell);
+            cv.drawBitmap(one, (i % 4) * cell, (i / 4) * cell, null);
+            if (e.effect == 0) continue;
+            // Each effect paints past the part's own box, or changes what is inside it.
+            RectF b = WidgetDesign.box(c, e, cell, cell);
+            WidgetDesign.Element plain = e.copyForPreview();
+            plain.effect = 0;
+            Bitmap base = Bitmap.createBitmap(cell, cell, Bitmap.Config.ARGB_8888);
+            WidgetDesign.drawElement(c, new Canvas(base), plain, cell, cell);
+            int differ = 0;
+            for (int y = 0; y < cell; y += 2) for (int x = 0; x < cell; x += 2) if (one.getPixel(x, y) != base.getPixel(x, y)) differ++;
+            assertTrue(WidgetDesign.EFFECTS[e.effect] + " on " + WidgetDesign.KINDS[e.type] + " shows", differ > 40);
+        }
+        save(sheet, "craft-effects");
+        // A drop shadow falls below and right, in its colour.
+        WidgetDesign.Element sq = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        sq.shape = WidgetDesign.SQUARE;
+        sq.color = 0xFFFFFFFF;
+        sq.w = 0.4f;
+        sq.h = 0.4f;
+        sq.effect = WidgetDesign.FX_DROP;
+        sq.effectColor = 0xFF0000FF;
+        sq.effectSize = 1;
+        Bitmap d = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawElement(c, new Canvas(d), sq, 200, 200);
+        int below = d.getPixel(100, 145);
+        assertTrue("shadow under the square", (below >>> 24) > 30 && (below & 0xFF) > ((below >> 16) & 0xFF));
+
+        // Kept: effects, animations, a path and a page's way in.
+        sq.anim = 3;
+        sq.loop = 2;
+        sq.onClick = true;
+        sq.motion = new float[] {0.1f, 0.1f, 0.5f, 0.5f};
+        WidgetDesign.Element back = WidgetDesign.Element.fromJson(sq.toJsonForTest());
+        assertEquals(WidgetDesign.FX_DROP, back.effect);
+        assertEquals(0xFF0000FF, back.effectColor);
+        assertEquals(3, back.anim);
+        assertEquals(2, back.loop);
+        assertTrue(back.onClick);
+        assertEquals(0.5f, back.motion[3], 0.0001f);
+        WidgetDesign design = WidgetDesign.page(800, 600, 0);
+        design.pages.get(0).transition = 4;
+        assertEquals(4, WidgetDesign.fromJson(design.toJson()).pages.get(0).transition);
+
+        // When parts come in: in turn; one waiting for a tap comes at it.
+        java.util.List<WidgetDesign.Element> els = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.SHAPE);
+            e.anim = 1;
+            els.add(e);
+        }
+        els.get(2).onClick = true;
+        float[] at = WidgetDesign.schedule(els, null);
+        assertTrue(at[1] > at[0]);
+        assertTrue(Float.isNaN(at[2]));
+        assertEquals(1, WidgetDesign.clickCount(els));
+        assertEquals(7f, WidgetDesign.schedule(els, new float[] {7f})[2], 0.001f);
+        float[] mid = WidgetDesign.along(new float[] {0, 0, 1, 0, 1, 1}, 0.75f);
+        assertEquals(1f, mid[0], 0.001f);
+        assertEquals(0.5f, mid[1], 0.001f);
+        // Before its time nothing is drawn; after, all of it.
+        WidgetDesign.Element pop = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        pop.shape = WidgetDesign.SQUARE;
+        pop.color = 0xFFFF0000;
+        pop.anim = 2;
+        Bitmap a = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawAnimated(c, new Canvas(a), pop, 100, 100, 0.5f, 1f);
+        assertEquals(0, a.getPixel(50, 50) >>> 24);
+        WidgetDesign.drawAnimated(c, new Canvas(a), pop, 100, 100, 1.3f, 1f);
+        int half = a.getPixel(50, 50) >>> 24;
+        assertTrue("fading in", half > 0 && half < 255);
+        a.eraseColor(0);
+        WidgetDesign.drawAnimated(c, new Canvas(a), pop, 100, 100, 3f, 1f);
+        assertEquals(0xFFFF0000, a.getPixel(50, 50));
+    }
+
+    @Test
+    public void craftSavesFiles() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign d = WidgetDesign.pageTemplate(c, 3);
+        d.addPage(true);
+        d.pages.get(1).style.color = 0xFF4F8A8B;
+        d.showPage(0);
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        CraftExport.write(c, d, Export.Format.PNG, java.util.Collections.singletonList(1), 0.5f, false, png);
+        Bitmap got = android.graphics.BitmapFactory.decodeByteArray(png.toByteArray(), 0, png.size());
+        assertEquals(540, got.getWidth());
+        assertEquals(540, got.getHeight());
+        assertEquals(0xFF4F8A8B, got.getPixel(5, 5));
+        assertEquals(0, d.current);
+        java.io.ByteArrayOutputStream pdf = new java.io.ByteArrayOutputStream();
+        CraftExport.write(c, d, Export.Format.PDF, java.util.Arrays.asList(0, 1), 1, false, pdf);
+        String head = new String(pdf.toByteArray(), 0, 5, java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertEquals("%PDF-", head);
+        String all = new String(pdf.toByteArray(), java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertEquals("two pages", 2, all.split("/Type\\s*/Page[^s]", -1).length - 1);
+        java.util.List<File> files = CraftExport.toFolder(c, d, Export.Format.JPG, java.util.Arrays.asList(0, 1), 1, false, new File(c.getFilesDir(), "exports"), "Quote");
+        assertEquals(2, files.size());
+        assertEquals("Quote 2.jpg", files.get(1).getName());
+        assertTrue(files.get(0).length() > 1000);
+        // See-through: a widget's corners stay clear in a PNG.
+        WidgetDesign w = WidgetDesign.template(c, 1);
+        java.io.ByteArrayOutputStream wp = new java.io.ByteArrayOutputStream();
+        CraftExport.write(c, w, Export.Format.PNG, java.util.Collections.singletonList(0), 1, true, wp);
+        Bitmap wb = android.graphics.BitmapFactory.decodeByteArray(wp.toByteArray(), 0, wp.size());
+        assertEquals(0, wb.getPixel(0, 0) >>> 24);
+    }
+
+    @Test
+    @Config(qualifiers = "w1504dp-h1000dp-land-xhdpi")
+    public void craftEffectsAnimateAndPresent() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign start = WidgetDesign.pageTemplate(c, 0);
+        start.addPage(false);
+        start.showPage(0);
+        start.save(c);
+        ActivityController<DesignEditorActivity> ctl = Robolectric.buildActivity(DesignEditorActivity.class,
+                new Intent(c, DesignEditorActivity.class).putExtra(DesignEditorActivity.DESIGN, start.id)).setup();
+        DesignEditorActivity a = ctl.get();
+        idle();
+        View root = a.getWindow().getDecorView();
+        int head = -1;
+        for (int i = 0; i < a.design.elements.size(); i++) if (a.design.elements.get(i).text.startsWith("Summer")) head = i;
+        a.select(head);
+        HomeLayoutTestShim.find(root, "Effects").performClick();
+        idle();
+        assertEquals("Effects", a.panelShowing());
+        HomeLayoutTestShim.find(root, "Effect: Glitch").performClick();
+        idle();
+        assertEquals(WidgetDesign.FX_GLITCH, a.chosen().effect);
+        assertNotNull(HomeLayoutTestShim.find(root, "Effect strength"));
+        HomeLayoutTest.shot(a, "pad8-craft-effects");
+        a.undo();
+        assertEquals(0, a.design.elements.get(head).effect);
+        a.redo();
+        // Animate: a way in, a loop, and one that waits for a tap.
+        a.select(head);
+        HomeLayoutTestShim.find(root, "Animate").performClick();
+        idle();
+        assertEquals("Animate", a.panelShowing());
+        HomeLayoutTestShim.find(root, "Rise").performClick();
+        idle();
+        assertEquals(1, a.chosen().anim);
+        assertTrue(a.board.playing());
+        HomeLayoutTestShim.find(root, "Pulse").performClick();
+        idle();
+        assertEquals(3, a.chosen().loop);
+        HomeLayoutTestShim.find(root, "Appear on tap").performClick();
+        idle();
+        assertTrue(a.chosen().onClick);
+        HomeLayoutTest.shot(a, "pad8-craft-animate");
+        // A path: drag the part while recording.
+        HomeLayoutTestShim.find(root, "Drag it along a path").performClick();
+        idle();
+        assertTrue(a.board.recordPath);
+        DesignEditorActivity.DesignCanvas board = a.board;
+        board.place();
+        WidgetDesign.Element e = a.chosen();
+        float sx = board.ox + e.x * board.dw, sy = board.oy + e.y * board.dh;
+        touch(board, MotionEvent.ACTION_DOWN, sx, sy);
+        for (int i = 1; i <= 10; i++) touch(board, MotionEvent.ACTION_MOVE, sx + i * board.dw * 0.02f, sy + (float) Math.sin(i / 2.0) * board.dh * 0.05f);
+        touch(board, MotionEvent.ACTION_UP, sx + board.dw * 0.2f, sy);
+        assertNotNull(a.chosen().motion);
+        assertEquals(WidgetDesign.AN_PATH, a.chosen().anim);
+        assertFalse(a.board.recordPath);
+        float[] m = a.chosen().motion;
+        assertEquals(a.chosen().x, m[m.length - 2], 0.01f);
+        // The page's way in.
+        a.select(-1);
+        a.animTab = 0;
+        a.openPanel(a.animatePanelForTest());
+        idle();
+        HomeLayoutTestShim.find(root, "Fade").performClick();
+        idle();
+        assertEquals(1, a.design.pages.get(0).transition);
+        // Presenting: the waiting part first, then the next page; keys too.
+        a.present(true);
+        idle();
+        assertEquals(0, a.board.taps.length);
+        a.onKeyForTest(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT));
+        assertEquals(1, a.board.taps.length);
+        assertEquals(0, a.design.current);
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2500));
+        HomeLayoutTest.shot(a, "pad8-craft-present");
+        a.onKeyForTest(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_SPACE));
+        assertEquals(1, a.design.current);
+        a.onKeyForTest(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT));
+        assertEquals(0, a.design.current);
+        assertEquals(1, a.board.taps.length);
+        a.onKeyForTest(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ESCAPE));
+        assertFalse(a.presenting);
+        // Download or share.
+        HomeLayoutTestShim.find(root, "Download or share").performClick();
+        idle();
+        assertNotNull(HomeLayoutTestShim.find(root, "Download"));
+        assertNotNull(HomeLayoutTestShim.find(root, "See-through background"));
+        assertNotNull(HomeLayoutTestShim.find(root, "Files are still pictures: animations play when you present."));
+        HomeLayoutTest.shot(a, "pad8-craft-export");
+        a.closeSheet();
+        ctl.pause().stop().destroy();
+    }
+
     /** How many shown views are described as this: design cards are, by their name. */
     private static int described(View v, String said) {
         int n = 0;
