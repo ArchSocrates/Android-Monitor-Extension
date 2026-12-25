@@ -39,6 +39,19 @@ import java.util.List;
 public class FilesTest {
     private ActivityController<FilesActivity> controller;
 
+    /**
+     * Decodes a picture on the main thread first. Robolectric's native graphics set themselves
+     * up on the first decode, and fail if that happens on a background thread, as Files'
+     * thumbnails do. (Real Android has no such limit.)
+     */
+    @org.junit.Before
+    public void warmUpGraphics() {
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png);
+        android.graphics.BitmapFactory.decodeByteArray(png.toByteArray(), 0, png.size());
+    }
+
     @After
     public void tearDown() {
         if (controller != null) controller.pause().stop().destroy();
