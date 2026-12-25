@@ -2021,8 +2021,11 @@ public class WidgetMakerTest {
             v.draw(new Canvas(shot));
             save(shot, "widget-music");
             assertEquals("its cover", 0xFF7A3FB8, shot.getPixel(Math.round(w * 0.25f), hh / 2) | 0xFF000000);
-            // With no song to control, a tap does nothing harmful.
+            // A tap on play sends the phone's play-or-pause key, which the app playing answers.
+            Phone.sent.clear();
             new CustomWidget().onReceive(c, new Intent(c, CustomWidget.class).setAction(CustomWidget.MUSIC).putExtra(CustomWidget.SPOT, Phone.PLAY_PAUSE));
+            new CustomWidget().onReceive(c, new Intent(c, CustomWidget.class).setAction(CustomWidget.MUSIC).putExtra(CustomWidget.SPOT, Phone.NEXT));
+            assertEquals(java.util.Arrays.asList(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, android.view.KeyEvent.KEYCODE_MEDIA_NEXT), Phone.sent);
             d.delete(c);
             new CustomWidget().onDeleted(c, new int[] {id});
             // Earbuds: tapping opens Bluetooth settings, and the widget looks again each minute.
@@ -2035,13 +2038,23 @@ public class WidgetMakerTest {
             Phone.fakeSong = null;
             Phone.fakeMusicAllowed = null;
             assertTrue(Phone.buds(c).isEmpty());
-            assertNull(Phone.song(c));
-            assertTrue(!Phone.musicAllowed(c));
+            assertTrue("music needs no access", Phone.musicAllowed(c));
+            assertEquals("Music", Phone.song(c).title);
         } finally {
             Phone.fakeBuds = null;
             Phone.fakeBluetoothAllowed = null;
             Phone.fakeSong = null;
             Phone.fakeMusicAllowed = null;
+        }
+    }
+
+    /** Play Protect blocks apps from outside the Play Store that declare these, so Voyager must not. */
+    @Test
+    public void manifestHasNothingPlayProtectBlocks() throws Exception {
+        String m = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("AndroidManifest.xml")), java.nio.charset.StandardCharsets.UTF_8);
+        for (String no : new String[] {"BIND_NOTIFICATION_LISTENER_SERVICE", "BIND_ACCESSIBILITY_SERVICE", "RECEIVE_SMS", "READ_SMS",
+                "SEND_SMS", "READ_CALL_LOG", "android.permission.INTERNET"}) {
+            assertTrue(no + " is not asked for", !m.contains(no));
         }
     }
 

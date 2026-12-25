@@ -885,7 +885,6 @@ public class DesignEditorActivity extends GlassActivity {
                 e.h = Math.min(0.3f, design.aspect() * 0.8f);
                 e.size = design.widget ? 0.055f : 0.03f;
                 e.fill = Theme.accent;
-                if (!Phone.musicAllowed(this)) show("To show music from any app, allow Voyager under notification access: Looks, then Allow.");
                 break;
             case WidgetDesign.COUNTER:
                 e.w = 0.7f;
@@ -2437,7 +2436,7 @@ public class DesignEditorActivity extends GlassActivity {
             choose(list, new String[] {"Checklist", "Latest note", "Starred files", "Quick button"}, -1, i ->
                     add(new int[] {WidgetDesign.CHECKLIST, WidgetDesign.NOTE, WidgetDesign.STARRED, WidgetDesign.BUTTON}[i]));
             heading(list, "From the phone");
-            choose(list, new String[] {"Earbuds battery", "Music playing"}, -1, i -> add(i == 0 ? WidgetDesign.BUDS : WidgetDesign.MUSIC));
+            choose(list, new String[] {"Earbuds battery", "Music controls"}, -1, i -> add(i == 0 ? WidgetDesign.BUDS : WidgetDesign.MUSIC));
             heading(list, "To play with");
             choose(list, new String[] {"Fidget spinner", "Dice", "Coin", "Counter", "Bubble wrap"}, -1, i ->
                     add(new int[] {WidgetDesign.SPINNER, WidgetDesign.DICE, WidgetDesign.COIN, WidgetDesign.COUNTER, WidgetDesign.BUBBLES}[i]));
@@ -2675,16 +2674,7 @@ public class DesignEditorActivity extends GlassActivity {
                 case WidgetDesign.MUSIC:
                     heading(list, "Looks");
                     choose(list, new String[] {"With the cover", "Words and buttons"}, e.format, k -> set(() -> e.format = k));
-                    if (!Phone.musicAllowed(this)) {
-                        button(list, "Allow: notification access", () -> {
-                            try {
-                                startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-                            } catch (RuntimeException ex) {
-                                show("Open Settings, then Notifications, then Notification access, and turn on Voyager.");
-                            }
-                        });
-                    }
-                    note(list, "Shows what is playing in any music app, with back, play and on. Android lets an app see other apps' music only with notification access; Voyager reads no notifications with it.");
+                    note(list, "Back, play or pause, and on, for whichever music app is playing, and whether music plays now. The song's name and cover are not shown: Android gives those only to apps with notification access, which Play Protect blocks for apps installed outside the Play Store. Tapping the cover opens your music app.");
                     break;
                 case WidgetDesign.BUBBLES: {
                     heading(list, "How many");

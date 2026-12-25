@@ -63,7 +63,7 @@ public class CustomWidget extends Widgets.Provider {
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
                 Widgets.refreshAll(c);
                 if (pending != null) pending.finish();
-            }, 600);
+            }, 800);
             return;
         }
         if (PLAY.equals(i.getAction())) {
@@ -141,8 +141,8 @@ public class CustomWidget extends Widgets.Provider {
         // Analog clocks are drawn into the picture, so they show on every home screen; the
         // widget is drawn again at each new minute while there is one.
         boolean analog = false;
-        // Earbuds' battery is looked at again each minute too.
-        for (WidgetDesign.Element e : d.elements) if ((e.type == WidgetDesign.ANALOG || e.type == WidgetDesign.BUDS) && !e.hidden) analog = true;
+        // Earbuds' battery, and whether music plays, are looked at again each minute too.
+        for (WidgetDesign.Element e : d.elements) if ((e.type == WidgetDesign.ANALOG || e.type == WidgetDesign.BUDS || e.type == WidgetDesign.MUSIC) && !e.hidden) analog = true;
         if (analog) tickNextMinute(c);
 
         int[] used = new int[WidgetDesign.FONTS.length];
@@ -198,10 +198,7 @@ public class CustomWidget extends Widgets.Provider {
                         RectF top = new RectF(b.left, b.top, b.right, allowed ? Phone.musicButtons(e, b)[0].top : b.bottom);
                         if (allowed && e.format != 1 && b.width() > b.height() * 1.6f) top = new RectF(b.left, b.top, b.left + b.height(), b.bottom);
                         int zid = place(c, v, zone, top, ox, oy, f);
-                        Phone.Song song = allowed ? Phone.song(c) : null;
-                        if (song != null && song.open != null) v.setOnClickPendingIntent(zid, song.open);
-                        else v.setOnClickPendingIntent(zid, Widgets.activity(c, 6000 + id * ZONES + zone,
-                                new Intent(allowed ? android.provider.Settings.ACTION_SOUND_SETTINGS : "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
+                        v.setOnClickPendingIntent(zid, Widgets.activity(c, 6000 + id * ZONES + zone, Phone.musicApp()));
                         zone++;
                     }
                     continue;

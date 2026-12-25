@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="46" android:versionName="5.2">
+    android:versionCode="47" android:versionName="5.3">
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -140,13 +140,6 @@
       </intent-filter>
     </receiver>
     <service android:name=".StageService" android:exported="false"/>
-    <!-- Sees what any music app is playing, for the music part; reads no notifications. -->
-    <service android:name=".MusicListener" android:exported="true" android:label="Voyager music widget"
-        android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-      <intent-filter>
-        <action android:name="android.service.notification.NotificationListenerService"/>
-      </intent-filter>
-    </service>
     <receiver android:name=".BluetoothWatch" android:exported="true">
       <intent-filter>
         <action android:name="android.bluetooth.device.action.ACL_CONNECTED"/>

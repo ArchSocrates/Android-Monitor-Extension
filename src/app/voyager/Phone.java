@@ -5,7 +5,6 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -14,10 +13,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.media.MediaMetadata;
-import android.media.session.MediaController;
-import android.media.session.MediaSessionManager;
-import android.media.session.PlaybackState;
 import android.os.Build;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -28,7 +23,7 @@ import java.util.Set;
 
 /**
  * What the phone itself is doing, for Craft parts: the earbuds and headsets connected over
- * Bluetooth with their battery, and the music playing in any app. Read on the phone only;
+ * Bluetooth with their battery, and music controls for any app. Read on the phone only;
  * nothing goes over the network.
  */
 final class Phone {
@@ -98,82 +93,58 @@ final class Phone {
         Bitmap art;
         boolean playing;
         PendingIntent open;
-        MediaController controller;
     }
 
     /** For tests: what the music part shows instead of asking the phone. */
     static Song fakeSong;
     static Boolean fakeMusicAllowed;
 
-    /** Whether Voyager may see what is playing: given in the phone's settings, under notification access. */
+    /**
+     * The music part needs no access: it can always send play, pause, back and on. (Seeing other
+     * apps' song and cover would take notification access, which Android's Play Protect blocks for
+     * apps installed outside the Play Store; so Voyager does not ask for it.)
+     */
     static boolean musicAllowed(Context c) {
-        if (fakeMusicAllowed != null) return fakeMusicAllowed;
-        String on = android.provider.Settings.Secure.getString(c.getContentResolver(), "enabled_notification_listeners");
-        return on != null && on.contains(new ComponentName(c, MusicListener.class).flattenToString());
+        return fakeMusicAllowed == null || fakeMusicAllowed;
     }
 
-    /** What is playing now, in whichever app: the one playing first, else the latest paused. Null for nothing. */
+    /** Whether music is playing now, in whichever app. Android does not tell other apps the song. */
     static Song song(Context c) {
         if (fakeSong != null) return fakeSong;
-        if (!musicAllowed(c)) return null;
+        Song out = new Song();
         try {
-            MediaSessionManager m = (MediaSessionManager) c.getSystemService(Context.MEDIA_SESSION_SERVICE);
-            if (m == null) return null;
-            List<MediaController> all = m.getActiveSessions(new ComponentName(c, MusicListener.class));
-            MediaController pick = null;
-            for (MediaController mc : all) {
-                PlaybackState s = mc.getPlaybackState();
-                if (s != null && s.getState() == PlaybackState.STATE_PLAYING) {
-                    pick = mc;
-                    break;
-                }
-                if (pick == null && mc.getMetadata() != null) pick = mc;
-            }
-            if (pick == null) return null;
-            Song out = new Song();
-            out.controller = pick;
-            MediaMetadata md = pick.getMetadata();
-            if (md != null) {
-                CharSequence t = md.getText(MediaMetadata.METADATA_KEY_TITLE);
-                CharSequence ar = md.getText(MediaMetadata.METADATA_KEY_ARTIST);
-                if (ar == null) ar = md.getText(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
-                out.title = t == null ? "" : t.toString();
-                out.artist = ar == null ? "" : ar.toString();
-                Bitmap art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-                if (art == null) art = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
-                if (art == null) art = md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
-                out.art = art;
-            }
-            PlaybackState s = pick.getPlaybackState();
-            out.playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
-            out.open = pick.getSessionActivity();
-            try {
-                PackageManager pm = c.getPackageManager();
-                out.app = pm.getApplicationLabel(pm.getApplicationInfo(pick.getPackageName(), 0)).toString();
-            } catch (PackageManager.NameNotFoundException ignored) {
-                out.app = pick.getPackageName();
-            }
-            if (out.title.isEmpty()) out.title = out.app;
-            return out;
-        } catch (SecurityException e) {
-            return null;
+            android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+            out.playing = am != null && am.isMusicActive();
         } catch (RuntimeException e) {
-            Ui.warn("Music not read", e);
-            return null;
+            out.playing = false;
         }
+        out.title = out.playing ? "Now playing" : "Music";
+        out.artist = out.playing ? "In your music app" : "Tap play to carry on";
+        return out;
     }
 
     static final int PREVIOUS = 0, PLAY_PAUSE = 1, NEXT = 2;
+    /** For tests: the keys sent. */
+    static final List<Integer> sent = new ArrayList<>();
 
-    /** Back, play or pause, and on, in the app that is playing. */
+    /** Back, play or pause, and on: the phone's own media keys, which the app playing answers. */
     static void control(Context c, int what) {
-        Song s = song(c);
-        if (s == null || s.controller == null) return;
-        MediaController.TransportControls t = s.controller.getTransportControls();
-        if (what == PREVIOUS) t.skipToPrevious();
-        else if (what == NEXT) t.skipToNext();
-        else if (s.playing) t.pause();
-        else t.play();
+        int key = what == PREVIOUS ? android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                : what == NEXT ? android.view.KeyEvent.KEYCODE_MEDIA_NEXT : android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+        sent.add(key);
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key));
+            am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, key));
+        } catch (RuntimeException e) {
+            Ui.warn("Music key not sent", e);
+        }
+    }
+
+    /** The phone's music app, for a tap on the cover. */
+    static android.content.Intent musicApp() {
+        return android.content.Intent.makeMainSelectorActivity(android.content.Intent.ACTION_MAIN, android.content.Intent.CATEGORY_APP_MUSIC);
     }
 
     // ---------------------------------------------------------------- drawing
@@ -229,8 +200,8 @@ final class Phone {
         float room = b.right - textLeft;
         float size = Math.min(h * 0.2f, e.size * width);
         t.setTextSize(size);
-        String title = !allowed ? "See what is playing" : s == null ? "Nothing playing" : s.title;
-        String sub = !allowed ? "Tap to allow, in settings" : s == null ? "Play something in any app" : s.artist.isEmpty() ? s.app : s.artist;
+        String title = s == null ? "Music" : s.title;
+        String sub = s == null ? "Tap play to carry on" : s.artist.isEmpty() ? s.app : s.artist;
         RectF[] btn = musicButtons(e, b);
         float line = btn[0].top - b.top;
         float y = b.top + Math.min(line * 0.42f, size * 1.1f);
