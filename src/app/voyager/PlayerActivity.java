@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -23,6 +24,7 @@ import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -39,7 +41,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/** Tablet-side remote for the video on the monitor. */
+/**
+ * The video player. It plays on this device's own screen, or on a connected monitor with this
+ * screen as the remote.
+ */
 public class PlayerActivity extends Activity {
     private static final int PICK_VIDEO = 1;
     private static final int PICK_SUBTITLES = 2;
@@ -53,6 +58,10 @@ public class PlayerActivity extends Activity {
 
     private FrameLayout root;
     private FrameLayout backdrop;
+    private View dim;
+    /** This device's own picture, when the video plays here rather than on a monitor. */
+    private FrameLayout videoFrame;
+    private SurfaceView videoSurface, subtitleSurface;
     private final ImageView[] frames = new ImageView[2];
     private int frameIndex;
     private FrameLayout top;
@@ -135,9 +144,24 @@ public class PlayerActivity extends Activity {
             backdrop.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(36), Ui.dp(36), Shader.TileMode.CLAMP));
         }
         root.addView(backdrop, match());
-        View dim = new View(this);
+        dim = new View(this);
         dim.setBackgroundColor(0x80000000);
         root.addView(dim, match());
+
+        videoFrame = new FrameLayout(this);
+        videoFrame.setBackgroundColor(Color.BLACK);
+        videoSurface = new SurfaceView(this);
+        videoFrame.addView(videoSurface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        subtitleSurface = new SurfaceView(this);
+        subtitleSurface.setZOrderMediaOverlay(true);
+        subtitleSurface.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        videoFrame.addView(subtitleSurface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        videoFrame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            PlayerService s = PlayerService.running;
+            if (s != null && !s.onMonitor) s.refit();
+        });
+        videoFrame.setVisibility(View.GONE);
+        root.addView(videoFrame, match());
 
         root.addView(touchLayer(), match());
 
@@ -554,12 +578,17 @@ public class PlayerActivity extends Activity {
         if (canPlay()) pick("video/*", PICK_VIDEO);
     }
 
-    /** The player draws on the monitor only, so it needs one and permission to draw there. */
+    /** True when the next video should play on the monitor: one is connected and it is chosen. */
+    private boolean useMonitor() {
+        return PlayerService.monitor(this) != null && prefs.getBoolean("videoOnMonitor", true);
+    }
+
+    /** Playing here always works; playing on the monitor needs permission to draw there. */
     private boolean canPlay() {
-        if (PlayerService.monitor(this) == null) {
-            show("Videos play on a monitor. Connect it and tap Mirror.");
-            return false;
-        }
+        return !useMonitor() || mayDrawOnMonitor();
+    }
+
+    private boolean mayDrawOnMonitor() {
         if (!Settings.canDrawOverlays(this)) {
             show("Turn on 'Display over other apps', then tap Open again");
             startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
@@ -571,6 +600,8 @@ public class PlayerActivity extends Activity {
     private void play(Uri video) {
         Intent i = new Intent(this, PlayerService.class);
         i.setData(video);
+        i.putExtra(PlayerService.ON_MONITOR, useMonitor());
+        shareVideoArea();
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startService(i);
     }
@@ -638,11 +669,13 @@ public class PlayerActivity extends Activity {
                 for (ImageView f : frames) f.animate().alpha(0).setDuration(600).start();
             }
             title.setText("Videos");
-            subtitle.setText("Connect the monitor, then open a video");
+            subtitle.setText(useMonitor() ? "Open a video to play it on the monitor" : "Open a video to play it here");
+            showLocal(false);
             if (!controlsShown) setControls(true);
             if (lastPlaying) { lastPlaying = false; play.animateMorph(0); }
             return;
         }
+        showLocal(!s.onMonitor);
         if (!s.ready) return;
         if (!s.video.equals(currentVideo)) {
             currentVideo = s.video;
@@ -659,6 +692,9 @@ public class PlayerActivity extends Activity {
             remaining.setText("-" + clock(dur - pos));
         }
         boolean playing = s.isPlaying();
+        // The screen stays on while a video plays on it.
+        if (!s.onMonitor && playing) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (playing != lastPlaying) {
             lastPlaying = playing;
             play.animateMorph(playing ? 1 : 0);
@@ -700,6 +736,35 @@ public class PlayerActivity extends Activity {
             retriever = null;
             retrieverVideo = null;
         }
+    }
+
+    /** Shows this device's own picture, in place of the blurred backdrop, while the video plays here. */
+    private void showLocal(boolean on) {
+        int v = on ? View.VISIBLE : View.GONE;
+        if (videoFrame.getVisibility() == v) return;
+        videoFrame.setVisibility(v);
+        backdrop.setVisibility(on ? View.GONE : View.VISIBLE);
+        dim.setVisibility(on ? View.GONE : View.VISIBLE);
+    }
+
+    /** Lends the video area to the player, for a video playing on this device. */
+    private void shareVideoArea() {
+        PlayerService.localFrame = videoFrame;
+        PlayerService.localVideo = videoSurface;
+        PlayerService.localSubtitles = subtitleSurface;
+    }
+
+    private boolean backgroundSound() { return prefs.getBoolean("backgroundSound", false); }
+
+    /** Moves the playing video to the monitor or back to this device. */
+    private void moveVideo(boolean monitor) {
+        prefs.edit().putBoolean("videoOnMonitor", monitor).apply();
+        PlayerService s = PlayerService.running;
+        if (s == null || s.onMonitor == monitor) return;
+        if (monitor && (PlayerService.monitor(this) == null || !mayDrawOnMonitor())) return;
+        shareVideoArea();
+        s.moveTo(monitor);
+        show(monitor ? "Playing on the monitor" : "Playing on this device");
     }
 
     private void crossfade(Bitmap b) {
@@ -908,9 +973,13 @@ public class PlayerActivity extends Activity {
         return new Page("SETTINGS", list -> {
             PlayerService s = PlayerService.running;
             boolean ready = s != null && s.ready;
+            if (PlayerService.monitor(this) != null) {
+                boolean there = ready ? s.onMonitor : useMonitor();
+                row(list, "Play on", there ? "Monitor" : "This device", () -> push(playOnPage()));
+            }
             if (ready) {
                 Display d = s.display();
-                row(list, "Monitor", d == null ? "-" : PlayerService.describe(d.getMode()), () -> push(modesPage()));
+                if (s.onMonitor) row(list, "Monitor", d == null ? "-" : PlayerService.describe(d.getMode()), () -> push(modesPage()));
                 row(list, "Playback speed", speed(s.speed), () -> push(speedPage()));
                 row(list, "Captions", trackName(s.subtitleTracks(), s.subtitleTrack()), () -> push(captionsPage()));
                 row(list, "Audio track", trackName(s.audioTracks(), s.audioTrack()), () -> push(audioPage()));
@@ -918,6 +987,8 @@ public class PlayerActivity extends Activity {
                 row(list, "Screen fit", PlayerService.FITS[s.screenFit].split(" ")[0], () -> push(fitPage()));
                 toggle(list, "Loop video", s.looping, s::setLooping);
             }
+            toggle(list, "Keep the sound playing when you leave", backgroundSound(),
+                    on -> prefs.edit().putBoolean("backgroundSound", on).apply());
             toggle(list, "Ambient backdrop", ambientOn(), this::setAmbient);
             toggle(list, "Stats", statsCard.getVisibility() == View.VISIBLE, on -> toggleStats());
             if (ready) {
@@ -927,6 +998,15 @@ public class PlayerActivity extends Activity {
                     closeSheet();
                 });
             }
+        });
+    }
+
+    private Page playOnPage() {
+        return new Page("PLAY ON", list -> {
+            PlayerService s = PlayerService.running;
+            boolean there = s != null && s.ready ? s.onMonitor : useMonitor();
+            choice(list, "This device", !there, () -> moveVideo(false));
+            choice(list, "Monitor", there, () -> moveVideo(true));
         });
     }
 
@@ -1045,6 +1125,29 @@ public class PlayerActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation") // Android 12 and older; newer versions use Ui.onBack.
     public void onBackPressed() { onBack(); }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        shareVideoArea();
+        PlayerService s = PlayerService.running;
+        if (s != null && !s.onMonitor) s.attachLocal(videoFrame, videoSurface, subtitleSurface);
+    }
+
+    @Override
+    protected void onStop() {
+        PlayerService s = PlayerService.running;
+        if (s != null && !s.onMonitor) {
+            // Playing here and leaving the screen: pause, unless the sound should go on.
+            if (s.isPlaying() && !backgroundSound()) s.toggle();
+            s.detachLocal();
+        }
+        if (PlayerService.localFrame == videoFrame) {
+            PlayerService.localFrame = null;
+            PlayerService.localVideo = PlayerService.localSubtitles = null;
+        }
+        super.onStop();
+    }
 
     @Override
     protected void onResume() {

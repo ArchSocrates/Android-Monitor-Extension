@@ -53,6 +53,20 @@ public class PlayerService extends Service {
 
     /** The running service, or null. Only touched on the main thread. */
     static PlayerService running;
+    /** Extra on the start intent: true plays on the monitor, false on this device's own screen. */
+    static final String ON_MONITOR = "onMonitor";
+
+    /**
+     * The player screen's own video area, while that screen is showing: the picture goes there
+     * when the video plays on this device. Set and cleared by PlayerActivity on the main thread.
+     */
+    static FrameLayout localFrame;
+    static SurfaceView localVideo, localSubtitles;
+
+    /** True while the video plays on the monitor; false while it plays on this device. */
+    boolean onMonitor = true;
+    /** True while this service has its own window on the monitor. */
+    private boolean ownWindow;
 
     Uri video;
     boolean ready;
@@ -112,9 +126,13 @@ public class PlayerService extends Service {
     }
 
     String info() {
-        Display d = display();
-        if (!ready || d == null) return "Loading...";
+        if (!ready) return "Loading...";
         readVideoSize();
+        if (!onMonitor) {
+            return videoWidth > 0 ? videoWidth + " \u00D7 " + videoHeight + "  \u00B7  On this device" : "On this device";
+        }
+        Display d = display();
+        if (d == null) return "Loading...";
         Display.Mode m = d.getMode();
         String size = videoWidth > 0 ? videoWidth + " \u00D7 " + videoHeight : "Video size unknown";
         return size + "  \u00B7  Monitor " + m.getPhysicalWidth() + " \u00D7 " + m.getPhysicalHeight()
@@ -410,6 +428,7 @@ public class PlayerService extends Service {
             running = this;
             stopService(new Intent(this, StageService.class));
             video = intent.getData();
+            onMonitor = intent.getBooleanExtra(ON_MONITOR, monitor(this) != null);
             speed = 1;
             videoWidth = videoHeight = 0;
             lastFit = "";
@@ -417,7 +436,7 @@ public class PlayerService extends Service {
                 notifyState();
                 show();
             } catch (Exception e) {
-                fail("Could not play on the monitor: " + e);
+                fail((onMonitor ? "Could not play on the monitor: " : "Could not play this video: ") + e);
             }
         }
         if (running == null) stopSelf();
@@ -426,6 +445,16 @@ public class PlayerService extends Service {
 
     private void show() throws Exception {
         release();
+        if (!onMonitor) {
+            // On this device: the picture goes into the player screen's own video area.
+            windowNote = "this device";
+            frame = localFrame;
+            surface = localVideo;
+            subtitleSurface = localSubtitles;
+            startPlayback();
+            main.post(sampler);
+            return;
+        }
         Display d = monitor(this);
         if (d == null) throw new IllegalStateException("No monitor found");
         displayId = d.getDisplayId();
@@ -449,7 +478,11 @@ public class PlayerService extends Service {
         listener = new DisplayManager.DisplayListener() {
             public void onDisplayAdded(int id) { }
             public void onDisplayChanged(int id) { }
-            public void onDisplayRemoved(int id) { if (id == displayId) stopSelf(); }
+            public void onDisplayRemoved(int id) {
+                if (id != displayId) return;
+                // The monitor went away: carry on on this device if its player screen is open.
+                if (localFrame != null) main.post(() -> moveTo(false)); else stopSelf();
+            }
         };
         displays.registerDisplayListener(listener, main);
         main.post(sampler);
@@ -504,13 +537,20 @@ public class PlayerService extends Service {
 
         windows.addView(root, params);
         frame = root;
+        ownWindow = true;
     }
 
     private void removeWindow() {
+        if (!ownWindow) {
+            // The video area on this device belongs to the player screen, which keeps it.
+            frame = null;
+            return;
+        }
         if (frame != null) {
             try { windows.removeView(frame); } catch (RuntimeException gone) { }
             frame = null;
         }
+        ownWindow = false;
     }
 
     private void startPlayback() throws Exception {
@@ -533,20 +573,7 @@ public class PlayerService extends Service {
         }
         player = new MediaPlayer(vlc);
 
-        IVLCVout out = player.getVLCVout();
-        out.setVideoView(surface);
-        out.setSubtitlesView(subtitleSurface);
-        out.attachViews(new IVLCVout.OnNewVideoLayoutListener() {
-            public void onNewVideoLayout(IVLCVout vout, int width, int height, int visibleWidth,
-                    int visibleHeight, int sarNum, int sarDen) {
-                layoutCallbacks++;
-                if (visibleWidth <= 0 || visibleHeight <= 0) return;
-                videoWidth = sarNum > 0 && sarDen > 0
-                        ? (int) ((long) visibleWidth * sarNum / sarDen) : visibleWidth;
-                videoHeight = visibleHeight;
-                main.post(new Runnable() { public void run() { fit(); } });
-            }
-        });
+        if (surface != null) attachViewsTo(surface, subtitleSurface);
 
         player.setEventListener(new MediaPlayer.EventListener() {
             public void onEvent(MediaPlayer.Event event) {
@@ -608,6 +635,72 @@ public class PlayerService extends Service {
         player.play();
     }
 
+    private final IVLCVout.OnNewVideoLayoutListener layoutListener = new IVLCVout.OnNewVideoLayoutListener() {
+        public void onNewVideoLayout(IVLCVout vout, int width, int height, int visibleWidth,
+                int visibleHeight, int sarNum, int sarDen) {
+            layoutCallbacks++;
+            if (visibleWidth <= 0 || visibleHeight <= 0) return;
+            videoWidth = sarNum > 0 && sarDen > 0
+                    ? (int) ((long) visibleWidth * sarNum / sarDen) : visibleWidth;
+            videoHeight = visibleHeight;
+            main.post(new Runnable() { public void run() { fit(); } });
+        }
+    };
+
+    private void attachViewsTo(SurfaceView video, SurfaceView subtitles) {
+        IVLCVout out = player.getVLCVout();
+        out.setVideoView(video);
+        if (subtitles != null) out.setSubtitlesView(subtitles);
+        out.attachViews(layoutListener);
+    }
+
+    /**
+     * The player screen came back to the front: when the video plays on this device, its picture
+     * goes into the screen's video area again.
+     */
+    void attachLocal(FrameLayout f, SurfaceView video, SurfaceView subtitles) {
+        if (onMonitor) return;
+        frame = f;
+        surface = video;
+        subtitleSurface = subtitles;
+        lastFit = "";
+        if (player == null) return;
+        if (!player.getVLCVout().areViewsAttached()) {
+            attachViewsTo(video, subtitles);
+            player.setVideoTrackEnabled(true);
+        }
+        fit();
+    }
+
+    /** The player screen went away: the picture stops; the sound goes on only if asked. */
+    void detachLocal() {
+        if (onMonitor) return;
+        if (player != null && player.getVLCVout().areViewsAttached()) {
+            player.setVideoTrackEnabled(false);
+            player.getVLCVout().detachViews();
+        }
+        frame = null;
+        surface = null;
+        subtitleSurface = null;
+    }
+
+    /** Called when the video area changes size, such as when the device turns. */
+    void refit() { main.post(this::fit); }
+
+    /** Moves the video between this device and the monitor, carrying on where it was. */
+    void moveTo(boolean monitor) {
+        if (monitor == onMonitor) return;
+        int at = position();
+        onMonitor = monitor;
+        try {
+            show();
+            resumeAt = at;
+            notifyState();
+        } catch (Exception e) {
+            fail("Could not move the video: " + e);
+        }
+    }
+
     private void startSession() {
         if (session != null) return;
         session = new MediaSession(this, "Voyager");
@@ -653,7 +746,7 @@ public class PlayerService extends Service {
                 b = new Notification.Builder(this);
             }
             b.setSmallIcon(android.R.drawable.ic_media_play)
-                    .setContentTitle("Playing on monitor")
+                    .setContentTitle(onMonitor ? "Playing on monitor" : "Voyager video")
                     .setContentText(isPlaying() ? "Playing" : "Paused")
                     .setOngoing(true)
                     .setContentIntent(PendingIntent.getActivity(this, 0,
