@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Month widget: the month's name, buttons to move between months, and the month drawn as a picture. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_bg"
+    android:clipToOutline="true" android:padding="12dp">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@+id/month_title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:paddingStart="6dp" android:text="December 2026" android:textSize="17sp" android:textColor="#FFF6ECDF"
+        android:fontFamily="sans-serif-medium" android:maxLines="1" android:ellipsize="end"/>
+    <ImageView android:id="@+id/prev" android:layout_width="34dp" android:layout_height="34dp"
+        android:background="@drawable/widget_button_bg" android:padding="8dp" android:contentDescription="Previous month"/>
+    <ImageView android:id="@+id/next" android:layout_width="34dp" android:layout_height="34dp" android:layout_marginStart="6dp"
+        android:background="@drawable/widget_button_bg" android:padding="8dp" android:contentDescription="Next month"/>
+    <ImageView android:id="@+id/add" android:layout_width="34dp" android:layout_height="34dp" android:layout_marginStart="6dp"
+        android:background="@drawable/widget_button_bg" android:padding="8dp" android:contentDescription="New event"/>
+  </LinearLayout>
+  <ImageView android:id="@+id/grid" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:layout_marginTop="6dp" android:scaleType="fitCenter" android:contentDescription="This month"/>
+</LinearLayout>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/item"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/widget_item_bg"
+    android:layout_marginBottom="5dp" android:padding="8dp">
+  <TextView android:id="@+id/badge" android:layout_width="38dp" android:layout_height="30dp" android:gravity="center"
+      android:background="@drawable/widget_item_bg" android:text="PDF" android:textSize="10sp" android:textColor="#FFC9573D"
+      android:fontFamily="sans-serif-medium"/>
+  <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+      android:orientation="vertical" android:layout_marginStart="10dp">
+    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="File" android:textSize="14sp" android:textColor="#FFF6ECDF" android:maxLines="1" android:ellipsize="middle"/>
+    <TextView android:id="@+id/when" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="" android:textSize="11sp" android:textColor="#99FFF1E0" android:maxLines="1"/>
+  </LinearLayout>
+</LinearLayout>

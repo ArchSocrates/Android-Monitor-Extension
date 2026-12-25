@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Agenda widget: today's date, a + for a new event, and what is coming up. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_bg"
+    android:clipToOutline="true" android:padding="14dp">
+  <LinearLayout android:id="@+id/header" android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@+id/day_number" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="25" android:textSize="34sp" android:textColor="#FFF6ECDF" android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"/>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical" android:layout_marginStart="10dp">
+      <TextView android:id="@+id/weekday" android:layout_width="wrap_content" android:layout_height="wrap_content"
+          android:text="Friday" android:textSize="15sp" android:textColor="#FFE3A857" android:fontFamily="sans-serif-medium"
+          android:maxLines="1"/>
+      <TextView android:id="@+id/month" android:layout_width="wrap_content" android:layout_height="wrap_content"
+          android:text="December 2026" android:textSize="12sp" android:textColor="#B3FFF1E0" android:maxLines="1"/>
+    </LinearLayout>
+    <ImageView android:id="@+id/add" android:layout_width="40dp" android:layout_height="40dp"
+        android:background="@drawable/widget_button_bg" android:padding="9dp" android:contentDescription="New event"/>
+  </LinearLayout>
+  <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:layout_marginTop="10dp" android:divider="@null" android:dividerHeight="0dp" android:scrollbars="none"/>
+  <LinearLayout android:id="@+id/rows" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:layout_marginTop="10dp" android:orientation="vertical" android:visibility="gone"/>
+  <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:gravity="center" android:text="Nothing planned for the next two weeks" android:textSize="13sp"
+      android:textColor="#80FFF1E0" android:visibility="gone"/>
+</LinearLayout>

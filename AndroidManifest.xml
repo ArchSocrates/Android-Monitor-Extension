@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="40" android:versionName="3.7">
+    android:versionCode="41" android:versionName="3.8">
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -147,6 +147,33 @@
         <data android:mimeType="*/*"/>
       </intent-filter>
     </activity>
+    <!-- Home-screen widgets. -->
+    <receiver android:name=".AgendaWidget" android:exported="true" android:label="@string/widget_agenda">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_agenda_info"/>
+    </receiver>
+    <receiver android:name=".MonthWidget" android:exported="true" android:label="@string/widget_month">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_month_info"/>
+    </receiver>
+    <receiver android:name=".NotesWidget" android:exported="true" android:label="@string/widget_notes">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_notes_info"/>
+    </receiver>
+    <receiver android:name=".FilesWidget" android:exported="true" android:label="@string/widget_files">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_files_info"/>
+    </receiver>
+    <activity android:name=".WidgetLaunch" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity=""/>
     <provider android:name=".FileShare" android:authorities="app.voyager.files" android:exported="false" android:grantUriPermissions="true"/>
   </application>
 </manifest>

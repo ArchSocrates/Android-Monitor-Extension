@@ -29,6 +29,8 @@ public class CalendarAlarm extends BroadcastReceiver {
     public void onReceive(Context c, Intent i) {
         if (FIRE.equals(i.getAction())) fire(c);
         schedule(c);
+        // The clock, time zone or app changed: today may be another day for the widgets.
+        if (!FIRE.equals(i.getAction())) Widgets.refreshAll(c);
     }
 
     private static SharedPreferences prefs(Context c) {

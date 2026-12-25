@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/item"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:background="@drawable/widget_item_bg"
+    android:layout_marginBottom="5dp" android:paddingTop="8dp" android:paddingBottom="8dp" android:paddingEnd="10dp">
+  <View android:id="@+id/bar" android:layout_width="4dp" android:layout_height="match_parent"
+      android:layout_marginStart="8dp" android:background="#FFD0603F"/>
+  <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+      android:orientation="vertical" android:layout_marginStart="10dp">
+    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Event" android:textSize="14sp" android:textColor="#FFF6ECDF" android:maxLines="1" android:ellipsize="end"/>
+    <TextView android:id="@+id/when" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="10:00 – 11:00" android:textSize="12sp" android:textColor="#99FFF1E0" android:maxLines="1" android:ellipsize="end"/>
+  </LinearLayout>
+</LinearLayout>

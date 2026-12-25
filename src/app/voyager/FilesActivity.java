@@ -68,7 +68,7 @@ import java.util.concurrent.Executors;
  */
 public class FilesActivity extends GlassActivity {
     /** Extras: text to search for, or a category to open, when started from the home screen or a widget. */
-    static final String SEARCH = "search", CATEGORY = "category";
+    static final String SEARCH = "search", CATEGORY = "category", PLACE = "place";
     /** For tests: whether Voyager may read all files, in place of asking Android. */
     static Boolean accessForTest;
 
@@ -258,7 +258,9 @@ public class FilesActivity extends GlassActivity {
 
         String q = getIntent().getStringExtra(SEARCH);
         int category = getIntent().getIntExtra(CATEGORY, -1);
+        int asked = getIntent().getIntExtra(PLACE, HOME);
         if (category >= 0 && category < CATEGORIES.length) openCategory(category);
+        else if (asked == STARRED || asked == RECENT) go(new Place(asked, null, 0), false);
         else refresh();
         if (q != null) {
             search.setText(q);

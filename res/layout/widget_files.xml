@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files widget, as Drive's: a search bar, four quick actions, and recent files. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_bg"
+    android:clipToOutline="true" android:padding="14dp">
+  <LinearLayout android:id="@+id/search" android:layout_width="match_parent" android:layout_height="44dp"
+      android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/widget_pill_bg"
+      android:paddingStart="14dp" android:paddingEnd="14dp" android:contentDescription="Search in Files">
+    <ImageView android:id="@+id/lens" android:layout_width="22dp" android:layout_height="22dp" android:importantForAccessibility="no"/>
+    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:layout_marginStart="10dp" android:text="Search in Files" android:textSize="15sp" android:textColor="#B3FFF1E0"
+        android:maxLines="1"/>
+  </LinearLayout>
+  <LinearLayout android:id="@+id/actions" android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal" android:layout_marginTop="12dp">
+    <LinearLayout android:id="@+id/act1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical" android:gravity="center_horizontal">
+      <ImageView android:id="@+id/act1_icon" android:layout_width="44dp" android:layout_height="44dp"
+          android:background="@drawable/widget_button_bg" android:padding="10dp" android:importantForAccessibility="no"/>
+      <TextView android:id="@+id/act1_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+          android:layout_marginTop="4dp" android:text="Document" android:textSize="11sp" android:textColor="#CCFFF1E0" android:maxLines="1"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/act2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical" android:gravity="center_horizontal">
+      <ImageView android:id="@+id/act2_icon" android:layout_width="44dp" android:layout_height="44dp"
+          android:background="@drawable/widget_button_bg" android:padding="10dp" android:importantForAccessibility="no"/>
+      <TextView android:id="@+id/act2_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+          android:layout_marginTop="4dp" android:text="Make PDF" android:textSize="11sp" android:textColor="#CCFFF1E0" android:maxLines="1"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/act3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical" android:gravity="center_horizontal">
+      <ImageView android:id="@+id/act3_icon" android:layout_width="44dp" android:layout_height="44dp"
+          android:background="@drawable/widget_button_bg" android:padding="10dp" android:importantForAccessibility="no"/>
+      <TextView android:id="@+id/act3_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+          android:layout_marginTop="4dp" android:text="Starred" android:textSize="11sp" android:textColor="#CCFFF1E0" android:maxLines="1"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/act4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical" android:gravity="center_horizontal">
+      <ImageView android:id="@+id/act4_icon" android:layout_width="44dp" android:layout_height="44dp"
+          android:background="@drawable/widget_button_bg" android:padding="10dp" android:importantForAccessibility="no"/>
+      <TextView android:id="@+id/act4_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+          android:layout_marginTop="4dp" android:text="Files" android:textSize="11sp" android:textColor="#CCFFF1E0" android:maxLines="1"/>
+    </LinearLayout>
+  </LinearLayout>
+  <TextView android:id="@+id/recent_heading" android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:layout_marginTop="12dp" android:text="RECENT" android:textSize="11sp" android:textColor="#FFE3A857"
+      android:fontFamily="sans-serif-medium" android:letterSpacing="0.08"/>
+  <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:layout_marginTop="6dp" android:divider="@null" android:dividerHeight="0dp" android:scrollbars="none"/>
+  <LinearLayout android:id="@+id/rows" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:layout_marginTop="6dp" android:orientation="vertical" android:visibility="gone"/>
+  <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:gravity="center" android:text="Files you open in Voyager appear here" android:textSize="13sp"
+      android:textColor="#80FFF1E0" android:visibility="gone"/>
+</LinearLayout>

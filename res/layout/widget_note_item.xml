@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/item"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:background="@drawable/widget_item_bg" android:layout_marginBottom="6dp"
+    android:paddingTop="9dp" android:paddingBottom="9dp" android:paddingEnd="12dp">
+  <View android:id="@+id/bar" android:layout_width="4dp" android:layout_height="match_parent"
+      android:layout_marginStart="8dp" android:background="#FFE3A857"/>
+  <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+      android:orientation="vertical" android:layout_marginStart="10dp">
+    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Note" android:textSize="14sp" android:textColor="#FFF6ECDF" android:fontFamily="sans-serif-medium"
+        android:maxLines="1" android:ellipsize="end"/>
+    <TextView android:id="@+id/snippet" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="" android:textSize="12sp" android:textColor="#B3FFF1E0" android:maxLines="2" android:ellipsize="end"/>
+  </LinearLayout>
+</LinearLayout>

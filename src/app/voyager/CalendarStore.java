@@ -133,8 +133,13 @@ final class CalendarStore {
     }
 
     static CalendarStore open(Context c) {
-        return new CalendarStore(new File(c.getFilesDir(), "calendar.json"), ZoneId.systemDefault());
+        CalendarStore s = new CalendarStore(new File(c.getFilesDir(), "calendar.json"), ZoneId.systemDefault());
+        s.context = c.getApplicationContext();
+        return s;
     }
+
+    /** Set when opened for the app, so saving refreshes the home-screen widgets. */
+    private Context context;
 
     ZoneId zone() { return zone; }
 
@@ -272,6 +277,7 @@ final class CalendarStore {
         } catch (Exception e) {
             Ui.warn("Could not save the calendar", e);
         }
+        if (context != null) Widgets.refreshAll(context);
     }
 
     Event find(long id) {

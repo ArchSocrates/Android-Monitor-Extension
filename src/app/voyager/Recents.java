@@ -72,6 +72,7 @@ final class Recents {
             return;
         }
         prefs(c).edit().putString("list", a.toString()).apply();
+        Widgets.refreshAll(c);
     }
 
     static void add(Context c, String tool, String name, Uri uri) {

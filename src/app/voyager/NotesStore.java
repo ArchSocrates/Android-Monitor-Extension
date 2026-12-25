@@ -96,7 +96,14 @@ final class NotesStore {
         load();
     }
 
-    static NotesStore open(Context c) { return new NotesStore(new File(c.getFilesDir(), "notes.json")); }
+    static NotesStore open(Context c) {
+        NotesStore s = new NotesStore(new File(c.getFilesDir(), "notes.json"));
+        s.context = c.getApplicationContext();
+        return s;
+    }
+
+    /** Set when opened for the app, so saving refreshes the home-screen widgets. */
+    private Context context;
 
     private void load() {
         notes.clear();
@@ -153,6 +160,7 @@ final class NotesStore {
         } catch (Exception e) {
             Ui.warn("Could not save the notes", e);
         }
+        if (context != null) Widgets.refreshAll(context);
     }
 
     Note create(boolean checklist) {
