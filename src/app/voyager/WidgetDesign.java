@@ -187,6 +187,10 @@ final class WidgetDesign {
         float gradAngle;
         // Calendar and clock options: bits of what to show, how today looks, the title, which month, days ahead.
         int opts, look, title, shift, days;
+        // Photos: cropped by zooming and moving inside the frame; a frame; more photos for strips and stacks.
+        float zoom = 1, panX, panY;
+        int frame;
+        ArrayList<String> more = new ArrayList<>();
 
         Element(int type) { this.type = type; }
 
@@ -218,6 +222,16 @@ final class WidgetDesign {
             if (title != 0) o.put("title", title);
             if (shift != 0) o.put("shift", shift);
             if (days != 0) o.put("days", days);
+            if (zoom != 1) o.put("zoom", zoom);
+            if (panX != 0) o.put("panX", panX);
+            if (panY != 0) o.put("panY", panY);
+            if (frame != 0) o.put("frame", frame);
+            if (!more.isEmpty()) {
+                JSONArray mo = new JSONArray();
+                for (String r : more) mo.put(r);
+                o.put("more", mo);
+            }
+            if (type == PHOTO && frame != 0) o.put("fill", fill);
             if (motion != null) {
                 JSONArray m = new JSONArray();
                 for (float v : motion) m.put(Math.round(v * 10000) / 10000.0);
@@ -298,6 +312,12 @@ final class WidgetDesign {
             e.title = Math.max(0, Math.min(MONTH_TITLES.length - 1, o.optInt("title", 0)));
             e.shift = Math.max(0, Math.min(2, o.optInt("shift", 0)));
             e.days = Math.max(0, Math.min(60, o.optInt("days", 0)));
+            e.zoom = Math.max(1, Math.min(6, (float) o.optDouble("zoom", 1)));
+            e.panX = Math.max(-1, Math.min(1, (float) o.optDouble("panX", 0)));
+            e.panY = Math.max(-1, Math.min(1, (float) o.optDouble("panY", 0)));
+            e.frame = Math.max(0, Math.min(PhotoFrames.FRAMES.length - 1, o.optInt("frame", 0)));
+            JSONArray more = o.optJSONArray("more");
+            if (more != null) for (int i = 0; i < more.length(); i++) if (!more.optString(i, "").isEmpty()) e.more.add(more.optString(i));
             JSONArray mo = o.optJSONArray("motion");
             if (mo != null && mo.length() >= 4) {
                 e.motion = new float[mo.length() / 2 * 2];
@@ -568,7 +588,10 @@ final class WidgetDesign {
 
     void delete(Context c) {
         new File(dir(c), id + ".json").delete();
-        for (Page p : pages) for (Element e : p.elements) if (e.type == PHOTO && e.ref != null && e.ref.startsWith(photoDir(c).getPath())) new File(e.ref).delete();
+        for (Page p : pages) for (Element e : p.elements) if (e.type == PHOTO) {
+            if (e.ref != null && e.ref.startsWith(photoDir(c).getPath())) new File(e.ref).delete();
+            for (String m : e.more) if (m.startsWith(photoDir(c).getPath())) new File(m).delete();
+        }
         CustomWidget.refresh(c);
     }
 
@@ -1726,46 +1749,7 @@ final class WidgetDesign {
                 break;
             }
             case PHOTO: {
-                Bitmap ph = photo(e.ref);
-                float r = Math.min(b.width(), b.height()) * (e.shape == 1 ? 0.5f : 0.12f);
-                Path clip = new Path();
-                if (e.shape == 1) clip.addOval(b, Path.Direction.CW);
-                else clip.addRoundRect(b, r, r, Path.Direction.CW);
-                if (e.shadow) {
-                    Paint sh = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    sh.setColor(0x00000000);
-                    sh.setShadowLayer(shadowR * 1.4f, 0, shadowY * 1.6f, 0x80000000);
-                    sh.setColor(0xFF000000);
-                    cv.drawPath(clip, sh);
-                }
-                cv.save();
-                cv.clipPath(clip);
-                if (ph != null) {
-                    float s = Math.max(b.width() / ph.getWidth(), b.height() / ph.getHeight());
-                    Matrix m = new Matrix();
-                    m.setScale(s, s);
-                    m.postTranslate(b.centerX() - ph.getWidth() * s / 2, b.centerY() - ph.getHeight() * s / 2);
-                    p.setAlpha(Math.round(255 * e.opacity / 100f));
-                    cv.drawBitmap(ph, m, p);
-                } else {
-                    // No photo yet: a soft placeholder.
-                    p.setColor(0x33FFFFFF);
-                    cv.drawRect(b, p);
-                    p.setColor(0x80FFFFFF);
-                    p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(Math.max(1, width * 0.006f));
-                    float u = Math.min(b.width(), b.height()) * 0.18f;
-                    cv.drawCircle(b.centerX() - u * 0.6f, b.centerY() - u * 0.5f, u * 0.35f, p);
-                    Path hill = new Path();
-                    hill.moveTo(b.centerX() - u * 1.4f, b.centerY() + u);
-                    hill.lineTo(b.centerX() - u * 0.2f, b.centerY() - u * 0.1f);
-                    hill.lineTo(b.centerX() + u * 0.5f, b.centerY() + u * 0.5f);
-                    hill.lineTo(b.centerX() + u * 0.9f, b.centerY() + u * 0.1f);
-                    hill.lineTo(b.centerX() + u * 1.4f, b.centerY() + u);
-                    cv.drawPath(hill, p);
-                    p.setStyle(Paint.Style.FILL);
-                }
-                cv.restore();
+                PhotoFrames.draw(cv, e, b, width, shadowR, shadowY);
                 break;
             }
             case SHAPE: {

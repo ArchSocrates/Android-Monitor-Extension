@@ -1652,6 +1652,145 @@ public class WidgetMakerTest {
         ctl.stop().destroy();
     }
 
+    /** A made-up photo: sky over a field, with a sun on the right. */
+    private static String testPhoto(Context c, String name) throws Exception {
+        Bitmap b = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new android.graphics.LinearGradient(0, 0, 0, 200, 0xFF5AA8E8, 0xFFBFE3F7, android.graphics.Shader.TileMode.CLAMP));
+        cv.drawRect(0, 0, 400, 200, p);
+        p.setShader(null);
+        p.setColor(0xFF5FB85A);
+        cv.drawRect(0, 200, 400, 300, p);
+        p.setColor(0xFFFFD84A);
+        cv.drawCircle(320, 80, 40, p);
+        File f = new File(WidgetDesign.photoDir(c), name + ".jpg");
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            b.compress(Bitmap.CompressFormat.JPEG, 90, out);
+        }
+        WidgetDesign.forgetPhoto(f.getPath());
+        return f.getPath();
+    }
+
+    @Test
+    public void photoFramesShapesAndCrop() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        String pic = testPhoto(c, "test-field"), pic2 = testPhoto(c, "test-field-2");
+        int n = PhotoFrames.FRAMES.length;
+        Bitmap sheet = Bitmap.createBitmap(5 * 260, 2 * 340, Bitmap.Config.ARGB_8888);
+        Canvas sc = new Canvas(sheet);
+        sc.drawColor(0xFFE9DCC6);
+        for (int i = 0; i < n; i++) {
+            WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.PHOTO);
+            e.ref = pic;
+            e.frame = i;
+            if (i > 0) {
+                e.fill = PhotoFrames.COLOURS[i][0];
+                e.color = PhotoFrames.COLOURS[i][1];
+            }
+            e.text = "Our day";
+            if (PhotoFrames.many(i)) e.more.add(pic2);
+            float ratio = i == PhotoFrames.STRIP ? 2.6f : i == PhotoFrames.FILM ? 0.45f : i == PhotoFrames.POLAROID ? 1.2f : 0.85f;
+            float bw = ratio > 1.2f ? 280 / ratio : 200, bh = bw * ratio;
+            float x = (i % 5) * 260 + 130, y = (i / 5) * 340 + 170;
+            RectF b = new RectF(x - bw / 2, y - bh / 2, x + bw / 2, y + bh / 2);
+            PhotoFrames.draw(sc, e, b, 1300, 6, 3);
+            // The photo shows in its window: the sky's blue somewhere in the middle of it.
+            RectF w = PhotoFrames.window(e, b);
+            int px = sheet.getPixel(Math.round(w.left + w.width() * 0.3f), Math.round(w.top + w.height() * 0.25f));
+            assertTrue(PhotoFrames.FRAMES[i] + " shows the photo", (px & 0xFF) > ((px >> 16) & 0xFF));
+            WidgetDesign.Element back = WidgetDesign.Element.fromJson(e.toJson());
+            assertEquals(i, back.frame);
+            assertEquals(e.more, back.more);
+            assertEquals(e.fill, back.fill);
+        }
+        save(sheet, "craft-photo-frames");
+        Bitmap shapes = Bitmap.createBitmap(PhotoFrames.MASKS.length * 140, 140, Bitmap.Config.ARGB_8888);
+        Canvas shc = new Canvas(shapes);
+        shc.drawColor(0xFF2B2118);
+        for (int i = 0; i < PhotoFrames.MASKS.length; i++) {
+            WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.PHOTO);
+            e.ref = pic;
+            e.shape = i;
+            PhotoFrames.draw(shc, e, new RectF(i * 140 + 10, 10, i * 140 + 130, 130), 1000, 4, 2);
+        }
+        save(shapes, "craft-photo-shapes");
+        assertEquals("a circle leaves its corners empty", 0xFF2B2118, shapes.getPixel(140 + 12, 12));
+
+        // Crop: zooming in makes the photo bigger than its window; moving shows its right side.
+        Bitmap ph = WidgetDesign.photo(pic);
+        RectF win = new RectF(0, 0, 100, 100);
+        RectF fit = PhotoFrames.placed(ph, win, 1, 0, 0);
+        assertEquals("it covers the window", 100, fit.height(), 0.5f);
+        RectF zoomed = PhotoFrames.placed(ph, win, 2, 0, 0);
+        assertEquals(200, zoomed.height(), 0.5f);
+        RectF right = PhotoFrames.placed(ph, win, 2, 1, 0);
+        assertEquals("its right edge at the window's", 100, right.right, 0.5f);
+        RectF leftEdge = PhotoFrames.placed(ph, win, 2, -1, 0);
+        assertEquals(0, leftEdge.left, 0.5f);
+        WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.PHOTO);
+        e.zoom = 2.5f;
+        e.panX = 0.4f;
+        e.panY = -0.3f;
+        WidgetDesign.Element back = WidgetDesign.Element.fromJson(e.toJson());
+        assertEquals(2.5f, back.zoom, 0.001f);
+        assertEquals(0.4f, back.panX, 0.001f);
+        assertEquals(-0.3f, back.panY, 0.001f);
+    }
+
+    @Test
+    @Config(qualifiers = "w1504dp-h1000dp-land-xhdpi")
+    public void craftCropAndFrameInTheEditor() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign start = WidgetDesign.pageTemplate(c, 3);
+        WidgetDesign.Element ph = new WidgetDesign.Element(WidgetDesign.PHOTO);
+        ph.ref = testPhoto(c, "test-editor");
+        ph.x = 0.5f;
+        ph.y = 0.5f;
+        ph.w = 0.6f;
+        ph.h = 0.45f;
+        start.elements.add(ph);
+        start.save(c);
+        ActivityController<DesignEditorActivity> ctl = Robolectric.buildActivity(DesignEditorActivity.class,
+                new Intent(c, DesignEditorActivity.class).putExtra(DesignEditorActivity.DESIGN, start.id)).setup();
+        DesignEditorActivity a = ctl.get();
+        idle();
+        View root = a.getWindow().getDecorView();
+        a.select(a.design.elements.size() - 1);
+        HomeLayoutTestShim.find(root, "Crop").performClick();
+        idle();
+        assertEquals("Crop", a.panelShowing());
+        a.chosen().zoom = 2;
+        a.commit();
+        // Dragging the photo to the left shows more of its right side.
+        RectF b = WidgetDesign.box(c, a.chosen(), a.board.dw, a.board.dh);
+        float sx = a.board.ox + b.centerX(), sy = a.board.oy + b.centerY();
+        drag(a.board, sx, sy, sx - 120, sy);
+        idle();
+        assertTrue("moved inside its frame: " + a.chosen().panX, a.chosen().panX > 0.2f);
+        assertEquals("the frame stays put", 0.5f, a.chosen().x, 0.001f);
+        HomeLayoutTest.shot(a, "pad8-craft-crop");
+        a.undo();
+        assertEquals(0, a.chosen().panX, 0.001f);
+        HomeLayoutTestShim.find(root, "Frame").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Frame: Polaroid").performClick();
+        idle();
+        assertEquals(PhotoFrames.POLAROID, a.chosen().frame);
+        assertEquals("Our day", a.chosen().text);
+        HomeLayoutTest.shot(a, "pad8-craft-frames");
+        HomeLayoutTestShim.find(root, "Frame: None").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Shape").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Heart").performClick();
+        idle();
+        assertEquals(4, a.chosen().shape);
+        ctl.stop().destroy();
+    }
+
     static final class HomeLayoutTestShim {
         static View find(View v, String said) {
             CharSequence d = v.getContentDescription();

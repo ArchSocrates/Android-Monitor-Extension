@@ -583,10 +583,12 @@ public class DesignEditorActivity extends GlassActivity {
         }
         if (e.type == WidgetDesign.PHOTO) {
             tool("Replace", this::pickPhoto);
-            tool(e.shape == 1 ? "Rounded" : "Round", () -> {
-                e.shape = e.shape == 1 ? 0 : 1;
-                commit();
-            });
+            tool("Crop", () -> openPanel(cropPanel(e)));
+            TextView fr = chip(e.frame != 0 ? "Frame: " + PhotoFrames.FRAMES[e.frame] : "Frame", e.frame != 0);
+            fr.setContentDescription("Frame");
+            Ui.pressable(fr, 0.94f, () -> openPanel(framePanel(e)));
+            addTool(fr);
+            if (e.frame == PhotoFrames.NONE) tool("Shape", () -> openPanel(photoShapePanel(e)));
         }
         if (e.type == WidgetDesign.STICKER) tool("Swap", () -> startActivityForResult(new Intent(this, StickerPickerActivity.class), PICK_STICKER));
         tool("See-through", () -> openPanel(opacityPanel(e)));
@@ -3737,6 +3739,140 @@ public class DesignEditorActivity extends GlassActivity {
 
     private boolean photoForBackground;
 
+    /** The next photo picked goes into the chosen photo's strip or stack, not in place of it. */
+    boolean addingPhoto;
+
+    /** Crop: zoom into the photo and drag it inside its frame; or give the frame a shape. */
+    Page cropPanel(WidgetDesign.Element e) {
+        return new Page("Crop", list -> {
+            note(list, "Drag the photo to move it inside its frame. Pinch, or use the slider, to zoom. Drag the frame's handles to change its shape.");
+            heading(list, "Zoom: " + Math.round(e.zoom * 100) + "%");
+            slider(list, (e.zoom - 1) / 4f, "Crop zoom", new LineSeekBar.Listener() {
+                public void onScrub(float f) {
+                    e.zoom = 1 + f * 4;
+                    board.invalidate();
+                }
+                public void onSeek(float f) {
+                    onScrub(f);
+                    commit();
+                    refreshPanel();
+                }
+            });
+            heading(list, "Frame shape");
+            String[] names = PhotoFrames.ASPECTS;
+            Runnable[] picks = new Runnable[names.length];
+            for (int i = 0; i < names.length; i++) {
+                final int k = i;
+                picks[i] = () -> set(() -> {
+                    float ratio = PhotoFrames.ASPECT_RATIOS[k];
+                    if (ratio == 0) {
+                        Bitmap ph = WidgetDesign.photo(e.ref);
+                        ratio = ph == null ? 1 : ph.getHeight() / (float) Math.max(1, ph.getWidth());
+                    }
+                    float area = e.w * e.h;
+                    e.w = Math.min(0.95f, (float) Math.sqrt(area / ratio));
+                    e.h = e.w * ratio;
+                    if (e.h > design.aspect() * 0.95f) {
+                        e.h = design.aspect() * 0.95f;
+                        e.w = e.h / ratio;
+                    }
+                });
+            }
+            pairs(list, names, picks);
+            button(list, "Reset the crop", () -> set(() -> {
+                e.zoom = 1;
+                e.panX = e.panY = 0;
+            }));
+            TextView done = button(list, "Done", this::closePanel);
+            done.setTextColor(0xFF22170F);
+            done.setBackground(new Ui.Glass(Ui.dp(14), Ui.OCHRE));
+        });
+    }
+
+    /** Frames for a photo, each shown with the photo in it. */
+    Page framePanel(WidgetDesign.Element e) {
+        return new Page("Frame", list -> {
+            WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+            row.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(4));
+            for (int i = 0; i < PhotoFrames.FRAMES.length; i++) {
+                final int k = i;
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                View tile = new View(this) {
+                    @Override
+                    protected void onDraw(Canvas c) {
+                        WidgetDesign.Element f = e.copyForPreview();
+                        f.frame = k;
+                        if (k != e.frame && k != 0) {
+                            f.fill = PhotoFrames.COLOURS[k][0];
+                            f.color = PhotoFrames.COLOURS[k][1];
+                        }
+                        f.angle = 0;
+                        f.effect = 0;
+                        float side = getWidth() * 0.78f;
+                        float ratio = k == PhotoFrames.STRIP ? 2.6f : k == PhotoFrames.FILM ? 0.5f : k == PhotoFrames.POLAROID ? 1.2f : 1f;
+                        float bw = ratio > 1 ? side / ratio : side, bh = bw * ratio;
+                        RectF b = new RectF((getWidth() - bw) / 2, (getHeight() - bh) / 2, (getWidth() + bw) / 2, (getHeight() + bh) / 2);
+                        PhotoFrames.draw(c, f, b, getWidth() * 2, getWidth() * 0.02f, getWidth() * 0.01f);
+                    }
+                };
+                tile.setBackground(new Ui.Glass(Ui.dp(14), e.frame == k ? 0x66E3A857 : Ui.GLASS));
+                cell.addView(tile, new LinearLayout.LayoutParams(Ui.dp(92), Ui.dp(92)));
+                TextView n = text(12, Ui.WHITE, e.frame == k);
+                n.setText(PhotoFrames.FRAMES[i]);
+                cell.addView(n);
+                cell.setContentDescription("Frame: " + PhotoFrames.FRAMES[i]);
+                Ui.pressable(cell, 0.94f, () -> set(() -> {
+                    if (e.frame == k) return;
+                    e.frame = k;
+                    if (k != 0) {
+                        e.fill = PhotoFrames.COLOURS[k][0];
+                        e.color = PhotoFrames.COLOURS[k][1];
+                        if ((k == PhotoFrames.POLAROID || k == PhotoFrames.STRIP) && e.text.isEmpty()) e.text = "Our day";
+                    }
+                    // Strips are tall and film is wide: the frame takes that shape.
+                    float area = e.w * e.h;
+                    float ratio = k == PhotoFrames.STRIP ? 2.8f : k == PhotoFrames.FILM ? 0.42f : k == PhotoFrames.POLAROID ? 1.18f
+                            : k == PhotoFrames.CAMERA ? 0.8f : 0;
+                    if (ratio > 0) {
+                        e.w = Math.min(0.95f, (float) Math.sqrt(area / ratio));
+                        e.h = e.w * ratio;
+                        if (e.h > design.aspect() * 0.95f) {
+                            e.h = design.aspect() * 0.95f;
+                            e.w = e.h / ratio;
+                        }
+                    }
+                }));
+                row.addView(cell);
+            }
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            if (e.frame == PhotoFrames.NONE) return;
+            if (e.frame == PhotoFrames.POLAROID || e.frame == PhotoFrames.STRIP) {
+                heading(list, "Words under it");
+                EditText cap = field(list, e.text, "Our day", "Caption");
+                cap.addTextChangedListener(after(t -> {
+                    e.text = t;
+                    handler.removeCallbacks(commitSoon);
+                    handler.postDelayed(commitSoon, 500);
+                }));
+            }
+            button(list, "Frame colour", () -> pushPanel(colourPanel("Frame colour", e.fill, false, c -> e.fill = c)));
+            if (PhotoFrames.many(e.frame)) {
+                heading(list, "Photos: " + (1 + e.more.size()));
+                if (e.more.size() < 3) button(list, "＋ Add another photo", () -> {
+                    addingPhoto = true;
+                    pickPhoto();
+                });
+                if (!e.more.isEmpty()) button(list, "Take the last one out", () -> set(() -> e.more.remove(e.more.size() - 1)));
+            }
+        });
+    }
+
+    Page photoShapePanel(WidgetDesign.Element e) {
+        return new Page("Photo shape", list -> choose(list, PhotoFrames.MASKS, e.shape, k -> set(() -> e.shape = k)));
+    }
+
     void pickPhoto() {
         Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         try {
@@ -3773,8 +3909,22 @@ public class DesignEditorActivity extends GlassActivity {
             design.elements.add(e);
             board.selected = design.elements.size() - 1;
         }
+        if (addingPhoto && e.type == WidgetDesign.PHOTO) {
+            // One more for a strip, a roll of film or a stack.
+            addingPhoto = false;
+            e.more.add(to.getPath());
+            commit();
+            refreshPanel();
+            return;
+        }
         WidgetDesign.forgetPhoto(e.ref);
         e.ref = to.getPath();
+        e.zoom = 1;
+        e.panX = e.panY = 0;
+        if (e.frame != PhotoFrames.NONE) {
+            commit();
+            return;
+        }
         // The frame takes the photo's shape.
         float ratio = pic.getHeight() / (float) Math.max(1, pic.getWidth());
         e.h = Math.min(design.aspect() * 0.9f, e.w * ratio);
@@ -3787,6 +3937,7 @@ public class DesignEditorActivity extends GlassActivity {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null) {
             photoForBackground = false;
+            addingPhoto = false;
             return;
         }
         if (request == SAVE_FILE && data.getData() != null) {
@@ -4057,7 +4208,12 @@ public class DesignEditorActivity extends GlassActivity {
                     postInvalidateOnAnimation();
                 }
             } else {
-                for (WidgetDesign.Element e : design.elements) if (!e.hidden) WidgetDesign.drawElement(ctx, c, e, dw, dh);
+                boolean ghost = cropping();
+                for (WidgetDesign.Element e : design.elements) {
+                    if (e.hidden) continue;
+                    if (ghost && e == chosen()) cropGhost(c);
+                    WidgetDesign.drawElement(ctx, c, e, dw, dh);
+                }
             }
             if (pathRec != null && pathRec.size() > 1) {
                 Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -4333,6 +4489,7 @@ public class DesignEditorActivity extends GlassActivity {
                 }
                 return true;
             }
+            if (cropping() && crop(ev, x, y)) return true;
             WidgetDesign.Element e = chosen();
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
@@ -4598,6 +4755,95 @@ public class DesignEditorActivity extends GlassActivity {
             }
             e.x = clamp(e.x, -0.5f, 1.5f);
             e.y = clamp(e.y, -0.5f, 1.5f);
+        }
+
+        private float cropX, cropY, cropPanX, cropPanY, cropZoom, cropSpan;
+        private boolean cropMoved;
+
+        /** Cropping a photo: true while its Crop panel is open. */
+        boolean cropping() {
+            WidgetDesign.Element e = chosen();
+            return e != null && e.type == WidgetDesign.PHOTO && "Crop".equals(panelShowing());
+        }
+
+        /** One finger moves the photo inside its frame, two zoom it. Touches away from the photo do as usual. */
+        private boolean crop(MotionEvent ev, float x, float y) {
+            WidgetDesign.Element e = chosen();
+            RectF box = WidgetDesign.box(getContext(), e, dw, dh);
+            RectF win = PhotoFrames.window(e, box);
+            Bitmap ph = WidgetDesign.photo(e.ref);
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (handleAt(x, y) != 0 || !box.contains(x, y)) return false;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    cropX = x;
+                    cropY = y;
+                    cropPanX = e.panX;
+                    cropPanY = e.panY;
+                    cropZoom = e.zoom;
+                    cropSpan = 0;
+                    cropMoved = false;
+                    mode = 20;
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (mode != 20) return false;
+                    cropSpan = span(ev);
+                    cropZoom = e.zoom;
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    if (mode != 20) return false;
+                    if (ev.getPointerCount() >= 2 && cropSpan > 0) {
+                        e.zoom = clamp(cropZoom * span(ev) / cropSpan, 1, 5);
+                    } else if (ph != null) {
+                        RectF at = PhotoFrames.placed(ph, win, e.zoom, 0, 0);
+                        float ox2 = (at.width() - win.width()) / 2, oy2 = (at.height() - win.height()) / 2;
+                        if (ox2 > 0.5f) e.panX = clamp(cropPanX - (x - cropX) / ox2, -1, 1);
+                        if (oy2 > 0.5f) e.panY = clamp(cropPanY - (y - cropY) / oy2, -1, 1);
+                    }
+                    cropMoved = true;
+                    invalidate();
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (mode != 20) return false;
+                    mode = 0;
+                    if (cropMoved) {
+                        commit();
+                        refreshPanel();
+                    }
+                    return true;
+                default:
+                    return mode == 20;
+            }
+        }
+
+        /** While cropping, the rest of the photo shows faintly outside its frame. */
+        private void cropGhost(Canvas c) {
+            WidgetDesign.Element e = chosen();
+            Bitmap ph = WidgetDesign.photo(e.ref);
+            if (ph == null) return;
+            RectF box = WidgetDesign.box(getContext(), e, dw, dh);
+            RectF win = PhotoFrames.window(e, box);
+            RectF at = PhotoFrames.placed(ph, win, e.zoom, e.panX, e.panY);
+            c.save();
+            c.rotate(e.angle, box.centerX(), box.centerY());
+            Paint g = new Paint(Paint.FILTER_BITMAP_FLAG);
+            g.setAlpha(90);
+            c.drawBitmap(ph, null, at, g);
+            Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeWidth(Ui.dp(1));
+            line.setColor(0xCCFFFFFF);
+            line.setPathEffect(new DashPathEffect(new float[] {Ui.dp(5), Ui.dp(4)}, 0));
+            c.drawRect(at, line);
+            line.setPathEffect(null);
+            line.setColor(0x66FFFFFF);
+            for (int k = 1; k < 3; k++) {
+                c.drawLine(win.left + win.width() * k / 3, win.top, win.left + win.width() * k / 3, win.bottom, line);
+                c.drawLine(win.left, win.top + win.height() * k / 3, win.right, win.top + win.height() * k / 3, line);
+            }
+            c.restore();
         }
 
         private float span(MotionEvent e) { return (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)); }
