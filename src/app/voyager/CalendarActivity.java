@@ -47,7 +47,7 @@ import java.util.function.Consumer;
  * and up to three reminders, and .ics files in and out. Shows on a monitor too.
  */
 public class CalendarActivity extends GlassActivity {
-    static final String DAY = "day";
+    static final String DAY = "day", NEW_EVENT = "newEvent";
     static final int DAILY = 0, WEEKLY = 1, MONTHLY = 2, MONTH_DAY = 3, YEARLY = 4, LIST = 5;
     static final String[] VIEWS = {"Daily view", "Weekly view", "Monthly view", "Monthly and daily view", "Yearly view", "Simple event list"};
     private static final int IMPORT = 51, EXPORT = 52;
@@ -110,6 +110,8 @@ public class CalendarActivity extends GlassActivity {
         CalendarAlarm.schedule(this);
         // Opened from a file manager or from Files with an .ics file: its events are added.
         if (state == null && getIntent().getData() != null) importFrom(getIntent().getData());
+        // From Home or a widget: a new event on the chosen day.
+        if (state == null && getIntent().getBooleanExtra(NEW_EVENT, false)) newEvent(selected.atTime(defaultStart()));
     }
 
     private SharedPreferences prefs() { return getSharedPreferences("calendar", MODE_PRIVATE); }
@@ -134,6 +136,7 @@ public class CalendarActivity extends GlassActivity {
             selected = store.dateOf(day);
             refresh();
         }
+        if (i.getBooleanExtra(NEW_EVENT, false)) newEvent(selected.atTime(defaultStart()));
     }
 
     @Override

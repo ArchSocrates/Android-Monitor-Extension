@@ -1,6 +1,7 @@
 package app.voyager;
 
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.hardware.display.DisplayManager;
@@ -8,26 +9,28 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.text.TextUtils;
+import android.text.format.DateUtils;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.text.DateFormat;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Start screen, built for a phone in portrait first: a clean title, filters, a coloured card
- * for each tool, recent files, and a banner while a monitor is connected. The + button at the
- * bottom opens quick actions; the dots at the top open everything else.
+ * Start screen, kept calm: the name, a search bar for files, four pinned tools, what is next
+ * in the calendar, and recent files. Every other tool waits behind All tools; the + button
+ * makes something new; the dots open everything else. A banner shows while a monitor is connected.
  */
 public class HomeActivity extends GlassActivity {
     /** A tool's card: icon, name, one line about it, screen, filter, and its colours (top, bottom, name). */
@@ -47,12 +50,14 @@ public class HomeActivity extends GlassActivity {
         }
     }
 
-    private static final int ALL = 0, PHOTOS = 1, PDFS = 2, DOCUMENTS = 3, VIDEOS = 4, PLANS = 5;
-    private static final String[] FILTERS = {"All", "Photos", "PDFs", "Documents", "Videos", "Plans"};
+    private static final int PHOTOS = 1, PDFS = 2, DOCUMENTS = 3, VIDEOS = 4, PLANS = 5;
+    /** The tools pinned to Home until the person chooses others. */
+    static final String DEFAULT_PINS = "Files,Write,Calendar,Notes";
+    static final int MAX_PINS = 4;
 
     // Jupiter's colours: its gold and ochre belts, the red spot, the brown bands, the blue-grey poles.
     private static final Tool[] TOOLS = {
-            new Tool(GlyphIcon.FILES, "Files", "Every file, like Drive", FilesActivity.class, DOCUMENTS, 0xF0A88A4E, 0xF0574522, 0xFFFFEBC4),
+            new Tool(GlyphIcon.FILES, "Files", "Every file on the device", FilesActivity.class, DOCUMENTS, 0xF0A88A4E, 0xF0574522, 0xFFFFEBC4),
             new Tool(GlyphIcon.PHOTO, "Photos", "View and present", PhotoActivity.class, PHOTOS, 0xF0B98A36, 0xF0735218, 0xFFFFE4A6),
             new Tool(GlyphIcon.FILTER, "Edit photo", "Crop, adjust, add text", EditorActivity.class, PHOTOS, 0xF0B5573D, 0xF0662A1C, 0xFFFFCDB8),
             new Tool(GlyphIcon.BRUSH, "Draw", "Brushes and layers", DrawActivity.class, PHOTOS, 0xF0C2654E, 0xF05E2618, 0xFFFFD3C4),
@@ -66,17 +71,18 @@ public class HomeActivity extends GlassActivity {
 
     private static final int OPEN_FILE = 41;
 
+    private SharedPreferences prefs;
     private FrameLayout content;
-    private LinearLayout banner, recentRow, recentBox, chips;
-    private FrameLayout grid;
+    private ScrollView scroll;
+    private LinearLayout banner, recentList, recentBox;
     private TextView bannerDetail, bannerShowing, recentEmpty, recentClear;
     private GlassSwitch send;
     private DisplayManager.DisplayListener displays;
-    private int filter = ALL;
-    private int inner;
-    // The + menu and the dots menu, drawn over the screen while open.
+    private int inner, sidePad;
+    // The + menu, the dots menu and All tools, drawn over the screen while open.
     private View scrim, plus;
     private LinearLayout quick, dropdown;
+    private FrameLayout drawer;
     private boolean entered;
 
     private final Runnable tick = new Runnable() {
@@ -89,6 +95,7 @@ public class HomeActivity extends GlassActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        prefs = getSharedPreferences("home", MODE_PRIVATE);
         content = new FrameLayout(this);
         root.addView(content, match());
         build();
@@ -100,7 +107,9 @@ public class HomeActivity extends GlassActivity {
         super.onConfigurationChanged(c);
         // Turning the phone changes how many cards fit in a row.
         Ui.init(this);
+        boolean wasOpen = drawer != null;
         build();
+        if (wasOpen) openAllTools();
         updateBanner();
         updateRecents();
     }
@@ -110,86 +119,96 @@ public class HomeActivity extends GlassActivity {
     private void build() {
         content.removeAllViews();
         quick = dropdown = null;
+        drawer = null;
         int width = getResources().getDisplayMetrics().widthPixels;
         boolean phone = Ui.compact(this);
         int pad = Ui.dp(phone ? 20 : 36);
-        inner = width - 2 * pad;
+        // One comfortable column, centred on wide screens such as a tablet in landscape.
+        inner = Math.min(width - 2 * pad, Ui.dp(760));
+        pad = (width - inner) / 2;
+        sidePad = pad;
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setPadding(pad, Ui.dp(20), pad, Ui.dp(128));
 
-        // The mark, and the menu of everything else.
+        // The mark and the name on one line, and the menu of everything else.
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.voyager_silhouette);
         mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
         mark.setContentDescription("Voyager");
-        // The drawing keeps the app icon's margins; shown larger here, from its left edge.
-        mark.setPivotX(0);
-        mark.setScaleX(1.7f);
-        mark.setScaleY(1.7f);
-        top.addView(mark, new LinearLayout.LayoutParams(Ui.dp(56), Ui.dp(56)));
-        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        mark.setScaleX(1.5f);
+        mark.setScaleY(1.5f);
+        top.addView(mark, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
+        TextView title = new TextView(this);
+        title.setTypeface(heading());
+        title.setTextSize(phone ? 28 : 34);
+        title.setTextColor(Ui.WHITE);
+        title.setText("Voyager");
+        title.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1);
+        tp.leftMargin = Ui.dp(12);
+        top.addView(title, tp);
         GlyphIcon dots = new GlyphIcon(this, GlyphIcon.DOTS, true, 0.62f);
         dots.setContentDescription("More");
         Ui.pressable(dots, 0.9f, this::toggleDropdown);
         top.addView(dots, new LinearLayout.LayoutParams(Ui.dp(52), Ui.dp(52)));
         column.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView title = new TextView(this);
-        title.setTypeface(heading());
-        title.setTextSize(phone ? 38 : 48);
-        title.setTextColor(Ui.WHITE);
-        title.setText("Voyager");
-        title.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
-        tp.topMargin = Ui.dp(phone ? 22 : 30);
-        column.addView(title, tp);
-        TextView tagline = text(15, 0x99FFF1E0, false);
-        tagline.setGravity(Gravity.START);
-        tagline.setText("Photos, PDFs, documents and plans. Works offline.");
-        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-2, -2);
-        gp.topMargin = Ui.dp(8);
-        column.addView(tagline, gp);
+        TextView today = text(15, 0x99FFF1E0, false);
+        today.setGravity(Gravity.START);
+        today.setText(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())));
+        LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
+        dp.topMargin = Ui.dp(10);
+        column.addView(today, dp);
 
-        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
-        chipScroll.setHorizontalScrollBarEnabled(false);
-        chipScroll.setClipToPadding(false);
-        chipScroll.setClipChildren(false);
-        chips = new LinearLayout(this);
-        chips.setClipChildren(false);
-        chips.setPadding(0, Ui.dp(6), Ui.dp(8), Ui.dp(6));
-        for (int i = 0; i < FILTERS.length; i++) {
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, Ui.dp(44));
-            if (i > 0) cp.leftMargin = Ui.dp(10);
-            chips.addView(chip(i), cp);
-        }
-        chipScroll.addView(chips);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+        // Search your files, as in Drive: opens Files with the search bar ready.
+        LinearLayout searchBar = new LinearLayout(this);
+        searchBar.setGravity(Gravity.CENTER_VERTICAL);
+        searchBar.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        searchBar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+        searchBar.addView(new GlyphIcon(this, GlyphIcon.SEARCH, false, 0.5f), new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+        TextView hint = text(16, 0x99FFF1E0, false);
+        hint.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        hint.setText("Search your files");
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(0, -2, 1);
+        hp.leftMargin = Ui.dp(8);
+        searchBar.addView(hint, hp);
+        searchBar.setContentDescription("Search your files");
+        Ui.pressable(searchBar, 0.97f, () -> startActivity(new Intent(this, FilesActivity.class).putExtra(FilesActivity.SEARCH, "")));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(inner, Ui.dp(52));
         sp.topMargin = Ui.dp(20);
-        column.addView(chipScroll, sp);
+        column.addView(searchBar, sp);
 
         banner = buildBanner();
-        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(Math.min(inner, Ui.dp(720)), -2);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(inner, -2);
         bl.topMargin = Ui.dp(18);
         column.addView(banner, bl);
 
-        grid = new FrameLayout(this);
-        grid.setClipChildren(false);
-        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2);
-        gl.topMargin = Ui.dp(18);
-        column.addView(grid, gl);
-        fillGrid(!entered);
+        // Four pinned tools, and the way to all the others.
+        column.addView(sectionHead("Your tools", "All tools", this::openAllTools), headParams(26));
+        FrameLayout pins = new FrameLayout(this);
+        pins.setClipChildren(false);
+        fillGrid(pins, pinned(), !entered, phone ? 2 : 4, Ui.dp(phone ? 118 : 140));
         entered = true;
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(inner, -2);
+        column.addView(pins, pl);
+
+        // What is next in the calendar, when anything is.
+        View next = upNext();
+        if (next != null) {
+            column.addView(sectionHead("Up next", null, null), headParams(26));
+            column.addView(next, new LinearLayout.LayoutParams(inner, -2));
+        }
 
         recentBox = buildRecents();
-        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
-        rl.topMargin = Ui.dp(32);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(inner, -2);
+        rl.topMargin = Ui.dp(26);
         column.addView(recentBox, rl);
 
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipChildren(false);
@@ -205,71 +224,74 @@ public class HomeActivity extends GlassActivity {
         content.addView(scrim, match());
 
         content.addView(buildDock(), new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
-        updateChips();
     }
 
-    // ---------------------------------------------------------------- filters
-
-    private View chip(int index) {
-        TextView c = new TextView(this);
-        c.setText(FILTERS[index]);
-        c.setTextSize(15);
-        c.setGravity(Gravity.CENTER);
-        c.setPadding(Ui.dp(20), 0, Ui.dp(20), 0);
-        c.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        Ui.pressable(c, 0.9f, () -> {
-            if (filter == index) return;
-            filter = index;
-            updateChips();
-            fillGrid(true);
-            updateRecents();
-        });
-        return c;
+    private LinearLayout.LayoutParams headParams(int top) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(inner, -2);
+        p.topMargin = Ui.dp(top);
+        p.bottomMargin = Ui.dp(12);
+        return p;
     }
 
-    private void updateChips() {
-        for (int i = 0; i < chips.getChildCount(); i++) {
-            TextView c = (TextView) chips.getChildAt(i);
-            boolean on = i == filter;
-            c.setBackground(on ? new Ui.Glass(-1, 0xFFEBC071, 0xFFD08A45) : new Ui.Glass(-1, Ui.GLASS));
-            c.setTextColor(on ? 0xFF2A1A0E : Ui.WHITE);
-            c.setSelected(on);
+    /** A section's name, with a link at its end. */
+    private View sectionHead(String name, String link, Runnable action) {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(this);
+        t.setTypeface(heading());
+        t.setTextSize(20);
+        t.setTextColor(Ui.WHITE);
+        t.setText(name);
+        head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        if (link != null) {
+            TextView l = text(14, Ui.OCHRE, false);
+            l.setText(link + "  ›");
+            l.setPadding(Ui.dp(14), Ui.dp(8), Ui.dp(4), Ui.dp(8));
+            l.setContentDescription(link);
+            Ui.pressable(l, 0.9f, action);
+            head.addView(l);
         }
+        return head;
     }
 
-    private static boolean shows(int filter, int kind) { return filter == ALL || filter == kind; }
+    // ---------------------------------------------------------------- pinned tools
 
-    private static int kindOf(String tool) {
-        switch (tool) {
-            case Recents.PHOTOS: return PHOTOS;
-            case Recents.WRITE: return DOCUMENTS;
-            case Recents.VIDEOS: return VIDEOS;
-            default: return PDFS;
+    private List<Tool> pinned() {
+        ArrayList<Tool> out = new ArrayList<>();
+        for (String n : prefs.getString("pins", DEFAULT_PINS).split(",")) {
+            for (Tool t : TOOLS) if (t.name.equals(n) && out.size() < MAX_PINS) out.add(t);
         }
+        return out;
+    }
+
+    private void togglePin(Tool t) {
+        List<Tool> list = pinned();
+        if (list.contains(t)) {
+            list.remove(t);
+            show(t.name + " is no longer on Home");
+        } else {
+            if (list.size() >= MAX_PINS) list.remove(list.size() - 1);
+            list.add(0, t);
+            show(t.name + " is on Home now");
+        }
+        StringBuilder b = new StringBuilder();
+        for (Tool x : list) b.append(b.length() == 0 ? "" : ",").append(x.name);
+        prefs.edit().putString("pins", b.toString()).apply();
+        boolean wasOpen = drawer != null;
+        build();
+        if (wasOpen) openAllTools();
+        updateBanner();
+        updateRecents();
     }
 
     // ---------------------------------------------------------------- tool cards
 
-    /**
-     * Phone in portrait: two cards per row, and a last odd card across the whole row. Wider
-     * screens: as many cards per row as fit, in rows as even as possible.
-     */
-    private void fillGrid(boolean animate) {
+    /** Cards in rows of the given number; a short last row shares its width. */
+    private void fillGrid(FrameLayout grid, List<Tool> shown, boolean animate, int columns, int cardH) {
         grid.removeAllViews();
-        ArrayList<Tool> shown = new ArrayList<>();
-        for (Tool t : TOOLS) if (shows(filter, t.kind)) shown.add(t);
         int n = shown.size();
-        int gap = Ui.dp(Ui.compact(this) ? 14 : 20);
-        int least = Ui.dp(210);
-        int columns = Math.max(2, Math.min(n, (inner + gap) / (least + gap)));
-        if (n > 1 && columns < n) {
-            // Rows as even as possible: 7 cards on 4 columns become 4 + 3.
-            int rows = (n + columns - 1) / columns;
-            columns = Math.max(2, (n + rows - 1) / rows);
-        }
-        if (n == 1) columns = 2;
+        int gap = Ui.dp(Ui.compact(this) ? 12 : 18);
         int cardW = (inner - gap * (columns - 1)) / columns;
-        int cardH = Math.min(Math.round(cardW * (columns <= 2 ? 0.8f : 0.7f)), Ui.dp(190));
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
         rows.setClipChildren(false);
@@ -282,7 +304,6 @@ public class HomeActivity extends GlassActivity {
                 if (i > 0) lp.topMargin = gap;
                 rows.addView(line, lp);
             }
-            // The last row's cards share the whole row, so a card alone spans it.
             int lastRow = (n - 1) / columns * columns, inLast = n - lastRow;
             int w = i >= lastRow && inLast < columns ? (inner - gap * (inLast - 1)) / inLast : cardW;
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, cardH);
@@ -316,7 +337,8 @@ public class HomeActivity extends GlassActivity {
         words.setOrientation(LinearLayout.VERTICAL);
         TextView name = new TextView(this);
         name.setTypeface(Ui.face(this, "PlayfairDisplay-Bold"));
-        name.setTextSize(Ui.compact(this) ? 27 : 32);
+        // Smaller on the short pinned cards, so long names clear the icon.
+        name.setTextSize(height < Ui.dp(130) ? (Ui.compact(this) ? 23 : 26) : Ui.compact(this) ? 27 : 32);
         name.setTextColor(t.ink);
         name.setIncludeFontPadding(false);
         name.setSingleLine(true);
@@ -340,7 +362,124 @@ public class HomeActivity extends GlassActivity {
         // Read aloud by TalkBack.
         c.setContentDescription(t.name);
         Ui.pressable(c, 0.94f, () -> startActivity(new Intent(this, t.screen)));
+        // Held: pinned to Home, or taken off it.
+        c.setOnLongClickListener(v -> {
+            togglePin(t);
+            return true;
+        });
         return c;
+    }
+
+    // ---------------------------------------------------------------- All tools
+
+    /** Every tool, as coloured cards over the whole screen. Holding one pins it to Home. */
+    void openAllTools() {
+        if (drawer != null) return;
+        closeMenus();
+        drawer = new FrameLayout(this);
+        drawer.setBackground(new Ui.Backdrop());
+        drawer.setClickable(true);
+        boolean phone = Ui.compact(this);
+        int pad = sidePad;
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(pad, Ui.dp(20), pad, Ui.dp(40));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        GlyphIcon back = new GlyphIcon(this, GlyphIcon.BACK, true, 0.5f);
+        back.setContentDescription("Close all tools");
+        Ui.pressable(back, 0.9f, this::closeAllTools);
+        head.addView(back, new LinearLayout.LayoutParams(Ui.dp(52), Ui.dp(52)));
+        TextView t = new TextView(this);
+        t.setTypeface(heading());
+        t.setTextSize(phone ? 26 : 32);
+        t.setTextColor(Ui.WHITE);
+        t.setText("All tools");
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+        tp.leftMargin = Ui.dp(16);
+        head.addView(t, tp);
+        column.addView(head);
+        TextView tip = text(14, 0x99FFF1E0, false);
+        tip.setGravity(Gravity.START);
+        tip.setSingleLine(false);
+        tip.setText("Hold a tool to pin it to Home, or to take it off.");
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, -2);
+        ip.topMargin = Ui.dp(14);
+        ip.bottomMargin = Ui.dp(18);
+        column.addView(tip, ip);
+        FrameLayout grid = new FrameLayout(this);
+        grid.setClipChildren(false);
+        int columns = Math.max(2, Math.min(5, (inner + Ui.dp(14)) / Ui.dp(200)));
+        int cardW = inner / columns;
+        fillGrid(grid, java.util.Arrays.asList(TOOLS), true, columns, Math.min(Math.round(cardW * 0.8f), Ui.dp(170)));
+        column.addView(grid, new LinearLayout.LayoutParams(inner, -2));
+        ScrollView s = new ScrollView(this);
+        s.setVerticalScrollBarEnabled(false);
+        s.setClipChildren(false);
+        column.setClipChildren(false);
+        s.addView(column, new FrameLayout.LayoutParams(-1, -2));
+        drawer.addView(s, match());
+        content.addView(drawer, match());
+        drawer.setAlpha(0);
+        drawer.setTranslationY(Ui.dp(40));
+        drawer.animate().alpha(1).translationY(0).setDuration(380).setInterpolator(Ui.EASE)
+                .withEndAction(() -> { if (scroll != null) scroll.setVisibility(View.INVISIBLE); }).start();
+    }
+
+    private void closeAllTools() {
+        if (drawer == null) return;
+        final View d = drawer;
+        drawer = null;
+        scroll.setVisibility(View.VISIBLE);
+        d.animate().alpha(0).translationY(Ui.dp(40)).setDuration(240).setInterpolator(Ui.EASE)
+                .withEndAction(() -> content.removeView(d)).start();
+    }
+
+    boolean allToolsOpen() { return drawer != null; }
+
+    // ---------------------------------------------------------------- up next
+
+    /** The next event or task in the coming two weeks, as one card; null when there is none. */
+    private View upNext() {
+        CalendarStore.Occurrence first = null;
+        try {
+            CalendarStore store = CalendarStore.open(this);
+            long now = System.currentTimeMillis();
+            for (CalendarStore.Occurrence o : store.between(now, now + 14 * DateUtils.DAY_IN_MILLIS)) {
+                if (o.end > now) { first = o; break; }
+            }
+        } catch (RuntimeException e) {
+            Ui.warn("Calendar unreadable for Home", e);
+        }
+        if (first == null) return null;
+        LinearLayout card = new LinearLayout(this);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(new Ui.Glass(Ui.dp(24), 0x40FFE6CC, 0x1AFFE6CC));
+        card.setPadding(Ui.dp(18), Ui.dp(14), Ui.dp(18), Ui.dp(14));
+        card.addView(new GlyphIcon(this, GlyphIcon.CALENDAR, false, 0.6f), new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView name = text(16, Ui.WHITE, true);
+        name.setGravity(Gravity.START);
+        name.setText(first.event.title.isEmpty() ? "(No title)" : first.event.title);
+        words.addView(name, new LinearLayout.LayoutParams(-1, -2));
+        TextView when = text(13, 0xB3FFF1E0, false);
+        when.setGravity(Gravity.START);
+        int flags = DateUtils.FORMAT_SHOW_WEEKDAY | DateUtils.FORMAT_ABBREV_WEEKDAY | DateUtils.FORMAT_SHOW_DATE
+                | DateUtils.FORMAT_ABBREV_MONTH | (first.event.allDay ? 0 : DateUtils.FORMAT_SHOW_TIME);
+        String at = DateUtils.isToday(first.start) ? (first.event.allDay ? "Today" : "Today, "
+                + DateUtils.formatDateTime(this, first.start, DateUtils.FORMAT_SHOW_TIME)) : DateUtils.formatDateTime(this, first.start, flags);
+        when.setText(at + (first.event.place.isEmpty() ? "" : "  ·  " + first.event.place));
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-1, -2);
+        wp.topMargin = Ui.dp(3);
+        words.addView(when, wp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.leftMargin = Ui.dp(14);
+        card.addView(words, lp);
+        long day = first.start;
+        card.setContentDescription("Up next: " + name.getText());
+        Ui.pressable(card, 0.97f, () -> startActivity(new Intent(this, CalendarActivity.class).putExtra(CalendarActivity.DAY, day)));
+        return card;
     }
 
     // ---------------------------------------------------------------- the + button and its menu
@@ -363,13 +502,6 @@ public class HomeActivity extends GlassActivity {
         Ui.pressable(add, 0.9f, this::toggleQuick);
         dock.addView(add, new LinearLayout.LayoutParams(Ui.dp(60), Ui.dp(60)));
 
-        GlyphIcon open = new GlyphIcon(this, GlyphIcon.OPEN, true, 0.5f);
-        open.setContentDescription("Open a file");
-        Ui.pressable(open, 0.9f, this::openFile);
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(Ui.dp(52), Ui.dp(52));
-        op.leftMargin = Ui.dp(8);
-        dock.addView(open, op);
-
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         p.bottomMargin = Ui.dp(24);
         dock.setLayoutParams(p);
@@ -381,12 +513,13 @@ public class HomeActivity extends GlassActivity {
         return new Object[][] {
                 {0xFF4F86B8, GlyphIcon.WRITE, "New document", (Runnable) () ->
                         startActivity(new Intent(this, WriteActivity.class).putExtra(WriteActivity.NEW, true))},
-                {0xFF3F9A88, GlyphIcon.OPEN, "Open a file", (Runnable) this::openFile},
+                {0xFF6B7F4A, GlyphIcon.NOTE, "New note", (Runnable) () ->
+                        startActivity(new Intent(this, NotesActivity.class).putExtra(NotesActivity.NEW, true))},
+                {0xFFA8643A, GlyphIcon.CALENDAR, "New event", (Runnable) () ->
+                        startActivity(new Intent(this, CalendarActivity.class).putExtra(CalendarActivity.NEW_EVENT, true))},
+                {0xFFC2654E, GlyphIcon.BRUSH, "New drawing", (Runnable) () -> startActivity(new Intent(this, DrawActivity.class))},
                 {0xFFE0913C, GlyphIcon.ADD, "Photos to PDF", (Runnable) () -> startActivity(new Intent(this, PdfMakerActivity.class))},
-                {0xFFC9573D, GlyphIcon.PAGES, "Combine PDFs", (Runnable) () -> startActivity(new Intent(this, PdfToolsActivity.class))},
-                {0xFFB98A36, GlyphIcon.FILTER, "Edit a photo", (Runnable) () -> startActivity(new Intent(this, EditorActivity.class))},
-                {0xFF7A5BA8, GlyphIcon.PHOTO, "Show photos", (Runnable) () -> startActivity(new Intent(this, PhotoActivity.class))},
-                {0xFFB04C66, GlyphIcon.PLAY, "Play a video", (Runnable) () -> startActivity(new Intent(this, PlayerActivity.class))}};
+                {0xFF3F9A88, GlyphIcon.OPEN, "Open a file", (Runnable) this::openFile}};
     }
 
     private void toggleQuick() {
@@ -496,12 +629,9 @@ public class HomeActivity extends GlassActivity {
         dropdown.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
         dropdown.setBackground(new Ui.Glass(Ui.dp(26), 0xF2302018, 0xF21C120D));
         dropdown.setElevation(Ui.dp(12));
+        menuRow(GlyphIcon.GRID, "All tools", this::openAllTools);
         menuRow(GlyphIcon.MONITOR, "Cast to TV", this::castToTv);
         menuRow(GlyphIcon.MONITOR, "Diagnostics", () -> startActivity(new Intent(this, DisplayDiagnosticsActivity.class)));
-        if (!Recents.load(this).isEmpty()) menuRow(GlyphIcon.CLEAR, "Clear recent files", () -> {
-            for (Recents.Entry e : Recents.load(this)) Recents.remove(this, e);
-            updateRecents();
-        });
         menuRow(GlyphIcon.CHECK, "About Voyager", () -> show("Voyager " + version() + ". Works offline; nothing leaves your phone."));
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Ui.dp(260), -2, Gravity.TOP | Gravity.END);
         p.topMargin = Ui.dp(20 + 60);
@@ -582,7 +712,9 @@ public class HomeActivity extends GlassActivity {
 
     @Override
     protected void onBack() {
-        if (quick != null || dropdown != null) closeMenus();
+        if (!pages.isEmpty()) pop();
+        else if (quick != null || dropdown != null) closeMenus();
+        else if (drawer != null) closeAllTools();
         else super.onBack();
     }
 
@@ -699,7 +831,7 @@ public class HomeActivity extends GlassActivity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setTypeface(heading());
-        title.setTextSize(22);
+        title.setTextSize(20);
         title.setTextColor(Ui.WHITE);
         title.setText("Recent");
         head.addView(title);
@@ -721,42 +853,34 @@ public class HomeActivity extends GlassActivity {
         ep.topMargin = Ui.dp(10);
         box.addView(recentEmpty, ep);
 
-        HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setClipToPadding(false);
-        scroll.setClipChildren(false);
-        recentRow = new LinearLayout(this);
-        recentRow.setClipChildren(false);
-        recentRow.setPadding(0, Ui.dp(4), Ui.dp(24), Ui.dp(8));
-        scroll.addView(recentRow);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
-        sp.topMargin = Ui.dp(12);
-        box.addView(scroll, sp);
+        recentList = new LinearLayout(this);
+        recentList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(6);
+        box.addView(recentList, lp);
         return box;
     }
 
     private void updateRecents() {
-        if (recentRow == null) return;
+        if (recentList == null) return;
         List<Recents.Entry> all = Recents.load(this);
-        ArrayList<Recents.Entry> list = new ArrayList<>();
-        for (Recents.Entry e : all) if (shows(filter, kindOf(e.tool))) list.add(e);
-        recentRow.removeAllViews();
-        recentEmpty.setText(all.isEmpty() ? "Photos, PDFs, documents and videos you open will appear here."
-                : "Nothing recent of this kind.");
-        recentEmpty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+        recentList.removeAllViews();
+        recentEmpty.setText("Files you open will appear here.");
+        recentEmpty.setVisibility(all.isEmpty() ? View.VISIBLE : View.GONE);
         recentClear.setVisibility(all.isEmpty() ? View.GONE : View.VISIBLE);
-        for (int i = 0; i < list.size(); i++) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Ui.dp(220), -2);
-            if (i > 0) p.leftMargin = Ui.dp(14);
-            recentRow.addView(recentCard(list.get(i)), p);
+        for (int i = 0; i < Math.min(5, all.size()); i++) recentList.addView(recentRow(all.get(i)), new LinearLayout.LayoutParams(-1, Ui.dp(62)));
+        if (all.size() > 5) {
+            TextView more = text(14, Ui.OCHRE, false);
+            more.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            more.setText("More in Files  ›");
+            Ui.pressable(more, 0.95f, () -> startActivity(new Intent(this, FilesActivity.class)));
+            recentList.addView(more, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
         }
     }
 
-    private View recentCard(Recents.Entry e) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(new Ui.Glass(Ui.dp(26), 0x40FFE6CC, 0x1AFFE6CC));
-        card.setPadding(Ui.dp(18), Ui.dp(16), Ui.dp(18), Ui.dp(14));
+    private View recentRow(Recents.Entry e) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
         int icon;
         String kind;
         switch (e.tool) {
@@ -765,35 +889,29 @@ public class HomeActivity extends GlassActivity {
             case Recents.VIDEOS: icon = GlyphIcon.PLAY; kind = "Video"; break;
             default: icon = GlyphIcon.DOC; kind = "PDF"; break;
         }
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(new GlyphIcon(this, icon, false, 0.6f), new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
-        TextView sub = text(13, 0xB3FFF1E0, false);
-        sub.setText(kind);
-        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(-2, -2);
-        kp.leftMargin = Ui.dp(8);
-        head.addView(sub, kp);
-        card.addView(head);
-        TextView name = new TextView(this);
-        name.setTypeface(Ui.face(this, "Montserrat-Bold"));
-        name.setTextSize(16);
-        name.setTextColor(0xFFF3D9B0);
-        // Always two lines tall, so every card is the same height and long names are not cut.
-        name.setLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
+        FrameLayout badge = new FrameLayout(this);
+        badge.setBackground(new Ui.Glass(Ui.dp(12), 0x40FFE6CC, 0x1AFFE6CC));
+        badge.addView(new GlyphIcon(this, icon, false, 0.56f), match());
+        r.addView(badge, new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView name = text(15, Ui.WHITE, false);
+        name.setGravity(Gravity.START);
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         name.setText(e.name);
-        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
-        np.topMargin = Ui.dp(10);
-        card.addView(name, np);
-        TextView when = text(12, 0x80FFF1E0, false);
-        when.setGravity(Gravity.END);
-        when.setText(e.time > 0 ? DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(e.time)) : "");
-        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-1, -2);
-        wp.topMargin = Ui.dp(8);
-        card.addView(when, wp);
-        card.setContentDescription("Open " + e.name + ", " + kind);
-        Ui.pressable(card, 0.95f, () -> openRecent(e));
-        return card;
+        words.addView(name, new LinearLayout.LayoutParams(-1, -2));
+        TextView sub = text(12, 0x99FFF1E0, false);
+        sub.setGravity(Gravity.START);
+        sub.setText(kind + (e.time > 0 ? "  ·  " + Ui.ago(e.time) : ""));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+        sp.topMargin = Ui.dp(2);
+        words.addView(sub, sp);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, -2, 1);
+        wp.leftMargin = Ui.dp(14);
+        r.addView(words, wp);
+        r.setContentDescription("Open " + e.name + ", " + kind);
+        Ui.pressable(r, 0.97f, () -> openRecent(e));
+        return r;
     }
 
     /** Opens the entry in its tool, or drops it when the file was moved, deleted or is no longer shared. */
@@ -846,4 +964,14 @@ public class HomeActivity extends GlassActivity {
     void openDropdown() { if (dropdown == null) toggleDropdown(); }
 
     ViewGroup quickMenu() { return quick; }
+
+    List<String> pinnedNames() {
+        ArrayList<String> out = new ArrayList<>();
+        for (Tool t : pinned()) out.add(t.name);
+        return out;
+    }
+
+    void pinForTest(String name) {
+        for (Tool t : TOOLS) if (t.name.equals(name)) togglePin(t);
+    }
 }

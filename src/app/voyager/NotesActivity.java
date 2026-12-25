@@ -120,7 +120,20 @@ public class NotesActivity extends GlassActivity {
         buildEditor();
         finishLayout();
         fillList();
-        if (getIntent().getBooleanExtra("checklist", false)) openNote(store.create(true));
+        handleIntent(getIntent());
+    }
+
+    /** Extras from Home or a widget: a new note or checklist, or one note to open. */
+    static final String NEW = "new", NOTE = "note";
+
+    private void handleIntent(Intent i) {
+        if (i == null) return;
+        if (i.getBooleanExtra("checklist", false)) openNote(store.create(true));
+        else if (i.getBooleanExtra(NEW, false)) openNote(store.create(false));
+        else if (i.getLongExtra(NOTE, 0) != 0) {
+            NotesStore.Note n = store.find(i.getLongExtra(NOTE, 0));
+            if (n != null) openNote(n);
+        }
     }
 
     private int side() { return Ui.dp(Ui.compact(this) ? 14 : 28); }

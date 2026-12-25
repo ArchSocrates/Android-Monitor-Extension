@@ -109,6 +109,13 @@ final class Ui {
     }
 
     /** Logs a failure the app recovers from, so it shows in logcat under "Voyager". */
+    /** "Just now", "5 minutes ago", "Yesterday", "3 Dec": how long ago something changed. */
+    static String ago(long time) {
+        long now = System.currentTimeMillis();
+        if (Math.abs(now - time) < 60_000) return "Just now";
+        return android.text.format.DateUtils.getRelativeTimeSpanString(time, now, android.text.format.DateUtils.MINUTE_IN_MILLIS).toString();
+    }
+
     static void warn(String what, Throwable e) { android.util.Log.w("Voyager", what, e); }
 
     /**

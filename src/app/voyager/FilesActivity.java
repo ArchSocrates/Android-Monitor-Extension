@@ -527,7 +527,7 @@ public class FilesActivity extends GlassActivity {
         for (Recents.Entry e : list) {
             int kind = Recents.PHOTOS.equals(e.tool) ? IMAGE : Recents.VIDEOS.equals(e.tool) ? VIDEO
                     : Recents.WRITE.equals(e.tool) ? DOC : PDF;
-            View r = rowView(kind, null, e.name, e.time > 0 ? DateUtils.getRelativeTimeSpanString(e.time).toString() : "", false, null);
+            View r = rowView(kind, null, e.name, e.time > 0 ? Ui.ago(e.time) : "", false, null);
             Ui.pressable(r, 0.97f, () -> {
                 try {
                     startActivity(Recents.intent(this, e));
@@ -925,7 +925,7 @@ public class FilesActivity extends GlassActivity {
         } else {
             about = Formatter.formatShortFileSize(this, i.size);
         }
-        about = DateUtils.getRelativeTimeSpanString(i.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + "  ·  " + about;
+        about = Ui.ago(i.time) + "  ·  " + about;
         if (showFolder && i.file.getParentFile() != null) about = folderName(i.file.getParentFile()) + "  ·  " + about;
         View r = rowView(i.kind, i.file, i.name, about, isStarred(i.file), i);
         Ui.pressable(r, 0.98f, () -> openItem(i));

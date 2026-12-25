@@ -39,7 +39,7 @@ import java.util.ArrayList;
 public class HomeLayoutTest {
     private ActivityController<HomeActivity> controller;
     static final java.util.List<String> TOOL_NAMES = java.util.Arrays.asList(
-            "Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos", "Calendar", "Notes", "Draw");
+            "Files", "Photos", "Edit photo", "PDF", "PDF tools", "Make PDF", "Write", "Videos", "Calendar", "Notes", "Draw");
 
     @After
     public void tearDown() {
@@ -82,8 +82,21 @@ public class HomeLayoutTest {
         return v;
     }
 
-    /** Every tile lies fully inside the screen's width, and no two tiles overlap. */
-    private static void assertTilesFit(HomeActivity a) {
+    /**
+     * Home shows the four pinned tools; All tools shows every tool. In both, every tile lies fully
+     * inside the screen's width and no two tiles overlap.
+     */
+    private static void assertTilesFit(HomeActivity a) throws Exception {
+        assertEquals(4, countTiles(a));
+        a.openAllTools();
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
+        assertEquals("every tool has a tile", TOOL_NAMES.size(), countTiles(a));
+        a.onBackPressed();
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        assertTrue("Back closes All tools", !a.allToolsOpen());
+    }
+
+    private static int countTiles(HomeActivity a) {
         View decor = a.getWindow().getDecorView();
         int width = decor.getWidth();
         ArrayList<View> views = new ArrayList<>();
@@ -91,7 +104,7 @@ public class HomeLayoutTest {
         java.util.List<String> tools = TOOL_NAMES;
         ArrayList<Rect> tiles = new ArrayList<>();
         for (View tile : views) {
-            if (tile.getContentDescription() == null || !tools.contains(tile.getContentDescription().toString())) continue;
+            if (tile.getContentDescription() == null || !tools.contains(tile.getContentDescription().toString()) || !tile.isShown()) continue;
             int[] at = new int[2];
             tile.getLocationOnScreen(at);
             Rect r = new Rect(at[0], at[1], at[0] + tile.getWidth(), at[1] + tile.getHeight());
@@ -99,7 +112,7 @@ public class HomeLayoutTest {
             for (Rect other : tiles) assertTrue("tiles overlap: " + r + " " + other, !Rect.intersects(r, other));
             tiles.add(r);
         }
-        assertEquals("every tool has a tile", TOOL_NAMES.size(), tiles.size());
+        return tiles.size();
     }
 
     /** Saves the screen as shown, and the whole scrolling page (content below the fold too). */
@@ -159,17 +172,17 @@ public class HomeLayoutTest {
     public void phone360Portrait() throws Exception {
         addRecents();
         HomeActivity a = start();
-        assertTilesFit(a);
         assertTrue("no banner without a monitor", !bannerShown(a));
         screenshot(a, "phone-360x800");
+        assertTilesFit(a);
     }
 
     @Test
     @Config(qualifiers = "w320dp-h640dp-port-xhdpi")
     public void smallPhonePortrait() throws Exception {
         HomeActivity a = start();
-        assertTilesFit(a);
         screenshot(a, "phone-320x640-empty");
+        assertTilesFit(a);
     }
 
     @Test
@@ -178,9 +191,9 @@ public class HomeLayoutTest {
         addRecents();
         connectMonitor();
         HomeActivity a = start();
-        assertTilesFit(a);
         assertTrue("banner with a monitor", bannerShown(a));
         screenshot(a, "phone-412x915-monitor");
+        assertTilesFit(a);
     }
 
     @Test
@@ -188,8 +201,8 @@ public class HomeLayoutTest {
     public void phoneLandscape() throws Exception {
         addRecents();
         HomeActivity a = start();
-        assertTilesFit(a);
         screenshot(a, "phone-800x360-landscape");
+        assertTilesFit(a);
     }
 
     @Test
@@ -198,9 +211,9 @@ public class HomeLayoutTest {
         addRecents();
         connectMonitor();
         HomeActivity a = start();
-        assertTilesFit(a);
         assertTrue("banner with a monitor", bannerShown(a));
         screenshot(a, "tablet-1280x800-monitor");
+        assertTilesFit(a);
     }
 
     @Test
@@ -208,8 +221,8 @@ public class HomeLayoutTest {
     public void tabletPortrait() throws Exception {
         addRecents();
         HomeActivity a = start();
-        assertTilesFit(a);
         screenshot(a, "tablet-800x1280");
+        assertTilesFit(a);
     }
 
     @Test
@@ -231,8 +244,8 @@ public class HomeLayoutTest {
         shot(a, "home-quick-actions");
         android.view.ViewGroup menu = a.quickMenu();
         assertTrue("the + menu is open", menu != null);
-        java.util.List<String> want = java.util.Arrays.asList("New document", "Open a file", "Photos to PDF",
-                "Combine PDFs", "Edit a photo", "Show photos", "Play a video");
+        java.util.List<String> want = java.util.Arrays.asList("New document", "New note", "New event",
+                "New drawing", "Photos to PDF", "Open a file");
         assertEquals(want.size(), menu.getChildCount());
         int width = a.getWindow().getDecorView().getWidth();
         for (int i = 0; i < menu.getChildCount(); i++) {
@@ -291,22 +304,18 @@ public class HomeLayoutTest {
 
     @Test
     @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
-    public void filtersShowOneKind() throws Exception {
-        addRecents();
+    public void pinsChooseWhatHomeShows() throws Exception {
+        RuntimeEnvironment.getApplication().getSharedPreferences("home", 0).edit().clear().commit();
         HomeActivity a = start();
-        ArrayList<View> found = new ArrayList<>();
-        find(a.getWindow().getDecorView(), android.widget.TextView.class, found);
-        for (View v : found) if ("PDFs".contentEquals(((android.widget.TextView) v).getText())) tap(v);
-        shot(a, "home-filter-pdfs");
-        found.clear();
-        find(a.getWindow().getDecorView(), View.class, found);
-        java.util.Set<String> tiles = new java.util.HashSet<>();
-        for (View v : found) {
-            CharSequence d = v.getContentDescription();
-            if (d != null && TOOL_NAMES
-                    .contains(d.toString())) tiles.add(d.toString());
-        }
-        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("PDF", "PDF tools", "Make PDF")), tiles);
+        assertEquals(java.util.Arrays.asList("Files", "Write", "Calendar", "Notes"), a.pinnedNames());
+        a.pinForTest("Draw");
+        assertEquals(java.util.Arrays.asList("Draw", "Files", "Write", "Calendar"), a.pinnedNames());
+        a.pinForTest("Write");
+        assertEquals(java.util.Arrays.asList("Draw", "Files", "Calendar"), a.pinnedNames());
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
+        assertEquals(3, countTiles(a));
+        a.openAllTools();
+        shot(a, "home-all-tools");
     }
 
     static void tap(View v) {
