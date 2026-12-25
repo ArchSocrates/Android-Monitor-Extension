@@ -390,6 +390,17 @@ public class PlayerService extends Service {
         }
     }
 
+    /**
+     * Where the picture goes in a frame: Fit shows all of it with bars, Fill covers the frame and
+     * crops what overflows, Stretch fills the frame whatever the shape. The surface is sized to
+     * this box and VLC draws into all of it, so the box itself keeps the shape right.
+     */
+    static int[] box(int fw, int fh, int vw, int vh, int fit) {
+        if (fit == 2 || vw <= 0 || vh <= 0) return new int[] {fw, fh};
+        double s = fit == 1 ? Math.max((double) fw / vw, (double) fh / vh) : Math.min((double) fw / vw, (double) fh / vh);
+        return new int[] {Math.max(1, (int) Math.round(vw * s)), Math.max(1, (int) Math.round(vh * s))};
+    }
+
     private void fit() {
         readVideoSize();
         if (frame == null || player == null || frame.getWidth() == 0) return;
@@ -398,18 +409,22 @@ public class PlayerService extends Service {
         if (key.equals(lastFit)) return;
         lastFit = key;
         aspectSets++;
-        player.getVLCVout().setWindowSize(fw, fh);
-        if (screenFit == 1 && videoWidth > 0 && videoHeight > 0) {
-            // Fill: enlarge until both sides are covered; the overflow is cropped.
-            player.setAspectRatio(null);
-            player.setScale(Math.max((float) fw / videoWidth, (float) fh / videoHeight));
-        } else if (screenFit == 2) {
-            player.setAspectRatio(fw + ":" + fh);
-            player.setScale(0);
-        } else {
-            player.setAspectRatio(null);
-            player.setScale(0);
+        int[] b = box(fw, fh, videoWidth, videoHeight, screenFit);
+        // VLC keeps the picture's own shape inside the surface; no forced ratio or zoom, which
+        // would also change the size it reports back.
+        player.setAspectRatio(null);
+        player.setScale(0);
+        for (SurfaceView v : new SurfaceView[] {surface, subtitleSurface}) {
+            if (v == null) continue;
+            android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+            if (lp == null || (lp.width == b[0] && lp.height == b[1])) continue;
+            lp.width = b[0];
+            lp.height = b[1];
+            if (lp instanceof FrameLayout.LayoutParams) ((FrameLayout.LayoutParams) lp).gravity = Gravity.CENTER;
+            v.setLayoutParams(lp);
         }
+        player.getVLCVout().setWindowSize(b[0], b[1]);
+        if (screenFit == 2 && videoWidth > 0 && videoHeight > 0) player.setAspectRatio(b[0] + ":" + b[1]);
     }
 
     String windowSize() { return frame == null ? "-" : frame.getWidth() + " x " + frame.getHeight(); }
@@ -640,6 +655,8 @@ public class PlayerService extends Service {
                 int visibleHeight, int sarNum, int sarDen) {
             layoutCallbacks++;
             if (visibleWidth <= 0 || visibleHeight <= 0) return;
+            // With Stretch the ratio is forced, and VLC reports that shape, not the video's own.
+            if (screenFit == 2 && videoWidth > 0) return;
             videoWidth = sarNum > 0 && sarDen > 0
                     ? (int) ((long) visibleWidth * sarNum / sarDen) : visibleWidth;
             videoHeight = visibleHeight;

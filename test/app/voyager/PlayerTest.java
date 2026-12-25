@@ -36,6 +36,28 @@ public class PlayerTest {
     }
 
     @Test
+    public void picturesKeepTheirShape() {
+        // A 2.4:1 film on a 3:2 tablet: bars above and below, never a taller picture.
+        int[] fit = PlayerService.box(1920, 1282, 1920, 800, 0);
+        assertEquals(1920, fit[0]);
+        assertEquals(800, fit[1]);
+        // Fill covers the screen; the sides overflow and are cropped.
+        int[] fill = PlayerService.box(1920, 1282, 1920, 800, 1);
+        assertEquals(1282, fill[1]);
+        assertEquals(3077, fill[0]);
+        // Stretch takes the whole screen.
+        int[] stretch = PlayerService.box(1920, 1282, 1920, 800, 2);
+        assertEquals(1920, stretch[0]);
+        assertEquals(1282, stretch[1]);
+        // A portrait phone video on a landscape screen: bars at the sides.
+        int[] tall = PlayerService.box(2000, 1000, 1080, 1920, 0);
+        assertEquals(1000, tall[1]);
+        assertEquals(563, tall[0]);
+        // Unknown size: the whole frame until the video says.
+        assertEquals(2000, PlayerService.box(2000, 1000, 0, 0, 0)[0]);
+    }
+
+    @Test
     public void playsWithoutAMonitor() throws Exception {
         RuntimeEnvironment.setQualifiers("w400dp-h860dp-xhdpi");
         ActivityController<PlayerActivity> c = Robolectric.buildActivity(PlayerActivity.class).setup();

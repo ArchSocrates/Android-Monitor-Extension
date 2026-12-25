@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.TextView;
 
 import org.junit.After;
 import org.junit.Test;
@@ -217,6 +218,28 @@ public class HomeLayoutTest {
     }
 
     @Test
+    @Config(qualifiers = "w1504dp-h1000dp-land-xhdpi")
+    public void xiaomiPad8LandscapeUsesTheWholeScreen() throws Exception {
+        addRecents();
+        HomeActivity a = start();
+        screenshot(a, "pad8-landscape");
+        assertTilesFit(a);
+        // Something reaches near each side of the screen: the layout is not one narrow column.
+        int width = a.getResources().getDisplayMetrics().widthPixels;
+        int[] reach = {width, 0};
+        visit(a.getWindow().getDecorView(), v -> {
+            if (!(v instanceof TextView) || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) return;
+            int[] at = new int[2];
+            v.getLocationOnScreen(at);
+            reach[0] = Math.min(reach[0], at[0]);
+            reach[1] = Math.max(reach[1], at[0] + v.getWidth());
+        });
+        assertTrue("left edge used: " + reach[0], reach[0] < width * 0.06);
+        assertTrue("right edge used: " + reach[1], reach[1] > width * 0.94);
+        assertTrue("quick actions in view", textShown(a, "New document"));
+    }
+
+    @Test
     @Config(qualifiers = "w800dp-h1280dp-port-xhdpi")
     public void tabletPortrait() throws Exception {
         addRecents();
@@ -323,5 +346,21 @@ public class HomeLayoutTest {
         v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, 5, 5, 0));
         v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 50, android.view.MotionEvent.ACTION_UP, 5, 5, 0));
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+    }
+
+    private static void visit(View v, java.util.function.Consumer<View> f) {
+        f.accept(v);
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) visit(g.getChildAt(i), f);
+        }
+    }
+
+    private static boolean textShown(android.app.Activity a, String words) {
+        boolean[] found = {false};
+        visit(a.getWindow().getDecorView(), v -> {
+            if (v instanceof TextView && v.isShown() && words.contentEquals(((TextView) v).getText())) found[0] = true;
+        });
+        return found[0];
     }
 }

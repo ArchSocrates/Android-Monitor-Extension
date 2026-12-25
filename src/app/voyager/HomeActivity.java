@@ -78,7 +78,9 @@ public class HomeActivity extends GlassActivity {
     private TextView bannerDetail, bannerShowing, recentEmpty, recentClear;
     private GlassSwitch send;
     private DisplayManager.DisplayListener displays;
-    private int inner, sidePad;
+    private int inner, sidePad, fullW;
+    /** A wide screen, such as a tablet in landscape: Home uses two columns across all of it. */
+    private boolean wide;
     // The + menu, the dots menu and All tools, drawn over the screen while open.
     private View scrim, plus;
     private LinearLayout quick, dropdown;
@@ -123,10 +125,18 @@ public class HomeActivity extends GlassActivity {
         int width = getResources().getDisplayMetrics().widthPixels;
         boolean phone = Ui.compact(this);
         int pad = Ui.dp(phone ? 20 : 36);
-        // One comfortable column, centred on wide screens such as a tablet in landscape.
-        inner = Math.min(width - 2 * pad, Ui.dp(760));
-        pad = (width - inner) / 2;
+        wide = width >= Ui.dp(900);
+        if (wide) {
+            // Across the whole screen, in two columns below the search bar.
+            pad = Ui.dp(width >= Ui.dp(1300) ? 56 : 40);
+            inner = width - 2 * pad;
+        } else {
+            // One comfortable column, centred.
+            inner = Math.min(width - 2 * pad, Ui.dp(760));
+            pad = (width - inner) / 2;
+        }
         sidePad = pad;
+        fullW = inner;
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -182,6 +192,29 @@ public class HomeActivity extends GlassActivity {
         sp.topMargin = Ui.dp(20);
         column.addView(searchBar, sp);
 
+        // On a wide screen the rest goes in two columns: tools on the left, the day on the right.
+        LinearLayout outer = column, right = null;
+        int gutter = Ui.dp(36), rightW = 0;
+        if (wide) {
+            LinearLayout row = new LinearLayout(this);
+            row.setClipChildren(false);
+            int leftW = Math.round((fullW - gutter) * 0.58f);
+            rightW = fullW - gutter - leftW;
+            LinearLayout left = new LinearLayout(this);
+            left.setOrientation(LinearLayout.VERTICAL);
+            left.setClipChildren(false);
+            right = new LinearLayout(this);
+            right.setOrientation(LinearLayout.VERTICAL);
+            right.setClipChildren(false);
+            row.addView(left, new LinearLayout.LayoutParams(leftW, -2));
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(rightW, -2);
+            rp.leftMargin = gutter;
+            row.addView(right, rp);
+            column.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            column = left;
+            inner = leftW;
+        }
+
         banner = buildBanner();
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(inner, -2);
         bl.topMargin = Ui.dp(18);
@@ -191,10 +224,19 @@ public class HomeActivity extends GlassActivity {
         column.addView(sectionHead("Your tools", "All tools", this::openAllTools), headParams(26));
         FrameLayout pins = new FrameLayout(this);
         pins.setClipChildren(false);
-        fillGrid(pins, pinned(), !entered, phone ? 2 : 4, Ui.dp(phone ? 118 : 140));
+        int pinH = wide ? Math.min(Ui.dp(200), Math.round((inner - Ui.dp(14) * 3) / 4f * 0.82f)) : Ui.dp(phone ? 118 : 140);
+        fillGrid(pins, pinned(), !entered, phone ? 2 : 4, pinH);
         entered = true;
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(inner, -2);
         column.addView(pins, pl);
+
+        if (wide) {
+            // Quick actions stay in view on a wide screen, as well as under the + button.
+            column.addView(sectionHead("Make something", null, null), headParams(30));
+            column.addView(quickGrid(inner), new LinearLayout.LayoutParams(inner, -2));
+            column = right;
+            inner = rightW;
+        }
 
         // What is next in the calendar, when anything is.
         View next = upNext();
@@ -207,6 +249,8 @@ public class HomeActivity extends GlassActivity {
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(inner, -2);
         rl.topMargin = Ui.dp(26);
         column.addView(recentBox, rl);
+        column = outer;
+        inner = fullW;
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -409,7 +453,8 @@ public class HomeActivity extends GlassActivity {
         column.addView(tip, ip);
         FrameLayout grid = new FrameLayout(this);
         grid.setClipChildren(false);
-        int columns = Math.max(2, Math.min(5, (inner + Ui.dp(14)) / Ui.dp(200)));
+        inner = fullW;
+        int columns = Math.max(2, Math.min(6, (inner + Ui.dp(14)) / Ui.dp(200)));
         int cardW = inner / columns;
         fillGrid(grid, java.util.Arrays.asList(TOOLS), true, columns, Math.min(Math.round(cardW * 0.8f), Ui.dp(170)));
         column.addView(grid, new LinearLayout.LayoutParams(inner, -2));
@@ -553,6 +598,48 @@ public class HomeActivity extends GlassActivity {
         content.addView(quick, content.indexOfChild(scrim) + 1, p);
         showScrim(true);
         plus.animate().rotation(45).setDuration(420).setInterpolator(Ui.JELLY).start();
+    }
+
+    /** The quick actions as a grid of glass buttons, for wide screens. */
+    private View quickGrid(int width) {
+        Object[][] list = actions();
+        int columns = width >= Ui.dp(640) ? 3 : 2;
+        int gap = Ui.dp(12);
+        int w = (width - gap * (columns - 1)) / columns;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = null;
+        for (int i = 0; i < list.length; i++) {
+            if (i % columns == 0) {
+                row = new LinearLayout(this);
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, Ui.dp(60));
+                if (i > 0) rp.topMargin = gap;
+                box.addView(row, rp);
+            }
+            Object[] a = list[i];
+            LinearLayout b = new LinearLayout(this);
+            b.setGravity(Gravity.CENTER_VERTICAL);
+            b.setBackground(new Ui.Glass(Ui.dp(18), Ui.GLASS));
+            b.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
+            GlyphIcon g = new GlyphIcon(this, (int) a[1], false, 0.56f);
+            g.setColor((int) a[0]);
+            b.addView(g, new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+            TextView t = text(15, Ui.WHITE, false);
+            t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            t.setText((String) a[2]);
+            t.setSingleLine(true);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1);
+            tp.leftMargin = Ui.dp(10);
+            b.addView(t, tp);
+            b.setContentDescription((String) a[2]);
+            Runnable go = (Runnable) a[3];
+            Ui.pressable(b, 0.95f, go);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(w, -1);
+            if (i % columns > 0) bp.leftMargin = gap;
+            row.addView(b, bp);
+        }
+        return box;
     }
 
     private View actionPill(int color, int icon, String words, Runnable action) {
@@ -868,8 +955,9 @@ public class HomeActivity extends GlassActivity {
         recentEmpty.setText("Files you open will appear here.");
         recentEmpty.setVisibility(all.isEmpty() ? View.VISIBLE : View.GONE);
         recentClear.setVisibility(all.isEmpty() ? View.GONE : View.VISIBLE);
-        for (int i = 0; i < Math.min(5, all.size()); i++) recentList.addView(recentRow(all.get(i)), new LinearLayout.LayoutParams(-1, Ui.dp(62)));
-        if (all.size() > 5) {
+        int rows = wide ? 8 : 5;
+        for (int i = 0; i < Math.min(rows, all.size()); i++) recentList.addView(recentRow(all.get(i)), new LinearLayout.LayoutParams(-1, Ui.dp(62)));
+        if (all.size() > rows) {
             TextView more = text(14, Ui.OCHRE, false);
             more.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             more.setText("More in Files  ›");
