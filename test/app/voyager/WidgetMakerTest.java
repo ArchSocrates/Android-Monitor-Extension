@@ -755,6 +755,283 @@ public class WidgetMakerTest {
         ctl.pause().stop().destroy();
     }
 
+    @Test
+    public void drawingsTablesAndCharts() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        // Two strokes fitted into one drawing, then out again where they were.
+        WidgetDesign.Element d = new WidgetDesign.Element(WidgetDesign.DRAWING);
+        java.util.List<float[]> strokes = new java.util.ArrayList<>();
+        java.util.List<WidgetDesign.Ink> looks = new java.util.ArrayList<>();
+        strokes.add(new float[] {0.1f, 0.2f, 0.3f, 0.4f});
+        strokes.add(new float[] {0.5f, 0.2f, 0.6f, 0.3f});
+        for (int i = 0; i < 2; i++) {
+            WidgetDesign.Ink k = new WidgetDesign.Ink();
+            k.width = 0.02f;
+            k.color = 0xFF0000FF;
+            looks.add(k);
+        }
+        WidgetDesign.fitInk(d, strokes, looks, 1.5f);
+        assertEquals(0.52f, d.w, 0.001f);
+        assertEquals(0.35f, d.x, 0.001f);
+        assertEquals(0.3f / 1.5f, d.y, 0.001f);
+        java.util.List<float[]> back = new java.util.ArrayList<>();
+        java.util.List<WidgetDesign.Ink> lk = new java.util.ArrayList<>();
+        WidgetDesign.Element kept = WidgetDesign.Element.fromJson(d.toJsonForTest());
+        WidgetDesign.inkOut(kept, 1.5f, back, lk);
+        assertEquals(2, back.size());
+        assertEquals(0.6f, back.get(1)[2], 0.001f);
+        assertEquals(0.02f, lk.get(0).width, 0.001f);
+        Bitmap b = Bitmap.createBitmap(300, 450, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawElement(c, new Canvas(b), kept, 300, 450);
+        assertEquals(0xFF0000FF, b.getPixel(Math.round(0.2f * 300), Math.round(0.3f * 300)));
+
+        // Tables: cells by tabs and new lines, kept the same way.
+        String[][] cells = WidgetDesign.cells("a\tb\nc");
+        assertEquals(2, cells.length);
+        assertEquals("", cells[1][1]);
+        cells[1][1] = "d\te";
+        assertEquals("a\tb\nc\td e", WidgetDesign.joinCells(cells));
+        // Charts: names and numbers, with commas, colons or tabs; other lines left out.
+        java.util.List<Object[]> data = WidgetDesign.chartData("Rent, 650\nFood: 300\nnot a number\nFun\t50%");
+        assertEquals(3, data.size());
+        assertEquals("Food", data.get(1)[0]);
+        assertEquals(50f, (Float) data.get(2)[1], 0.001f);
+
+        // Every chart kind, a table and a sticky note draw something; a sheet to look at.
+        int cell = 300;
+        Bitmap sheet = Bitmap.createBitmap(cell * 4, cell * 2, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(sheet);
+        cv.drawColor(0xFFF6F1EA);
+        for (int i = 0; i < WidgetDesign.CHARTS.length + 2; i++) {
+            WidgetDesign.Element e;
+            if (i < WidgetDesign.CHARTS.length) {
+                e = new WidgetDesign.Element(WidgetDesign.CHART);
+                e.format = i;
+                e.text = "Mon, 3\nTue, 5\nWed, 2\nThu, 6";
+                e.fill = 0xFF4F8A8B;
+                e.size = 0.05f;
+            } else if (i == WidgetDesign.CHARTS.length) {
+                e = new WidgetDesign.Element(WidgetDesign.TABLE);
+                e.text = "Day\tJob\nMon\tShop\nTue\tGym";
+                e.bold = true;
+                e.size = 0.05f;
+                e.stroke = 0x8822170F;
+            } else {
+                e = new WidgetDesign.Element(WidgetDesign.STICKY);
+                e.text = "Call Sam";
+                e.color = 0xFFFFE58A;
+                e.stroke = 0xFF3A2A12;
+                e.size = 0.08f;
+                e.font = 6;
+            }
+            if (e.type != WidgetDesign.STICKY) e.color = 0xFF22170F;
+            e.w = 0.84f;
+            e.h = 0.7f;
+            e.x = 0.5f;
+            e.y = 0.5f;
+            Bitmap one = Bitmap.createBitmap(cell, cell, Bitmap.Config.ARGB_8888);
+            WidgetDesign.drawElement(c, new Canvas(one), e, cell, cell);
+            int painted = 0;
+            for (int y = 0; y < cell; y += 3) for (int x = 0; x < cell; x += 3) if ((one.getPixel(x, y) >>> 24) > 0) painted++;
+            assertTrue(WidgetDesign.KINDS[e.type] + " " + i + " drew", painted > 150);
+            cv.drawBitmap(one, (i % 4) * cell, (i / 4) * cell, null);
+        }
+        save(sheet, "craft-charts");
+        // A donut is empty in the middle.
+        WidgetDesign.Element donut = new WidgetDesign.Element(WidgetDesign.CHART);
+        donut.format = 4;
+        donut.labels = false;
+        donut.text = "a, 1\nb, 1";
+        donut.w = 1;
+        donut.h = 1;
+        Bitmap db = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawElement(c, new Canvas(db), donut, 200, 200);
+        assertEquals(0, db.getPixel(100, 100) >>> 24);
+    }
+
+    @Test
+    @Config(qualifiers = "w1504dp-h1000dp-land-xhdpi")
+    public void craftToolsOnATablet() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign start = WidgetDesign.page(1123, 794, 2);
+        start.name = "Plans";
+        start.style.color = 0xFFF6F1EA;
+        start.save(c);
+        ActivityController<DesignEditorActivity> ctl = Robolectric.buildActivity(DesignEditorActivity.class,
+                new Intent(c, DesignEditorActivity.class).putExtra(DesignEditorActivity.DESIGN, start.id)).setup();
+        DesignEditorActivity a = ctl.get();
+        idle();
+        View root = a.getWindow().getDecorView();
+        HomeLayoutTestShim.find(root, "Tools").performClick();
+        idle();
+        assertEquals("Tools", a.panelShowing());
+        HomeLayoutTestShim.find(root, "Draw: pen, marker and highlighter").performClick();
+        idle();
+        assertTrue(a.drawing());
+        DesignEditorActivity.DesignCanvas board = a.board;
+        board.place();
+        float x0 = board.ox + board.dw * 0.62f, y0 = board.oy + board.dh * 0.2f;
+        // A wavy line, then a second stroke: both in the one drawing.
+        touch(board, MotionEvent.ACTION_DOWN, x0, y0);
+        for (int i = 1; i <= 20; i++) touch(board, MotionEvent.ACTION_MOVE, x0 + i * board.dw * 0.01f, y0 + (float) Math.sin(i / 3.0) * board.dh * 0.04f);
+        touch(board, MotionEvent.ACTION_UP, x0 + board.dw * 0.2f, y0);
+        assertEquals(1, a.design.elements.size());
+        assertEquals(WidgetDesign.DRAWING, a.design.elements.get(0).type);
+        touch(board, MotionEvent.ACTION_DOWN, x0, y0 + board.dh * 0.12f);
+        touch(board, MotionEvent.ACTION_MOVE, x0 + board.dw * 0.1f, y0 + board.dh * 0.14f);
+        touch(board, MotionEvent.ACTION_UP, x0 + board.dw * 0.2f, y0 + board.dh * 0.12f);
+        assertEquals(1, a.design.elements.size());
+        assertEquals(2, a.design.elements.get(0).ink.size());
+        // The highlighter, then the eraser takes the second stroke away.
+        HomeLayoutTestShim.find(root, "Highlighter").performClick();
+        idle();
+        assertEquals(2, a.brush);
+        HomeLayoutTestShim.find(root, "Eraser").performClick();
+        idle();
+        touch(board, MotionEvent.ACTION_DOWN, x0 + board.dw * 0.1f, y0 + board.dh * 0.14f);
+        touch(board, MotionEvent.ACTION_UP, x0 + board.dw * 0.1f, y0 + board.dh * 0.14f);
+        assertEquals(1, a.design.elements.get(0).ink.size());
+        a.undo();
+        assertEquals(2, a.design.elements.get(0).ink.size());
+        HomeLayoutTestShim.find(root, "Pen").performClick();
+        idle();
+        // Closing the panel: touches choose again.
+        a.closePanel();
+        assertFalse(a.drawing());
+        WidgetDesign.Element dr = a.design.elements.get(0);
+        RectF box = WidgetDesign.box(a, dr, board.dw, board.dh);
+        touch(board, MotionEvent.ACTION_DOWN, board.ox + box.centerX(), board.oy + box.centerY());
+        touch(board, MotionEvent.ACTION_UP, board.ox + box.centerX(), board.oy + box.centerY());
+        assertEquals(0, board.selected);
+        assertNotNull(HomeLayoutTestShim.find(root, "Ink colour"));
+        assertNotNull(HomeLayoutTestShim.find(root, "Draw more"));
+
+        // A table: typing in a cell shows on the page; a row more.
+        a.select(-1);
+        a.add(WidgetDesign.TABLE);
+        idle();
+        assertEquals("Table", a.panelShowing());
+        WidgetDesign.Element t = a.chosen();
+        t.x = 0.3f;
+        t.y = 0.42f;
+        t.w = 0.5f;
+        t.h = 0.3f;
+        android.widget.EditText cell = (android.widget.EditText) HomeLayoutTestShim.find(root, "Cell 2, 1");
+        cell.setText("Paint the shed");
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(700));
+        assertTrue(t.text.contains("Paint the shed"));
+        HomeLayoutTestShim.find(root, "＋ Row").performClick();
+        idle();
+        assertEquals(5, WidgetDesign.cells(a.chosen().text).length);
+        HomeLayoutTest.shot(a, "pad8-craft-table");
+        // A chart and a sticky note.
+        a.select(-1);
+        a.add(WidgetDesign.CHART);
+        idle();
+        WidgetDesign.Element ch = a.chosen();
+        ch.x = 0.75f;
+        ch.y = 0.66f;
+        ch.w = 0.4f;
+        ch.h = 0.25f;
+        HomeLayoutTestShim.find(root, "Pie").performClick();
+        idle();
+        assertEquals(3, a.chosen().format);
+        a.closePanel();
+        a.select(-1);
+        a.add(WidgetDesign.STICKY);
+        a.closeSheet();
+        idle();
+        WidgetDesign.Element st = a.chosen();
+        st.x = 0.86f;
+        st.y = 0.25f;
+        st.text = "Buy paint!";
+        a.commit();
+        assertNotNull(HomeLayoutTestShim.find(root, "Note colour"));
+        assertNotNull(HomeLayoutTestShim.find(root, "Text colour"));
+        HomeLayoutTestShim.find(root, "Tools").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Signature").performClick();
+        idle();
+        assertEquals("Signature", a.panelShowing());
+        HomeLayoutTest.shot(a, "pad8-craft-tools");
+
+        // Templates: one added as a new page.
+        HomeLayoutTestShim.find(root, "Templates").performClick();
+        idle();
+        HomeLayoutTest.shot(a, "pad8-craft-templates");
+        HomeLayoutTestShim.find(root, "Template: Weekly planner").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Add as a new page").performClick();
+        idle();
+        assertEquals(2, a.design.pages.size());
+        assertEquals(1, a.design.current);
+        boolean table = false;
+        for (WidgetDesign.Element e : a.design.elements) table |= e.type == WidgetDesign.TABLE;
+        assertTrue(table);
+        a.undo();
+        assertEquals(1, a.design.pages.size());
+        ctl.pause().stop().destroy();
+        // All of it was kept.
+        WidgetDesign keptDesign = WidgetDesign.load(c, start.id);
+        assertEquals(4, keptDesign.elements.size());
+    }
+
+    @Test
+    public void craftFoldersAndTemplates() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign one = WidgetDesign.pageTemplate(c, 0);
+        one.save(c);
+        WidgetDesign two = WidgetDesign.pageTemplate(c, 3);
+        two.save(c);
+        assertTrue(WidgetDesign.addFolder(c, "School"));
+        assertFalse(WidgetDesign.addFolder(c, "School"));
+        assertFalse(WidgetDesign.addFolder(c, "  "));
+        one.folder = "School";
+        one.saveQuietly(c);
+        assertEquals("School", WidgetDesign.load(c, one.id).folder);
+        WidgetDesign.renameFolder(c, "School", "Class 4");
+        assertEquals("Class 4", WidgetDesign.load(c, one.id).folder);
+        assertEquals(java.util.Collections.singletonList("Class 4"), WidgetDesign.folders(c));
+        for (int i = 0; i < WidgetDesign.PAGE_TEMPLATES.length; i++) {
+            WidgetDesign t = WidgetDesign.pageTemplate(c, i);
+            assertFalse(t.widget);
+            assertTrue(t.elements.size() >= 2);
+            assertNotNull(WidgetDesign.fromJson(t.toJson()));
+        }
+        ActivityController<WidgetMakerActivity> g = Robolectric.buildActivity(WidgetMakerActivity.class).setup();
+        WidgetMakerActivity a = g.get();
+        idle();
+        View root = a.getWindow().getDecorView();
+        assertNotNull(HomeLayoutTestShim.find(root, "Template: Birthday card"));
+        HomeLayoutTestShim.find(root, "Folder Class 4").performClick();
+        idle();
+        assertEquals("Class 4", a.folderShown);
+        // Only the folder's designs: the poster is in it, the quote is not.
+        assertEquals(1, described(root, "Event poster"));
+        assertEquals(0, described(root, "Quote post"));
+        HomeLayoutTest.shot(a, "craft-home-folders");
+        HomeLayoutTestShim.find(root, "Delete folder").performClick();
+        idle();
+        assertNull(a.folderShown);
+        assertEquals("", WidgetDesign.load(c, one.id).folder);
+        g.pause().stop().destroy();
+    }
+
+    /** How many shown views are described as this: design cards are, by their name. */
+    private static int described(View v, String said) {
+        int n = 0;
+        CharSequence d = v.getContentDescription();
+        if (d != null && said.contentEquals(d) && v.isShown()) n++;
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) n += described(g.getChildAt(i), said);
+        }
+        return n;
+    }
+
     /** Finds views by what they say, for taps. */
     static final class HomeLayoutTestShim {
         static View find(View v, String said) {

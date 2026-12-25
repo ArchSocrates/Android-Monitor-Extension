@@ -202,10 +202,12 @@ public class DesignEditorActivity extends GlassActivity {
         items.setOrientation(wide ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         items.setGravity(Gravity.CENTER);
         items.setPadding(Ui.dp(4), Ui.dp(6), Ui.dp(4), Ui.dp(6));
+        railItem(items, GlyphIcon.GRID, "Templates", () -> openPanel(templatesPanel()));
         railItem(items, GlyphIcon.SHAPES, "Elements", () -> openPanel(elementsPanel()));
         railItem(items, GlyphIcon.TEXT, "Text", () -> openPanel(textPanel()));
         railItem(items, GlyphIcon.PHOTO, "Photos", () -> openPanel(photosPanel()));
         railItem(items, GlyphIcon.STAR, "Stickers", () -> startActivityForResult(new Intent(this, StickerPickerActivity.class), PICK_STICKER));
+        railItem(items, GlyphIcon.BRUSH, "Tools", () -> openPanel(toolsPanel()));
         railItem(items, GlyphIcon.CLOCK, "Live", () -> openPanel(livePanel()));
         railItem(items, GlyphIcon.FILL, "Background", () -> openPanel(backgroundPanel()));
         railItem(items, GlyphIcon.LAYERS, "Layers", () -> {
@@ -484,8 +486,48 @@ public class DesignEditorActivity extends GlassActivity {
             });
             return;
         }
-        if (e.type == WidgetDesign.TEXT) tool("Edit", () -> openSheet(textPage(e)));
-        if (e.type != WidgetDesign.STICKER && e.type != WidgetDesign.PHOTO) colourDot(e);
+        if (e.type == WidgetDesign.TEXT || e.type == WidgetDesign.STICKY) tool("Edit", () -> openSheet(textPage(e)));
+        if (e.type == WidgetDesign.TABLE) tool("Edit table", () -> openPanel(tablePanel(e)));
+        if (e.type == WidgetDesign.CHART) tool("Edit chart", () -> openPanel(chartPanel(e)));
+        if (e.type == WidgetDesign.DRAWING) {
+            inkDot(e);
+            tool("Draw more", () -> {
+                openPanel(drawPanel(false));
+                drawOn = design.elements.indexOf(e);
+            });
+        } else if (e.type != WidgetDesign.STICKER && e.type != WidgetDesign.PHOTO) colourDot(e);
+        if (e.type == WidgetDesign.STICKY) {
+            View dot = new View(this);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(e.stroke);
+            d.setStroke(Ui.dp(2), 0x80FFFFFF);
+            dot.setBackground(d);
+            dot.setContentDescription("Text colour");
+            Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel("Text colour", e.stroke, false, c -> e.stroke = c)));
+            context.addView(dot, gap(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32))));
+        }
+        if (e.boxed()) {
+            TextView font = chip(WidgetDesign.FONTS[e.font], false);
+            font.setTypeface(Typeface.create(WidgetDesign.FAMILIES[e.font], Typeface.NORMAL));
+            font.setContentDescription("Font");
+            Ui.pressable(font, 0.94f, () -> openPanel(fontPanel(e)));
+            addTool(font);
+            tool("−", () -> nudgeSize(e, -1));
+            TextView size = chip(String.valueOf(fontSize(e)), false);
+            size.setContentDescription("Font size");
+            Ui.pressable(size, 0.94f, () -> openPanel(sizeListPanel(e)));
+            addTool(size);
+            tool("+", () -> nudgeSize(e, 1));
+            if (e.type != WidgetDesign.CHART) {
+                int[] aligns = {GlyphIcon.ALIGN_LEFT, GlyphIcon.ALIGN_CENTER, GlyphIcon.ALIGN_RIGHT};
+                GlyphIcon al = icon(aligns[e.align], "Align", () -> {
+                    e.align = (e.align + 1) % 3;
+                    commit();
+                });
+                context.addView(al, gap(new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40))));
+            }
+        }
         if (e.isText()) {
             TextView font = chip(WidgetDesign.FONTS[e.font], false);
             font.setTypeface(Typeface.create(WidgetDesign.FAMILIES[e.font], Typeface.NORMAL));
@@ -609,9 +651,27 @@ public class DesignEditorActivity extends GlassActivity {
             d.setColor(0x00000000);
             d.setStroke(Ui.dp(2), 0x80FFFFFF, Ui.dp(3), Ui.dp(3));
         }
-        dot.setContentDescription(e.type == WidgetDesign.SHAPE && e.shape != WidgetDesign.LINE ? "Fill colour" : "Colour");
-        Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel(e.type == WidgetDesign.SHAPE && e.shape != WidgetDesign.LINE ? "Fill colour" : "Colour",
+        String what = e.type == WidgetDesign.SHAPE && e.shape != WidgetDesign.LINE ? "Fill colour" : e.type == WidgetDesign.STICKY ? "Note colour"
+                : e.boxed() ? "Text colour" : "Colour";
+        dot.setContentDescription(what);
+        Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel(what,
                 e.color, e.type == WidgetDesign.SHAPE && e.shape != WidgetDesign.LINE, c -> e.color = c)));
+        context.addView(dot, gap(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32))));
+    }
+
+    /** A drawing's colour: tapping a new one paints every stroke in it. */
+    private void inkDot(WidgetDesign.Element e) {
+        int now = e.ink.isEmpty() ? 0xFF22170F : e.ink.get(0).color;
+        View dot = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(now);
+        d.setStroke(Ui.dp(2), 0x80FFFFFF);
+        dot.setBackground(d);
+        dot.setContentDescription("Ink colour");
+        Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel("Ink colour", now, false, c -> {
+            for (WidgetDesign.Ink k : e.ink) k.color = c;
+        })));
         context.addView(dot, gap(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32))));
     }
 
@@ -688,6 +748,33 @@ public class DesignEditorActivity extends GlassActivity {
                 e.h = Math.min(0.25f, design.aspect() * 0.5f);
                 e.color = Theme.accent;
                 break;
+            case WidgetDesign.STICKY:
+                e.w = Math.min(0.34f, design.aspect() * 0.34f);
+                e.h = e.w;
+                e.color = 0xFFFFE58A;
+                e.stroke = 0xFF3A2A12;
+                e.font = 6;
+                e.size = e.w * 0.13f;
+                e.text = "Write a note";
+                e.angle = -2;
+                break;
+            case WidgetDesign.TABLE:
+                e.text = "Item\tWhen\tWho\n\t\t\n\t\t\n\t\t";
+                e.w = 0.7f;
+                e.h = Math.min(0.36f, design.aspect() * 0.5f);
+                e.size = design.widget ? 0.045f : 0.024f;
+                e.bold = true;
+                e.fill = Theme.accent;
+                e.stroke = (ink() & 0xFFFFFF) | 0x66000000;
+                e.strokeW = 0.004f;
+                break;
+            case WidgetDesign.CHART:
+                e.text = "Mon, 3\nTue, 5\nWed, 2\nThu, 6\nFri, 4";
+                e.w = 0.6f;
+                e.h = Math.min(0.4f, design.aspect() * 0.5f);
+                e.size = design.widget ? 0.045f : 0.022f;
+                e.fill = Theme.accent;
+                break;
             default:
                 e.size = design.widget ? 0.05f : 0.03f;
                 e.w = 0.8f;
@@ -700,7 +787,9 @@ public class DesignEditorActivity extends GlassActivity {
         board.selected = design.elements.size() - 1;
         commit();
         if (kind == WidgetDesign.PHOTO) pickPhoto();
-        else if (kind == WidgetDesign.TEXT) openSheet(textPage(e));
+        else if (kind == WidgetDesign.TEXT || kind == WidgetDesign.STICKY) openSheet(textPage(e));
+        else if (kind == WidgetDesign.TABLE) openPanel(tablePanel(e));
+        else if (kind == WidgetDesign.CHART) openPanel(chartPanel(e));
     }
 
     /** Text in one of three sizes, like a heading, a subheading and body text. */
@@ -1286,7 +1375,10 @@ public class DesignEditorActivity extends GlassActivity {
             button(list, "Sticker", () -> add(WidgetDesign.STICKER));
             heading(list, "Live");
             button(list, "Clock, date and more", () -> pushPanel(livePanel()));
-            note(list, "Frames, charts and tables are on the way.");
+            heading(list, "Tables, charts and notes");
+            button(list, "Table", () -> add(WidgetDesign.TABLE));
+            button(list, "Chart", () -> add(WidgetDesign.CHART));
+            button(list, "Sticky note", () -> add(WidgetDesign.STICKY));
         });
     }
 
@@ -1327,8 +1419,484 @@ public class DesignEditorActivity extends GlassActivity {
                 board.selected = design.elements.size() - 1;
                 commit();
             });
+            List<File> mine = uploads();
+            if (!mine.isEmpty()) {
+                heading(list, "Your uploads");
+                photoGrid(list, mine, f -> {
+                    board.selected = -1;
+                    try {
+                        Bitmap pic = Images.decode(this, Uri.fromFile(f), 1400);
+                        if (pic != null) usePhoto(pic);
+                    } catch (java.io.IOException | RuntimeException ex) {
+                        show("That photo could not be opened.");
+                    }
+                });
+            }
+            List<Uri> device = devicePhotos(60);
+            heading(list, "On this device");
+            if (device.isEmpty()) {
+                note(list, "Voyager can show your latest photos here once Files has storage access. Until then, add them one at a time with the button above.");
+            } else {
+                photoGrid(list, device, u -> {
+                    board.selected = -1;
+                    try {
+                        Bitmap pic = Images.decode(this, u, 1400);
+                        if (pic != null) usePhoto(pic);
+                    } catch (java.io.IOException | RuntimeException ex) {
+                        show("That photo could not be opened.");
+                    }
+                });
+            }
             note(list, "Photos are copied into the design, so it keeps them if the original is moved.");
         });
+    }
+
+    /** Every photo already used in a design, the latest first. */
+    List<File> uploads() {
+        File[] files = WidgetDesign.photoDir(this).listFiles((d, n) -> n.endsWith(".jpg") || n.endsWith(".png"));
+        ArrayList<File> out = new ArrayList<>();
+        if (files != null) java.util.Collections.addAll(out, files);
+        out.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        while (out.size() > 60) out.remove(out.size() - 1);
+        return out;
+    }
+
+    /** The latest photos on the device, if Voyager may read them; none otherwise. */
+    List<Uri> devicePhotos(int most) {
+        ArrayList<Uri> out = new ArrayList<>();
+        Uri base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        try (android.database.Cursor c = getContentResolver().query(base, new String[] {android.provider.BaseColumns._ID}, null, null,
+                android.provider.MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+            if (c != null) while (c.moveToNext() && out.size() < most) out.add(android.content.ContentUris.withAppendedId(base, c.getLong(0)));
+        } catch (RuntimeException e) {
+            // No access: the system picker still works.
+        }
+        return out;
+    }
+
+    /** Square pictures in rows, loaded a little later so the panel opens at once. */
+    private <T> void photoGrid(LinearLayout list, List<T> items, java.util.function.Consumer<T> chose) {
+        WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(8));
+        row.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(4));
+        int side = Ui.dp(wide ? 98 : 84);
+        for (T item : items) {
+            android.widget.ImageView v = new android.widget.ImageView(this);
+            v.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            v.setBackground(new Ui.Glass(Ui.dp(10), Ui.GLASS));
+            v.setClipToOutline(true);
+            v.setContentDescription(item instanceof File ? "Your photo " + ((File) item).getName() : "Photo on this device");
+            v.setLayoutParams(new LinearLayout.LayoutParams(side, side));
+            Ui.pressable(v, 0.94f, () -> chose.accept(item));
+            row.addView(v);
+            worker.execute(() -> {
+                Bitmap b = null;
+                try {
+                    Uri u = item instanceof File ? Uri.fromFile((File) item) : (Uri) item;
+                    b = Images.decodeToCover(this, u, side, side);
+                } catch (java.io.IOException | RuntimeException ignored) {
+                    // Left empty.
+                }
+                Bitmap got = b;
+                if (got != null) handler.post(() -> v.setImageBitmap(got));
+            });
+        }
+        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    // ---------------------------------------------------------------- tools: draw, notes, tables, charts
+
+    /** The brush: 0 pen, 1 marker, 2 highlighter; or the eraser. Sizes are shares of the design's width. */
+    int brush;
+    int brushColour = 0xFF22170F;
+    float brushSize = 0.008f;
+    boolean erasing;
+    /** The drawing that strokes go into while the panel is open; -1 for a new one. */
+    int drawOn = -1;
+
+    /** Whether touches on the page draw, rather than choose and move. */
+    boolean drawing() {
+        String t = panelShowing();
+        return "Draw".equals(t) || "Signature".equals(t);
+    }
+
+    private Page toolsPanel() {
+        return new Page("Tools", list -> {
+            note(list, "Draw by hand, sign, or add a note, a table or a chart.");
+            button(list, "Draw: pen, marker and highlighter", () -> {
+                brushColour = ink() == 0xFFFFFFFF && design.style.opacity > 30 ? 0xFFFFFFFF : 0xFF22170F;
+                if (erasing) erasing = false;
+                pushPanel(drawPanel(false));
+                drawOn = -1;
+            });
+            button(list, "Signature", () -> {
+                brush = 0;
+                erasing = false;
+                brushColour = ink() == 0xFFFFFFFF ? 0xFFFFFFFF : 0xFF1D2A44;
+                brushSize = 0.004f;
+                pushPanel(drawPanel(true));
+                drawOn = -1;
+            });
+            button(list, "Sticky note", () -> add(WidgetDesign.STICKY));
+            button(list, "Table", () -> add(WidgetDesign.TABLE));
+            button(list, "Chart", () -> add(WidgetDesign.CHART));
+        });
+    }
+
+    private Page drawPanel(boolean signature) {
+        return new Page(signature ? "Signature" : "Draw", list -> {
+            note(list, signature ? "Sign on the page with a finger or a pen. Each signature is one part, to move and resize."
+                    : "Draw on the page with a finger or a pen. What you draw now is kept as one drawing; close this panel when you're done.");
+            String[] names = {"Pen", "Marker", "Highlighter", "Eraser"};
+            Runnable[] picks = new Runnable[4];
+            for (int i = 0; i < 4; i++) {
+                final int k = i;
+                boolean on = k == 3 ? erasing : !erasing && brush == k;
+                names[i] = (on ? "✓ " : "") + names[i];
+                picks[i] = () -> {
+                    if (k == 3) erasing = true;
+                    else {
+                        erasing = false;
+                        if (brush != k) brushSize = k == 2 ? 0.03f : k == 1 ? 0.014f : 0.008f;
+                        brush = k;
+                    }
+                    refreshPanel();
+                };
+            }
+            pairs(list, names, picks);
+            heading(list, (erasing ? "Eraser size: " : "Size: ") + Math.max(1, Math.round(brushSize * design.widthPx())) + " px");
+            slider(list, (float) Math.sqrt(brushSize / 0.06f), "Brush size", new LineSeekBar.Listener() {
+                public void onScrub(float f) { brushSize = Math.max(0.001f, f * f * 0.06f); }
+                public void onSeek(float f) {
+                    onScrub(f);
+                    refreshPanel();
+                }
+            });
+            if (!erasing) {
+                heading(list, "Colour");
+                int[] cols = new int[SWATCHES.length];
+                System.arraycopy(SWATCHES, 0, cols, 0, cols.length);
+                swatches(list, cols, brushColour, c -> {
+                    brushColour = c;
+                    refreshPanel();
+                });
+                button(list, "Any colour", () -> {
+                    ColorPicker picker = new ColorPicker(this, brushColour, false);
+                    picker.setListener(c -> brushColour = c);
+                    LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
+                    pp.leftMargin = pp.rightMargin = Ui.dp(16);
+                    list.addView(picker, pp);
+                });
+            }
+            if (signature) {
+                heading(list, "Or type it");
+                EditText name = new EditText(this);
+                name.setHint("Your name");
+                name.setHintTextColor(0x66FFFFFF);
+                name.setTextColor(Ui.WHITE);
+                name.setSingleLine(true);
+                name.setTypeface(Typeface.create("cursive", Typeface.NORMAL));
+                name.setTextSize(20);
+                name.setBackground(new Ui.Glass(Ui.dp(12), Ui.GLASS));
+                name.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
+                name.setContentDescription("Type your signature");
+                LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+                np.leftMargin = np.rightMargin = Ui.dp(16);
+                list.addView(name, np);
+                button(list, "Add typed signature", () -> {
+                    String n = name.getText().toString().trim();
+                    if (n.isEmpty()) {
+                        show("Type your name first.");
+                        return;
+                    }
+                    hideKeyboard(name);
+                    addText(n, design.widget ? 0.09f : 0.05f, 6);
+                    WidgetDesign.Element e = chosen();
+                    e.italic = true;
+                    e.color = brushColour;
+                    commit();
+                    closePanel();
+                });
+            }
+            button(list, "Done", this::closePanel);
+        });
+    }
+
+    /** A stroke just drawn, in units of the design's width: into the drawing, or a new one. */
+    void addStroke(float[] pts) {
+        if (pts.length < 2) return;
+        float aspect = design.aspect();
+        if (erasing) {
+            erase(pts);
+            return;
+        }
+        WidgetDesign.Element e = drawOn >= 0 && drawOn < design.elements.size() ? design.elements.get(drawOn) : null;
+        List<float[]> strokes = new ArrayList<>();
+        List<WidgetDesign.Ink> looks = new ArrayList<>();
+        if (e != null && e.type == WidgetDesign.DRAWING && e.angle == 0 && !e.locked) {
+            WidgetDesign.inkOut(e, aspect, strokes, looks);
+        } else {
+            e = new WidgetDesign.Element(WidgetDesign.DRAWING);
+            design.elements.add(e);
+            drawOn = design.elements.size() - 1;
+        }
+        WidgetDesign.Ink look = new WidgetDesign.Ink();
+        look.color = brushColour;
+        look.brush = brush;
+        look.width = brushSize;
+        strokes.add(pts);
+        looks.add(look);
+        WidgetDesign.fitInk(e, strokes, looks, aspect);
+        board.selected = -1;
+        commit();
+    }
+
+    /** Takes away whole strokes the eraser touched, in any drawing on the page. */
+    void erase(float[] path) {
+        float aspect = design.aspect(), r = Math.max(brushSize, 0.012f);
+        boolean changed = false;
+        for (int i = design.elements.size() - 1; i >= 0; i--) {
+            WidgetDesign.Element e = design.elements.get(i);
+            if (e.type != WidgetDesign.DRAWING || e.locked || e.hidden || e.angle != 0) continue;
+            List<float[]> strokes = new ArrayList<>();
+            List<WidgetDesign.Ink> looks = new ArrayList<>();
+            WidgetDesign.inkOut(e, aspect, strokes, looks);
+            boolean gone = false;
+            for (int s = strokes.size() - 1; s >= 0; s--) {
+                if (touches(strokes.get(s), path, r + looks.get(s).width / 2)) {
+                    strokes.remove(s);
+                    looks.remove(s);
+                    gone = true;
+                }
+            }
+            if (!gone) continue;
+            changed = true;
+            if (strokes.isEmpty()) {
+                design.elements.remove(i);
+                if (drawOn == i) drawOn = -1;
+                else if (drawOn > i) drawOn--;
+            } else {
+                WidgetDesign.fitInk(e, strokes, looks, aspect);
+            }
+        }
+        if (changed) {
+            board.selected = -1;
+            commit();
+        }
+    }
+
+    private static boolean touches(float[] a, float[] b, float r) {
+        for (int i = 0; i + 1 < a.length; i += 2) {
+            for (int k = 0; k + 1 < b.length; k += 2) {
+                float dx = a[i] - b[k], dy = a[i + 1] - b[k + 1];
+                if (dx * dx + dy * dy <= r * r) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Edit a table: its cells, rows and columns, a header row, and its colours. */
+    Page tablePanel(WidgetDesign.Element e) {
+        return new Page("Table", list -> {
+            String[][] cells = WidgetDesign.cells(e.text);
+            int rows = cells.length, cols = cells[0].length;
+            note(list, rows + " rows, " + cols + " columns. Type in the cells; changes show on the page as you type.");
+            HorizontalScrollView hs = new HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout grid = new LinearLayout(this);
+            grid.setOrientation(LinearLayout.VERTICAL);
+            grid.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
+            int cw = cols <= 3 ? Ui.dp(100) : Ui.dp(84);
+            for (int r = 0; r < rows; r++) {
+                LinearLayout line = new LinearLayout(this);
+                for (int k = 0; k < cols; k++) {
+                    final int rr = r, kk = k;
+                    EditText t = new EditText(this);
+                    t.setText(cells[r][k]);
+                    t.setSingleLine(true);
+                    t.setTextSize(13);
+                    t.setTextColor(Ui.WHITE);
+                    if (r == 0 && e.bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+                    t.setBackground(new Ui.Glass(Ui.dp(6), r == 0 && e.bold ? 0x40E3A857 : Ui.GLASS));
+                    t.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
+                    t.setContentDescription("Cell " + (r + 1) + ", " + (k + 1));
+                    t.addTextChangedListener(new android.text.TextWatcher() {
+                        public void beforeTextChanged(CharSequence s2, int a, int b, int c) {}
+                        public void onTextChanged(CharSequence s2, int a, int b, int c) {}
+                        public void afterTextChanged(android.text.Editable s2) {
+                            String[][] now = WidgetDesign.cells(e.text);
+                            if (rr < now.length && kk < now[rr].length) {
+                                now[rr][kk] = s2.toString();
+                                e.text = WidgetDesign.joinCells(now);
+                                board.invalidate();
+                                handler.removeCallbacks(commitSoon);
+                                handler.postDelayed(commitSoon, 500);
+                            }
+                        }
+                    });
+                    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(cw, -2);
+                    cp.rightMargin = Ui.dp(4);
+                    cp.bottomMargin = Ui.dp(4);
+                    line.addView(t, cp);
+                }
+                grid.addView(line);
+            }
+            hs.addView(grid);
+            list.addView(hs, new LinearLayout.LayoutParams(-1, -2));
+            pairs(list, new String[] {"＋ Row", "＋ Column", "− Row", "− Column"}, new Runnable[] {
+                    () -> tableResize(e, 1, 0), () -> tableResize(e, 0, 1), () -> tableResize(e, -1, 0), () -> tableResize(e, 0, -1)});
+            pick(list, "Header row", e.bold, () -> {
+                e.bold = !e.bold;
+                commit();
+            });
+            button(list, "Header colour", () -> pushPanel(colourPanel("Header colour", e.fill, true, c -> e.fill = c)));
+            button(list, "Line colour", () -> pushPanel(colourPanel("Line colour", e.stroke, false, c -> e.stroke = c)));
+            heading(list, "Line weight");
+            slider(list, (float) Math.sqrt(e.strokeW / 0.03f), "Line weight", new LineSeekBar.Listener() {
+                public void onScrub(float f) {
+                    e.strokeW = Math.max(0.0005f, f * f * 0.03f);
+                    board.invalidate();
+                }
+                public void onSeek(float f) {
+                    onScrub(f);
+                    commit();
+                }
+            });
+        });
+    }
+
+    /** Adds or takes away a row (at the bottom) or a column (at the right); a table keeps one of each. */
+    void tableResize(WidgetDesign.Element e, int addRows, int addCols) {
+        String[][] cells = WidgetDesign.cells(e.text);
+        int rows = Math.max(1, Math.min(30, cells.length + addRows)), cols = Math.max(1, Math.min(12, cells[0].length + addCols));
+        String[][] out = new String[rows][cols];
+        for (int r = 0; r < rows; r++) for (int k = 0; k < cols; k++) out[r][k] = r < cells.length && k < cells[r].length ? cells[r][k] : "";
+        float rowH = e.h / cells.length;
+        e.text = WidgetDesign.joinCells(out);
+        if (addRows != 0) e.h = Math.max(0.04f, rowH * rows);
+        commit();
+        refreshPanel();
+    }
+
+    /** Edit a chart: what kind, its numbers, labels, and its main colour. */
+    Page chartPanel(WidgetDesign.Element e) {
+        return new Page("Chart", list -> {
+            String[] names = new String[WidgetDesign.CHARTS.length];
+            Runnable[] picks = new Runnable[names.length];
+            for (int i = 0; i < names.length; i++) {
+                final int k = i;
+                names[i] = (e.format == i ? "✓ " : "") + WidgetDesign.CHARTS[i];
+                picks[i] = () -> {
+                    e.format = k;
+                    commit();
+                    refreshPanel();
+                };
+            }
+            pairs(list, names, picks);
+            heading(list, "Numbers");
+            note(list, "One a line: a name, a comma, then the number. Like \"Rent, 650\".");
+            EditText t = new EditText(this);
+            t.setText(e.text);
+            t.setTextColor(Ui.WHITE);
+            t.setTextSize(15);
+            t.setMinLines(4);
+            t.setGravity(Gravity.TOP | Gravity.START);
+            t.setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+            t.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
+            t.setContentDescription("Chart numbers");
+            t.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s2, int a, int b, int c) {}
+                public void onTextChanged(CharSequence s2, int a, int b, int c) {}
+                public void afterTextChanged(android.text.Editable s2) {
+                    e.text = s2.toString();
+                    board.invalidate();
+                    handler.removeCallbacks(commitSoon);
+                    handler.postDelayed(commitSoon, 500);
+                }
+            });
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
+            tp.leftMargin = tp.rightMargin = Ui.dp(16);
+            list.addView(t, tp);
+            pick(list, "Show names and numbers", e.labels, () -> {
+                e.labels = !e.labels;
+                commit();
+            });
+            button(list, e.format == 2 ? "Line colour" : "First colour", () -> pushPanel(colourPanel("Chart colour", e.fill, false, c -> e.fill = c)));
+            note(list, "The other bars and slices take colours that go with it.");
+        });
+    }
+
+    // ---------------------------------------------------------------- templates
+
+    private Page templatesPanel() {
+        return new Page("Templates", list -> {
+            boolean widgets = design.widget;
+            note(list, widgets ? "Ready-made widgets. Use one, then change anything on it."
+                    : "Ready-made pages. Add one as a new page, or put it on this one; it fits this design's size.");
+            String[] names = widgets ? WidgetDesign.TEMPLATES : WidgetDesign.PAGE_TEMPLATES;
+            WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+            row.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(4));
+            int tile = Ui.dp(wide ? 150 : 132);
+            for (int i = widgets ? 1 : 0; i < names.length; i++) {
+                final int k = i;
+                WidgetDesign t = widgets ? WidgetDesign.template(this, i) : WidgetDesign.pageTemplate(this, i);
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(Gravity.CENTER_HORIZONTAL);
+                card.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+                card.setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+                android.widget.ImageView pic = new android.widget.ImageView(this);
+                int inner = tile - Ui.dp(12);
+                float a = t.aspect();
+                int pw = a >= 1 ? Math.round(inner / a) : inner;
+                pic.setImageBitmap(t.thumbnail(this, Math.max(1, pw)));
+                pic.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+                card.addView(pic, new LinearLayout.LayoutParams(inner, inner));
+                TextView n = text(12, Ui.WHITE, false);
+                n.setText(names[i]);
+                card.addView(n);
+                card.setContentDescription("Template: " + names[i]);
+                card.setLayoutParams(new LinearLayout.LayoutParams(tile, -2));
+                Ui.pressable(card, 0.95f, () -> pushPanel(templateUse(widgets, k)));
+                row.addView(card);
+            }
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        });
+    }
+
+    private Page templateUse(boolean widgets, int which) {
+        String name = (widgets ? WidgetDesign.TEMPLATES : WidgetDesign.PAGE_TEMPLATES)[which];
+        return new Page(name, list -> {
+            if (!widgets) button(list, "Add as a new page", () -> useTemplate(false, which, true));
+            button(list, widgets ? "Use it on this widget" : "Put it on this page", () -> useTemplate(widgets, which, false));
+            note(list, widgets ? "What is on the widget now is swapped for the template. Undo brings it back."
+                    : "Putting it on this page swaps what is on it. Undo brings it back.");
+        });
+    }
+
+    /** A template's page: as a new page after this one, or in place of this one's. */
+    void useTemplate(boolean widgets, int which, boolean asNew) {
+        WidgetDesign t = widgets ? WidgetDesign.template(this, which) : WidgetDesign.pageTemplate(this, which);
+        WidgetDesign.Page pg;
+        try {
+            pg = WidgetDesign.Page.fromJson(t.pages.get(0).toJson());
+        } catch (Exception ex) {
+            return;
+        }
+        if (asNew) {
+            design.pages.add(design.current + 1, pg);
+            design.showPage(design.current + 1);
+        } else {
+            pg.notes = design.pages.get(design.current).notes;
+            design.pages.set(design.current, pg);
+            design.showPage(design.current);
+        }
+        if (widgets) design.sizeKind = t.sizeKind;
+        if (design.name.equals("Untitled design") || design.name.equals("My widget")) design.name = t.name;
+        board.selected = -1;
+        board.bgReset();
+        commit();
+        closePanel();
+        show(asNew ? "Added as page " + (design.current + 1) : "Template in place");
     }
 
     private Page livePanel() {
@@ -2009,6 +2577,7 @@ public class DesignEditorActivity extends GlassActivity {
     private static String nameOf(WidgetDesign.Element e) {
         switch (e.type) {
             case WidgetDesign.TEXT: return "Text: " + first(e.text);
+            case WidgetDesign.STICKY: return "Sticky note: " + first(e.text);
             case WidgetDesign.SHAPE: return WidgetDesign.SHAPES[e.shape];
             default: return WidgetDesign.KINDS[e.type];
         }
@@ -2470,6 +3039,10 @@ public class DesignEditorActivity extends GlassActivity {
         float zoom = 1, panX, panY;
         /** While set, the next touch on the page takes its colour. */
         java.util.function.IntConsumer dropper;
+        /** The stroke being drawn, in units of the design's width. */
+        List<float[]> live;
+
+        void bgReset() { bgKey = null; }
         private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG), knob = new Paint(Paint.ANTI_ALIAS_FLAG),
                 guide = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG), shade = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float handleR = Ui.dp(9), rotateGap = Ui.dp(34);
@@ -2538,6 +3111,18 @@ public class DesignEditorActivity extends GlassActivity {
             c.clipRect(design.widget ? -dw : 0, design.widget ? -dh : 0, design.widget ? dw * 2 : dw, design.widget ? dh * 2 : dh);
             for (WidgetDesign.Element e : design.elements) if (!e.hidden) WidgetDesign.drawElement(ctx, c, e, dw, dh);
             c.restore();
+            if (live != null && live.size() > 0) {
+                float[] pts = new float[live.size() * 2];
+                for (int i = 0; i < live.size(); i++) {
+                    pts[i * 2] = live.get(i)[0];
+                    pts[i * 2 + 1] = live.get(i)[1];
+                }
+                WidgetDesign.Ink k = new WidgetDesign.Ink();
+                k.brush = brush;
+                k.color = erasing ? 0x80FFFFFF : brushColour;
+                k.width = erasing ? Math.max(brushSize, 0.012f) * 2 : brushSize;
+                c.drawPath(WidgetDesign.inkPath(pts, ox, oy, dw, dw), WidgetDesign.inkPaint(k, dw, erasing ? 60 : 100));
+            }
             c.save();
             c.translate(ox, oy);
             for (float[] g : guides) c.drawLine(g[0], g[1], g[2], g[3], guide);
@@ -2571,7 +3156,7 @@ public class DesignEditorActivity extends GlassActivity {
         private boolean side(WidgetDesign.Element e, int s) {
             if (e.type == WidgetDesign.STICKER) return false;
             if (s == 0 || s == 2) return true;
-            return (e.type == WidgetDesign.SHAPE && e.shape != 3) || e.type == WidgetDesign.PHOTO;
+            return (e.type == WidgetDesign.SHAPE && e.shape != 3) || e.type == WidgetDesign.PHOTO || e.type == WidgetDesign.DRAWING || e.boxed();
         }
 
         private void dot(Canvas c, float x, float y) {
@@ -2737,6 +3322,43 @@ public class DesignEditorActivity extends GlassActivity {
                 }
                 return true;
             }
+            if (drawing() && ev.getPointerCount() == 1) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        live = new ArrayList<>();
+                        live.add(new float[] {x / dw, y / dw});
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (live == null) break;
+                        for (int h = 0; h < ev.getHistorySize(); h++) live.add(new float[] {(ev.getHistoricalX(h) - ox) / dw, (ev.getHistoricalY(h) - oy) / dw});
+                        live.add(new float[] {x / dw, y / dw});
+                        invalidate();
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (live == null) break;
+                        float[] pts = new float[live.size() * 2];
+                        for (int i = 0; i < live.size(); i++) {
+                            pts[i * 2] = live.get(i)[0];
+                            pts[i * 2 + 1] = live.get(i)[1];
+                        }
+                        live = null;
+                        addStroke(pts);
+                        invalidate();
+                        break;
+                    case MotionEvent.ACTION_CANCEL:
+                        live = null;
+                        invalidate();
+                        break;
+                    default:
+                        break;
+                }
+                return true;
+            }
+            if (live != null) {
+                live = null;
+                invalidate();
+            }
             if (dropper != null) {
                 if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
                     java.util.function.IntConsumer d = dropper;
@@ -2889,7 +3511,11 @@ public class DesignEditorActivity extends GlassActivity {
                     } else if (e != null) {
                         // A second tap on text opens it for writing.
                         long now = android.os.SystemClock.uptimeMillis();
-                        if (lastTapOn == selected && now - lastTap < 400 && e.type == WidgetDesign.TEXT && !e.locked) openSheet(textPage(e));
+                        if (lastTapOn == selected && now - lastTap < 400 && !e.locked) {
+                            if (e.type == WidgetDesign.TEXT || e.type == WidgetDesign.STICKY) openSheet(textPage(e));
+                            else if (e.type == WidgetDesign.TABLE) openPanel(tablePanel(e));
+                            else if (e.type == WidgetDesign.CHART) openPanel(chartPanel(e));
+                        }
                         lastTap = now;
                         lastTapOn = selected;
                     }

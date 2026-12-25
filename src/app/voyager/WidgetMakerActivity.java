@@ -34,6 +34,8 @@ public class WidgetMakerActivity extends GlassActivity {
     private boolean widgetsOnly;
     private boolean sideways;
     private int unit = 2;
+    /** The folder being shown; null for every design. */
+    String folderShown;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -91,6 +93,23 @@ public class WidgetMakerActivity extends GlassActivity {
             }
             cs.addView(sizes);
             column.addView(cs, new LinearLayout.LayoutParams(-1, -2));
+
+            heading("Templates");
+            HorizontalScrollView tps = new HorizontalScrollView(this);
+            tps.setHorizontalScrollBarEnabled(false);
+            LinearLayout trow = new LinearLayout(this);
+            for (int i = 0; i < WidgetDesign.PAGE_TEMPLATES.length; i++) {
+                final int which = i;
+                WidgetDesign t = WidgetDesign.pageTemplate(this, i);
+                View card = card(t, WidgetDesign.PAGE_TEMPLATES[i], Ui.dp(Ui.compact(this) ? 150 : 190));
+                card.setContentDescription("Template: " + WidgetDesign.PAGE_TEMPLATES[i]);
+                Ui.pressable(card, 0.95f, () -> start(WidgetDesign.pageTemplate(this, which)));
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
+                cp.rightMargin = Ui.dp(12);
+                trow.addView(card, cp);
+            }
+            tps.addView(trow);
+            column.addView(tps, new LinearLayout.LayoutParams(-1, -2));
         }
         heading(widgetsOnly ? "Start from" : "Widgets");
         HorizontalScrollView ts = new HorizontalScrollView(this);
@@ -112,11 +131,49 @@ public class WidgetMakerActivity extends GlassActivity {
         List<WidgetDesign> mine = WidgetDesign.all(this);
         if (widgetsOnly) mine.removeIf(d -> !d.widget);
         heading("Your designs");
+        List<String> folders = WidgetDesign.folders(this);
+        if (folderShown != null && !folders.contains(folderShown)) folderShown = null;
+        HorizontalScrollView fs = new HorizontalScrollView(this);
+        fs.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
+        folderChip(chips, "All designs", folderShown == null, () -> {
+            folderShown = null;
+            build();
+        });
+        for (String f : folders) {
+            int count = 0;
+            for (WidgetDesign d : mine) if (d.folder.equals(f)) count++;
+            folderChip(chips, f + "  " + count, f.equals(folderShown), () -> {
+                folderShown = f;
+                build();
+            }).setContentDescription("Folder " + f);
+        }
+        folderChip(chips, "＋ New folder", false, () -> openSheet(folderNamePage(null))).setContentDescription("New folder");
+        if (folderShown != null) {
+            String f = folderShown;
+            folderChip(chips, "Rename", false, () -> openSheet(folderNamePage(f)));
+            folderChip(chips, "Delete folder", false, () -> {
+                WidgetDesign.deleteFolder(this, f);
+                folderShown = null;
+                build();
+                show("Folder deleted. Its designs are kept.");
+            });
+        }
+        fs.addView(chips);
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2);
+        fp.bottomMargin = Ui.dp(12);
+        column.addView(fs, fp);
+        if (folderShown != null) {
+            String f = folderShown;
+            mine.removeIf(d -> !d.folder.equals(f));
+        }
         if (mine.isEmpty()) {
             TextView none = text(15, 0x99FFF1E0, false);
             none.setSingleLine(false);
             none.setGravity(Gravity.START);
-            none.setText(widgetsOnly ? "Nothing yet. Start from one above: add text, clocks, stickers and photos, and move them where you like."
+            none.setText(folderShown != null ? "This folder is empty. Touch and hold a design, then Move to a folder; or make one here and it goes in."
+                    : widgetsOnly ? "Nothing yet. Start from one above: add text, clocks, stickers and photos, and move them where you like."
                     : "Nothing yet. Choose a size above, or start a widget from a ready-made one.");
             column.addView(none, new LinearLayout.LayoutParams(-1, -2));
             return;
@@ -143,6 +200,57 @@ public class WidgetMakerActivity extends GlassActivity {
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
         tp.topMargin = Ui.dp(14);
         column.addView(tip, tp);
+    }
+
+    private TextView folderChip(LinearLayout row, String name, boolean on, Runnable action) {
+        TextView t = text(14, on ? 0xFF22170F : Ui.WHITE, on);
+        t.setText(name);
+        t.setPadding(Ui.dp(16), Ui.dp(9), Ui.dp(16), Ui.dp(9));
+        t.setBackground(new Ui.Glass(Ui.dp(20), on ? Ui.OCHRE : Ui.GLASS));
+        t.setContentDescription(name);
+        Ui.pressable(t, 0.94f, action);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.rightMargin = Ui.dp(8);
+        row.addView(t, p);
+        return t;
+    }
+
+    /** Name a new folder, or a new name for one. */
+    Page folderNamePage(String renaming) {
+        return new Page(renaming == null ? "New folder" : "Rename folder", list -> {
+            android.widget.EditText t = new android.widget.EditText(this);
+            t.setText(renaming == null ? "" : renaming);
+            t.setHint("Folder name");
+            t.setHintTextColor(0x66FFFFFF);
+            t.setSingleLine(true);
+            t.setTextColor(Ui.WHITE);
+            t.setTextSize(18);
+            t.setBackground(new Ui.Glass(Ui.dp(16), Ui.GLASS));
+            t.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+            t.setContentDescription("Folder name");
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+            p.leftMargin = p.rightMargin = Ui.dp(20);
+            p.topMargin = p.bottomMargin = Ui.dp(8);
+            list.addView(t, p);
+            action(list, renaming == null ? "Make folder" : "Rename", () -> {
+                String n = t.getText().toString().trim();
+                if (renaming == null) {
+                    if (!WidgetDesign.addFolder(this, n)) {
+                        show(n.isEmpty() ? "Type a name." : "There is a folder of that name.");
+                        return;
+                    }
+                } else {
+                    if (n.isEmpty() || (!n.equals(renaming) && WidgetDesign.folders(this).contains(n))) {
+                        show(n.isEmpty() ? "Type a name." : "There is a folder of that name.");
+                        return;
+                    }
+                    WidgetDesign.renameFolder(this, renaming, n);
+                }
+                folderShown = n;
+                closeSheet();
+                build();
+            });
+        });
     }
 
     /** A size to start from: an empty page of its shape. */
@@ -346,6 +454,10 @@ public class WidgetMakerActivity extends GlassActivity {
                 closeSheet();
                 pin(d);
             });
+            row(list, "Move to a folder", d.folder.isEmpty() ? "None" : d.folder, () -> push(new Page("Move to a folder", l2 -> {
+                choice(l2, "No folder", d.folder.isEmpty(), () -> moveTo(d, ""));
+                for (String f : WidgetDesign.folders(this)) choice(l2, f, d.folder.equals(f), () -> moveTo(d, f));
+            })));
             action(list, "Make a copy", () -> {
                 WidgetDesign copy = d.copy();
                 copy.id = java.util.UUID.randomUUID().toString();
@@ -374,7 +486,16 @@ public class WidgetMakerActivity extends GlassActivity {
         }
     }
 
+    void moveTo(WidgetDesign d, String folder) {
+        d.folder = folder;
+        d.saveQuietly(this);
+        closeSheet();
+        build();
+        show(folder.isEmpty() ? "Out of its folder" : "Moved to " + folder);
+    }
+
     private void start(WidgetDesign d) {
+        if (folderShown != null && d.folder.isEmpty()) d.folder = folderShown;
         d.save(this);
         edit(d);
     }

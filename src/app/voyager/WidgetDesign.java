@@ -39,8 +39,38 @@ final class WidgetDesign {
     /** Height for a width of 1. */
     static final float[] ASPECTS = {1f, 0.5f, 0.25f, 2f};
 
-    static final int TEXT = 0, CLOCK = 1, DATE = 2, STICKER = 3, PHOTO = 4, SHAPE = 5, EVENT = 6, NOTE = 7, GREETING = 8;
-    static final String[] KINDS = {"Text", "Clock", "Date", "Sticker", "Photo", "Shape", "Next event", "Note", "Greeting"};
+    static final int TEXT = 0, CLOCK = 1, DATE = 2, STICKER = 3, PHOTO = 4, SHAPE = 5, EVENT = 6, NOTE = 7, GREETING = 8,
+            DRAWING = 9, STICKY = 10, TABLE = 11, CHART = 12;
+    static final String[] KINDS = {"Text", "Clock", "Date", "Sticker", "Photo", "Shape", "Next event", "Note", "Greeting",
+            "Drawing", "Sticky note", "Table", "Chart"};
+    static final String[] BRUSHES = {"Pen", "Marker", "Highlighter"};
+    static final String[] CHARTS = {"Columns", "Bars", "Line", "Pie", "Donut"};
+    static final int[] CHART_COLOURS = {0xFFE3A857, 0xFFD0603F, 0xFF4F8A8B, 0xFF8E6BBF, 0xFF6FA35C, 0xFFE88FA4, 0xFF3F6FB5, 0xFFB0884F};
+
+    /** One stroke of a drawing: points as shares of the drawing's box, and a width as a share of its width. */
+    static final class Ink {
+        int color = 0xFF22170F, brush;
+        float width = 0.02f;
+        float[] pts = new float[0];
+
+        JSONObject toJson() throws Exception {
+            JSONArray a = new JSONArray();
+            for (float v : pts) a.put(Math.round(v * 10000) / 10000.0);
+            return new JSONObject().put("c", color).put("b", brush).put("w", width).put("p", a);
+        }
+
+        static Ink fromJson(JSONObject o) {
+            Ink k = new Ink();
+            k.color = o.optInt("c", 0xFF22170F);
+            k.brush = Math.max(0, Math.min(BRUSHES.length - 1, o.optInt("b", 0)));
+            k.width = (float) o.optDouble("w", 0.02);
+            JSONArray a = o.optJSONArray("p");
+            int n = a == null ? 0 : a.length() / 2 * 2;
+            k.pts = new float[n];
+            for (int i = 0; i < n; i++) k.pts[i] = (float) a.optDouble(i, 0);
+            return k;
+        }
+    }
 
     static final String[] FONTS = {"Sans", "Light", "Heavy", "Condensed", "Serif", "Mono", "Handwriting"};
     static final String[] FAMILIES = {"sans-serif", "sans-serif-light", "sans-serif-black", "sans-serif-condensed", "serif", "monospace", "cursive"};
@@ -126,8 +156,15 @@ final class WidgetDesign {
         boolean bold, italic, underline, strike;
         int textCase, list;
         float letter, line = 1f;
+        // Drawings, tables and charts.
+        ArrayList<Ink> ink = new ArrayList<>();
+        int fill = 0xFFE3A857;
+        boolean labels = true;
 
         Element(int type) { this.type = type; }
+
+        /** Parts with words inside a box of their own: sticky notes, tables and charts. */
+        boolean boxed() { return type == STICKY || type == TABLE || type == CHART; }
 
         boolean isText() { return type == TEXT || type == CLOCK || type == DATE || type == EVENT || type == NOTE || type == GREETING; }
 
@@ -141,6 +178,16 @@ final class WidgetDesign {
             if (ref != null) o.put("ref", ref);
             if (locked) o.put("locked", true);
             if (hidden) o.put("hidden", true);
+            if (type == DRAWING) {
+                JSONArray a = new JSONArray();
+                for (Ink k : ink) a.put(k.toJson());
+                o.put("ink", a);
+            }
+            if (boxed()) {
+                o.put("stroke", stroke).put("fill", fill).put("labels", labels).put("strokeW", strokeW);
+                if (bold) o.put("bold", true);
+                if (italic) o.put("italic", true);
+            }
             if (type == SHAPE) {
                 o.put("stroke", stroke).put("strokeStyle", strokeStyle).put("strokeW", strokeW).put("round", round).put("sides", sides).put("ends", ends);
             }
@@ -191,6 +238,13 @@ final class WidgetDesign {
             e.letter = (float) o.optDouble("letter", 0);
             e.line = Math.max(0.5f, Math.min(3f, (float) o.optDouble("line", 1)));
             e.hidden = o.optBoolean("hidden", false);
+            e.fill = o.optInt("fill", 0xFFE3A857);
+            e.labels = o.optBoolean("labels", true);
+            JSONArray a = o.optJSONArray("ink");
+            if (a != null) for (int i = 0; i < a.length(); i++) {
+                JSONObject k = a.optJSONObject(i);
+                if (k != null) e.ink.add(Ink.fromJson(k));
+            }
             return e;
         }
 
@@ -256,6 +310,8 @@ final class WidgetDesign {
     WidgetStyle style;
     ArrayList<Element> elements;
     long modified = System.currentTimeMillis();
+    /** The project folder it is kept in; empty for none. */
+    String folder = "";
 
     WidgetDesign() {
         pages.add(new Page(new WidgetStyle()));
@@ -347,6 +403,7 @@ final class WidgetDesign {
             JSONArray ps = new JSONArray();
             for (Page p : pages) ps.put(p.toJson());
             JSONObject o = new JSONObject().put("id", id).put("name", name).put("size", sizeKind).put("action", action);
+            if (!folder.isEmpty()) o.put("folder", folder);
             if (!widget) o.put("widget", false).put("pageW", pageW).put("pageH", pageH).put("unit", unit);
             return o.put("pages", ps).put("modified", modified).toString();
         } catch (Exception e) {
@@ -363,6 +420,7 @@ final class WidgetDesign {
             d.sizeKind = Math.max(0, Math.min(SIZES.length - 1, o.optInt("size", 0)));
             d.action = Math.max(0, Math.min(ACTIONS.length - 1, o.optInt("action", 1)));
             d.widget = o.optBoolean("widget", true);
+            d.folder = o.optString("folder", "");
             d.pageW = Math.max(16, (float) o.optDouble("pageW", 400));
             d.pageH = Math.max(16, (float) o.optDouble("pageH", 400));
             d.unit = Math.max(0, Math.min(UNITS.length - 1, o.optInt("unit", 0)));
@@ -677,6 +735,14 @@ final class WidgetDesign {
                 drawShape(cv, e, b, width, shadowR, shadowY);
                 break;
             }
+            case DRAWING: drawInk(cv, e, b);
+                break;
+            case STICKY: drawSticky(c, cv, e, b, width, shadowR, shadowY);
+                break;
+            case TABLE: drawTable(cv, e, b, width);
+                break;
+            case CHART: drawChart(cv, e, b, width);
+                break;
             default: {
                 StaticLayout l = layout(c, e, width);
                 if (e.shadow) l.getPaint().setShadowLayer(shadowR, 0, shadowY, 0x80000000);
@@ -686,6 +752,382 @@ final class WidgetDesign {
             }
         }
         cv.restore();
+    }
+
+    // ---------------------------------------------------------------- drawings, notes, tables, charts
+
+    static Paint inkPaint(Ink k, float boxW, int opacity) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        float w = Math.max(1, k.width * boxW);
+        int col = k.color;
+        switch (k.brush) {
+            case 1:
+                p.setStrokeCap(Paint.Cap.SQUARE);
+                col = (col & 0xFFFFFF) | (Math.round(((col >>> 24) & 0xFF) * 0.9f) << 24);
+                break;
+            case 2:
+                p.setStrokeCap(Paint.Cap.BUTT);
+                col = (col & 0xFFFFFF) | 0x66000000;
+                break;
+            default:
+                p.setStrokeCap(Paint.Cap.ROUND);
+                break;
+        }
+        p.setStrokeWidth(w);
+        p.setColor(withOpacity(col, opacity));
+        return p;
+    }
+
+    /** A stroke through its points, smoothed. */
+    static Path inkPath(float[] pts, float left, float top, float w, float h) {
+        Path path = new Path();
+        int n = pts.length / 2;
+        if (n == 0) return path;
+        float x0 = left + pts[0] * w, y0 = top + pts[1] * h;
+        path.moveTo(x0, y0);
+        if (n == 1) {
+            path.lineTo(x0 + 0.01f, y0);
+            return path;
+        }
+        for (int i = 1; i < n; i++) {
+            float x = left + pts[i * 2] * w, y = top + pts[i * 2 + 1] * h;
+            float px = left + pts[i * 2 - 2] * w, py = top + pts[i * 2 - 1] * h;
+            if (i == n - 1) path.lineTo(x, y);
+            else path.quadTo(px, py, (px + x) / 2, (py + y) / 2);
+        }
+        return path;
+    }
+
+    static void drawInk(Canvas cv, Element e, RectF b) {
+        // Highlighter under pen, so writing over it stays clear.
+        for (int pass = 0; pass < 2; pass++) {
+            for (Ink k : e.ink) {
+                if ((k.brush == 2) != (pass == 0)) continue;
+                cv.drawPath(inkPath(k.pts, b.left, b.top, b.width(), b.height()), inkPaint(k, b.width(), e.opacity));
+            }
+        }
+    }
+
+    /**
+     * Puts strokes into a drawing and fits its box round them. Points come in units of the
+     * design's width, from its top left; widths in the same units.
+     */
+    static void fitInk(Element e, List<float[]> strokes, List<Ink> looks, float aspect) {
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (int s = 0; s < strokes.size(); s++) {
+            float[] pts = strokes.get(s);
+            float r = looks.get(s).width / 2;
+            for (int i = 0; i + 1 < pts.length; i += 2) {
+                minX = Math.min(minX, pts[i] - r);
+                maxX = Math.max(maxX, pts[i] + r);
+                minY = Math.min(minY, pts[i + 1] - r);
+                maxY = Math.max(maxY, pts[i + 1] + r);
+            }
+        }
+        float w = Math.max(0.005f, maxX - minX), h = Math.max(0.005f, maxY - minY);
+        e.ink.clear();
+        for (int s = 0; s < strokes.size(); s++) {
+            float[] pts = strokes.get(s);
+            Ink k = new Ink();
+            k.color = looks.get(s).color;
+            k.brush = looks.get(s).brush;
+            k.width = looks.get(s).width / w;
+            k.pts = new float[pts.length];
+            for (int i = 0; i + 1 < pts.length; i += 2) {
+                k.pts[i] = (pts[i] - minX) / w;
+                k.pts[i + 1] = (pts[i + 1] - minY) / h;
+            }
+            e.ink.add(k);
+        }
+        e.w = w;
+        e.h = h;
+        e.x = minX + w / 2;
+        e.y = (minY + h / 2) / Math.max(0.0001f, aspect);
+    }
+
+    /** A drawing's strokes in units of the design's width, from its top left, and their looks. */
+    static void inkOut(Element e, float aspect, List<float[]> strokes, List<Ink> looks) {
+        float left = e.x - e.w / 2, top = e.y * aspect - e.h / 2;
+        for (Ink k : e.ink) {
+            float[] pts = new float[k.pts.length];
+            for (int i = 0; i + 1 < pts.length; i += 2) {
+                pts[i] = left + k.pts[i] * e.w;
+                pts[i + 1] = top + k.pts[i + 1] * e.h;
+            }
+            Ink look = new Ink();
+            look.color = k.color;
+            look.brush = k.brush;
+            look.width = k.width * e.w;
+            strokes.add(pts);
+            looks.add(look);
+        }
+    }
+
+    static StaticLayout boxLayout(Element e, String s, float width, int boxW, int colour) {
+        TextPaint p = textPaint(e, width);
+        p.setColor(withOpacity(colour, e.opacity));
+        Layout.Alignment a = e.align == 0 ? Layout.Alignment.ALIGN_NORMAL : e.align == 2 ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_CENTER;
+        String t = styled(s, e);
+        return StaticLayout.Builder.obtain(t, 0, t.length(), p, Math.max(1, boxW)).setAlignment(a).setIncludePad(true)
+                .setLineSpacing(0, e.line).setMaxLines(30).setEllipsize(android.text.TextUtils.TruncateAt.END).build();
+    }
+
+    /** A square of paper with a turned-up corner, and words on it. */
+    static void drawSticky(Context c, Canvas cv, Element e, RectF b, float width, float shadowR, float shadowY) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float fold = Math.min(b.width(), b.height()) * 0.14f;
+        Path paper = new Path();
+        paper.moveTo(b.left, b.top);
+        paper.lineTo(b.right, b.top);
+        paper.lineTo(b.right, b.bottom - fold);
+        paper.lineTo(b.right - fold, b.bottom);
+        paper.lineTo(b.left, b.bottom);
+        paper.close();
+        p.setColor(withOpacity(e.color, e.opacity));
+        p.setShadowLayer(shadowR * (e.shadow ? 1.6f : 0.8f), 0, shadowY * (e.shadow ? 2 : 1), 0x55000000);
+        cv.drawPath(paper, p);
+        p.clearShadowLayer();
+        Path corner = new Path();
+        corner.moveTo(b.right, b.bottom - fold);
+        corner.lineTo(b.right - fold, b.bottom - fold);
+        corner.lineTo(b.right - fold, b.bottom);
+        corner.close();
+        p.setColor(withOpacity(darker(e.color, 0.82f), e.opacity));
+        cv.drawPath(corner, p);
+        float pad = b.width() * 0.1f;
+        StaticLayout l = boxLayout(e, e.text, width, Math.round(b.width() - pad * 2), e.stroke);
+        cv.save();
+        cv.clipRect(b);
+        cv.translate(b.left + pad, b.top + Math.max(pad, (b.height() - l.getHeight()) / 2));
+        l.draw(cv);
+        cv.restore();
+    }
+
+    static int darker(int c, float by) {
+        int r = Math.round(((c >> 16) & 0xFF) * by), g = Math.round(((c >> 8) & 0xFF) * by), bl = Math.round((c & 0xFF) * by);
+        return (c & 0xFF000000) | (r << 16) | (g << 8) | bl;
+    }
+
+    /** A table's cells: rows split by new lines, cells by tabs. */
+    static String[][] cells(String text) {
+        String[] rows = (text == null || text.isEmpty() ? "" : text).split("\n", -1);
+        int cols = 1;
+        String[][] out = new String[rows.length][];
+        for (int r = 0; r < rows.length; r++) {
+            out[r] = rows[r].split("\t", -1);
+            cols = Math.max(cols, out[r].length);
+        }
+        for (int r = 0; r < rows.length; r++) {
+            if (out[r].length < cols) {
+                String[] full = new String[cols];
+                for (int k = 0; k < cols; k++) full[k] = k < out[r].length ? out[r][k] : "";
+                out[r] = full;
+            }
+        }
+        return out;
+    }
+
+    static String joinCells(String[][] cells) {
+        StringBuilder b = new StringBuilder();
+        for (int r = 0; r < cells.length; r++) {
+            if (r > 0) b.append('\n');
+            for (int k = 0; k < cells[r].length; k++) {
+                if (k > 0) b.append('\t');
+                b.append(cells[r][k].replace('\n', ' ').replace('\t', ' '));
+            }
+        }
+        return b.toString();
+    }
+
+    /** A table: the first row in the header colour when it is bold, lines between the cells. */
+    static void drawTable(Canvas cv, Element e, RectF b, float width) {
+        String[][] cells = cells(e.text);
+        int rows = cells.length, cols = cells[0].length;
+        float cw = b.width() / cols, rh = b.height() / rows;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (e.bold && (e.fill >>> 24) > 0) {
+            p.setColor(withOpacity(e.fill, e.opacity));
+            cv.drawRect(b.left, b.top, b.right, b.top + rh, p);
+        }
+        TextPaint t = textPaint(e, width);
+        float pad = Math.min(cw, rh) * 0.12f;
+        for (int r = 0; r < rows; r++) {
+            for (int k = 0; k < cols; k++) {
+                TextPaint tp = new TextPaint(t);
+                boolean head = r == 0 && e.bold;
+                tp.setTypeface(Typeface.create(FAMILIES[e.font], (head ? Typeface.BOLD : 0) | (e.italic ? Typeface.ITALIC : 0)));
+                tp.setFakeBoldText(head && !tp.getTypeface().isBold());
+                tp.setColor(withOpacity(head && (e.fill >>> 24) > 0 && luminance(e.fill) < 0.45f ? 0xFFFFFFFF : e.color, e.opacity));
+                String s = android.text.TextUtils.ellipsize(cells[r][k], tp, Math.max(1, cw - pad * 2), android.text.TextUtils.TruncateAt.END).toString();
+                float tw = tp.measureText(s);
+                float x = e.align == 0 ? b.left + k * cw + pad : e.align == 2 ? b.left + (k + 1) * cw - pad - tw : b.left + k * cw + (cw - tw) / 2;
+                Paint.FontMetrics fm = tp.getFontMetrics();
+                float y = b.top + r * rh + rh / 2 - (fm.ascent + fm.descent) / 2;
+                cv.drawText(s, x, y, tp);
+            }
+        }
+        Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeWidth(Math.max(1, e.strokeW * width * 0.5f));
+        line.setColor(withOpacity(e.stroke, e.opacity));
+        cv.drawRect(b, line);
+        for (int r = 1; r < rows; r++) cv.drawLine(b.left, b.top + r * rh, b.right, b.top + r * rh, line);
+        for (int k = 1; k < cols; k++) cv.drawLine(b.left + k * cw, b.top, b.left + k * cw, b.bottom, line);
+    }
+
+    static float luminance(int c) {
+        return (0.299f * ((c >> 16) & 0xFF) + 0.587f * ((c >> 8) & 0xFF) + 0.114f * (c & 0xFF)) / 255f;
+    }
+
+    /** A chart's numbers: one "label, number" a line; a colon or a tab works too. */
+    static ArrayList<Object[]> chartData(String text) {
+        ArrayList<Object[]> out = new ArrayList<>();
+        for (String line : (text == null ? "" : text).split("\n")) {
+            String l = line.trim();
+            if (l.isEmpty()) continue;
+            int at = Math.max(l.lastIndexOf(','), Math.max(l.lastIndexOf(':'), l.lastIndexOf('\t')));
+            String label = at > 0 ? l.substring(0, at).trim() : "";
+            String num = at >= 0 ? l.substring(at + 1).trim() : l;
+            try {
+                out.add(new Object[] {label, Math.max(0f, Float.parseFloat(num.replace("%", "")))});
+            } catch (NumberFormatException ignored) {
+                // Not a number: left out.
+            }
+        }
+        return out;
+    }
+
+    /** The first colour is the chart's own; the rest follow from the palette, leaving out that one. */
+    static int chartColour(Element e, int i) {
+        if (i == 0) return e.fill;
+        int[] rest = new int[CHART_COLOURS.length];
+        int n = 0;
+        for (int c : CHART_COLOURS) if ((c & 0xFFFFFF) != (e.fill & 0xFFFFFF)) rest[n++] = c;
+        return rest[(i - 1) % n];
+    }
+
+    static String num(float v) {
+        return v == Math.round(v) ? String.valueOf(Math.round(v)) : String.format(Locale.getDefault(), "%.1f", v);
+    }
+
+    /** Columns, bars, a line, a pie or a donut, with labels in the text colour. */
+    static void drawChart(Canvas cv, Element e, RectF b, float width) {
+        ArrayList<Object[]> data = chartData(e.text);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        TextPaint t = textPaint(e, width);
+        t.setColor(withOpacity(e.color, e.opacity));
+        float ts = t.getTextSize();
+        if (data.isEmpty()) {
+            t.setTextAlign(Paint.Align.CENTER);
+            cv.drawText("Add numbers to the chart", b.centerX(), b.centerY(), t);
+            return;
+        }
+        float max = 0, sum = 0;
+        for (Object[] d : data) {
+            max = Math.max(max, (Float) d[1]);
+            sum += (Float) d[1];
+        }
+        if (max <= 0) max = 1;
+        int n = data.size();
+        switch (e.format) {
+            case 3:
+            case 4: {
+                float legendW = e.labels ? b.width() * 0.38f : 0;
+                float d = Math.min(b.width() - legendW, b.height()) * 0.94f;
+                RectF o = new RectF(b.left + (b.width() - legendW - d) / 2, b.centerY() - d / 2, b.left + (b.width() - legendW + d) / 2, b.centerY() + d / 2);
+                float a = -90;
+                boolean ring = e.format == 4;
+                if (ring) {
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(d * 0.22f);
+                    o.inset(d * 0.11f, d * 0.11f);
+                }
+                for (int i = 0; i < n; i++) {
+                    float sweep = sum <= 0 ? 360f / n : 360f * (Float) data.get(i)[1] / sum;
+                    p.setColor(withOpacity(chartColour(e, i), e.opacity));
+                    cv.drawArc(o, a, sweep, !ring, p);
+                    a += sweep;
+                }
+                p.setStyle(Paint.Style.FILL);
+                if (e.labels) {
+                    float y = b.centerY() - n * ts * 1.5f / 2 + ts;
+                    float lx = b.right - legendW + ts * 0.4f;
+                    for (int i = 0; i < n; i++) {
+                        p.setColor(withOpacity(chartColour(e, i), e.opacity));
+                        cv.drawCircle(lx + ts * 0.35f, y - ts * 0.35f, ts * 0.35f, p);
+                        String s = android.text.TextUtils.ellipsize(data.get(i)[0] + "  " + num((Float) data.get(i)[1]), t, Math.max(1, legendW - ts * 1.4f), android.text.TextUtils.TruncateAt.END).toString();
+                        cv.drawText(s, lx + ts, y, t);
+                        y += ts * 1.5f;
+                    }
+                }
+                break;
+            }
+            case 1: {
+                float labelW = e.labels ? b.width() * 0.3f : 0;
+                float row = b.height() / n, bar = row * 0.66f;
+                for (int i = 0; i < n; i++) {
+                    float v = (Float) data.get(i)[1];
+                    float y = b.top + i * row + (row - bar) / 2;
+                    float len = (b.width() - labelW - (e.labels ? ts * 2.4f : 0)) * v / max;
+                    p.setColor(withOpacity(chartColour(e, i), e.opacity));
+                    float r = bar * 0.18f;
+                    cv.drawRoundRect(b.left + labelW, y, b.left + labelW + Math.max(r * 2, len), y + bar, r, r, p);
+                    if (e.labels) {
+                        Paint.FontMetrics fm = t.getFontMetrics();
+                        float cy = y + bar / 2 - (fm.ascent + fm.descent) / 2;
+                        String lab = android.text.TextUtils.ellipsize((String) data.get(i)[0], t, Math.max(1, labelW - ts * 0.4f), android.text.TextUtils.TruncateAt.END).toString();
+                        cv.drawText(lab, b.left, cy, t);
+                        cv.drawText(num(v), b.left + labelW + len + ts * 0.3f, cy, t);
+                    }
+                }
+                break;
+            }
+            default: {
+                float bottomRoom = e.labels ? ts * 1.6f : 0, topRoom = e.labels ? ts * 1.4f : 0;
+                float plotH = b.height() - bottomRoom - topRoom, base = b.bottom - bottomRoom;
+                float col = b.width() / n;
+                Paint axis = new Paint(Paint.ANTI_ALIAS_FLAG);
+                axis.setColor(withOpacity((e.color & 0xFFFFFF) | 0x55000000, e.opacity));
+                axis.setStrokeWidth(Math.max(1, width * 0.002f));
+                cv.drawLine(b.left, base, b.right, base, axis);
+                t.setTextAlign(Paint.Align.CENTER);
+                Path line = new Path();
+                for (int i = 0; i < n; i++) {
+                    float v = (Float) data.get(i)[1];
+                    float h = plotH * v / max, cx = b.left + col * i + col / 2;
+                    if (e.format == 2) {
+                        if (i == 0) line.moveTo(cx, base - h);
+                        else line.lineTo(cx, base - h);
+                    } else {
+                        float bw = col * 0.62f, r = bw * 0.14f;
+                        p.setColor(withOpacity(chartColour(e, i), e.opacity));
+                        cv.drawRoundRect(cx - bw / 2, base - h, cx + bw / 2, base + 0.5f, r, r, p);
+                    }
+                    if (e.labels) {
+                        String lab = android.text.TextUtils.ellipsize((String) data.get(i)[0], t, Math.max(1, col * 0.96f), android.text.TextUtils.TruncateAt.END).toString();
+                        cv.drawText(lab, cx, b.bottom - ts * 0.3f, t);
+                        cv.drawText(num(v), cx, base - h - ts * 0.35f, t);
+                    }
+                }
+                if (e.format == 2) {
+                    Paint lp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    lp.setStyle(Paint.Style.STROKE);
+                    lp.setStrokeWidth(Math.max(2, width * 0.008f));
+                    lp.setStrokeJoin(Paint.Join.ROUND);
+                    lp.setStrokeCap(Paint.Cap.ROUND);
+                    lp.setColor(withOpacity(e.fill, e.opacity));
+                    cv.drawPath(line, lp);
+                    p.setColor(withOpacity(e.fill, e.opacity));
+                    for (int i = 0; i < n; i++) {
+                        float v = (Float) data.get(i)[1];
+                        cv.drawCircle(b.left + col * i + col / 2, base - plotH * v / max, Math.max(3, width * 0.01f), p);
+                    }
+                }
+                break;
+            }
+        }
     }
 
     /** A shape's fill, then its border; a line is drawn with its own look and ends. */
@@ -971,6 +1413,237 @@ final class WidgetDesign {
         Bitmap b = thumbnail(c, widthPx);
         showPage(was);
         return b;
+    }
+
+    // ---------------------------------------------------------------- project folders
+
+    private static android.content.SharedPreferences folderPrefs(Context c) {
+        return c.getSharedPreferences("craft", Context.MODE_PRIVATE);
+    }
+
+    /** Folders, in the order made; with any a design names that the list lost. */
+    static List<String> folders(Context c) {
+        ArrayList<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(folderPrefs(c).getString("folders", "[]"));
+            for (int i = 0; i < a.length(); i++) if (!out.contains(a.getString(i))) out.add(a.getString(i));
+        } catch (Exception ignored) {
+            // A broken list starts again.
+        }
+        for (WidgetDesign d : all(c)) if (!d.folder.isEmpty() && !out.contains(d.folder)) out.add(d.folder);
+        return out;
+    }
+
+    private static void keepFolders(Context c, List<String> names) {
+        folderPrefs(c).edit().putString("folders", new JSONArray(names).toString()).apply();
+    }
+
+    /** Makes a folder; false if the name is empty or taken. */
+    static boolean addFolder(Context c, String name) {
+        String n = name == null ? "" : name.trim();
+        List<String> all = folders(c);
+        if (n.isEmpty() || all.contains(n)) return false;
+        all.add(n);
+        keepFolders(c, all);
+        return true;
+    }
+
+    static void renameFolder(Context c, String from, String to) {
+        String n = to == null ? "" : to.trim();
+        List<String> all = folders(c);
+        if (n.isEmpty() || all.contains(n) || !all.contains(from)) return;
+        all.set(all.indexOf(from), n);
+        keepFolders(c, all);
+        for (WidgetDesign d : all(c)) if (d.folder.equals(from)) {
+            d.folder = n;
+            d.saveQuietly(c);
+        }
+    }
+
+    /** Deletes a folder; its designs are kept, with no folder. */
+    static void deleteFolder(Context c, String name) {
+        List<String> all = folders(c);
+        all.remove(name);
+        keepFolders(c, all);
+        for (WidgetDesign d : all(c)) if (d.folder.equals(name)) {
+            d.folder = "";
+            d.saveQuietly(c);
+        }
+    }
+
+    /** Saves without counting as a change, so the order of designs stays. */
+    void saveQuietly(Context c) {
+        File f = new File(dir(c), id + ".json");
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            out.write(toJson().getBytes(StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            Ui.warn("Design not saved", e);
+        }
+    }
+
+    // ---------------------------------------------------------------- ready-made pages
+
+    static final String[] PAGE_TEMPLATES = {"Event poster", "Birthday card", "Weekly planner", "Quote post", "Story", "Report slide"};
+
+    private static Element words(String s, float x, float y, float w, float size, int font, int colour, int align) {
+        Element e = new Element(TEXT);
+        e.text = s;
+        e.x = x;
+        e.y = y;
+        e.w = w;
+        e.size = size;
+        e.font = font;
+        e.color = colour;
+        e.align = align;
+        return e;
+    }
+
+    private static Element shape(int kind, float x, float y, float w, float h, int colour) {
+        Element e = new Element(SHAPE);
+        e.shape = kind;
+        e.x = x;
+        e.y = y;
+        e.w = w;
+        e.h = h;
+        e.color = colour;
+        return e;
+    }
+
+    /** A ready-made page design: the size of its kind, with words, shapes and pictures to change. */
+    static WidgetDesign pageTemplate(Context c, int which) {
+        WidgetDesign d;
+        switch (which) {
+            case 0: {
+                d = page(PAPER_PX[1][0], PAPER_PX[1][1], 2);
+                d.style.color = 0xFF1D2A44;
+                Element sun = shape(BURST, 0.78f, 0.17f, 0.36f, 0.36f, 0xFFE3A857);
+                sun.sides = 16;
+                sun.angle = 8;
+                d.elements.add(sun);
+                Element when = words("SAT\n14 JUNE", 0.78f, 0.17f, 0.3f, 0.042f, 2, 0xFF1D2A44, 1);
+                when.angle = 8;
+                d.elements.add(when);
+                Element head = words("Summer\nfair", 0.42f, 0.42f, 0.78f, 0.16f, 2, 0xFFFFFFFF, 0);
+                head.line = 0.9f;
+                d.elements.add(head);
+                Element line = shape(LINE, 0.3f, 0.6f, 0.52f, 0.008f, 0xFFE3A857);
+                d.elements.add(line);
+                Element more = words("Music · food · games\nOn the green, from noon\nEveryone welcome", 0.42f, 0.7f, 0.76f, 0.04f, 0, 0xD9FFFFFF, 0);
+                more.line = 1.3f;
+                d.elements.add(more);
+                Element tag = shape(PILL, 0.3f, 0.88f, 0.48f, 0.09f, 0xFFD0603F);
+                d.elements.add(tag);
+                d.elements.add(words("Free entry", 0.3f, 0.88f, 0.44f, 0.04f, 2, 0xFFFFFFFF, 1));
+                break;
+            }
+            case 1: {
+                d = page(PAPER_PX[9][0], PAPER_PX[9][1], 1);
+                d.style.color = 0xFFF8DDE3;
+                d.style.texture = WidgetStyle.DOTS;
+                Element ring = shape(CIRCLE, 0.5f, 0.42f, 0.74f, 0.74f, 0xFFFFFFFF);
+                d.elements.add(ring);
+                Element hb = words("Happy\nbirthday!", 0.5f, 0.42f, 0.7f, 0.13f, 6, 0xFFB03A5B, 1);
+                hb.line = 0.95f;
+                d.elements.add(hb);
+                d.elements.add(words("Wishing you a wonderful year ahead", 0.5f, 0.82f, 0.8f, 0.05f, 4, 0xFF6A3848, 1));
+                String[][] picks = {{"balloon", "0.18", "0.14", "0.24", "-12"}, {"party popper", "0.84", "0.66", "0.22", "10"}, {"birthday cake", "0.2", "0.66", "0.2", "-6"}};
+                for (String[] pk : picks) {
+                    String id = first(c, pk[0]);
+                    if (id == null) continue;
+                    Element s = new Element(STICKER);
+                    s.ref = id;
+                    s.x = Float.parseFloat(pk[1]);
+                    s.y = Float.parseFloat(pk[2]);
+                    s.w = Float.parseFloat(pk[3]);
+                    s.angle = Float.parseFloat(pk[4]);
+                    d.elements.add(s);
+                }
+                break;
+            }
+            case 2: {
+                d = page(PAPER_PX[1][1], PAPER_PX[1][0], 2);
+                d.style.color = 0xFFF6F1EA;
+                d.style.texture = WidgetStyle.PAPER;
+                d.elements.add(words("This week", 0.06f + 0.3f, 0.1f, 0.6f, 0.05f, 2, 0xFF22170F, 0));
+                Element t = new Element(TABLE);
+                t.text = "Mon\tTue\tWed\tThu\tFri\tSat\tSun\n\t\t\t\t\t\t\n\t\t\t\t\t\t\n\t\t\t\t\t\t\n\t\t\t\t\t\t";
+                t.x = 0.39f;
+                t.y = 0.58f;
+                t.w = 0.7f;
+                t.h = 0.5f;
+                t.size = 0.016f;
+                t.bold = true;
+                t.fill = 0xFF4F8A8B;
+                t.color = 0xFF22170F;
+                t.stroke = 0x6622170F;
+                t.strokeW = 0.003f;
+                d.elements.add(t);
+                Element todo = new Element(STICKY);
+                todo.text = "To do\n\n·\n·\n·";
+                todo.x = 0.88f;
+                todo.y = 0.55f;
+                todo.w = 0.18f;
+                todo.h = 0.24f;
+                todo.size = 0.018f;
+                todo.font = 6;
+                todo.align = 0;
+                todo.color = 0xFFFFE58A;
+                todo.stroke = 0xFF3A2A12;
+                todo.angle = 3;
+                d.elements.add(todo);
+                break;
+            }
+            case 3: {
+                d = page(PAPER_PX[6][0], PAPER_PX[6][1], 0);
+                d.style.color = 0xFF22170F;
+                d.elements.add(words("“", 0.2f, 0.2f, 0.3f, 0.3f, 4, 0xFFE3A857, 0));
+                Element q = words("Small steps every day add up to big things.", 0.5f, 0.5f, 0.78f, 0.075f, 4, 0xFFF6ECDF, 0);
+                q.line = 1.15f;
+                d.elements.add(q);
+                d.elements.add(shape(LINE, 0.2f, 0.74f, 0.18f, 0.006f, 0xFFE3A857));
+                d.elements.add(words("YOUR NAME", 0.5f, 0.8f, 0.78f, 0.032f, 0, 0xB3F6ECDF, 0));
+                d.elements.get(d.elements.size() - 1).letter = 0.2f;
+                break;
+            }
+            case 4: {
+                d = page(PAPER_PX[7][0], PAPER_PX[7][1], 0);
+                d.style.color = 0xFFE9DCC6;
+                d.style.texture = WidgetStyle.LINEN;
+                Element ph = new Element(PHOTO);
+                ph.x = 0.5f;
+                ph.y = 0.38f;
+                ph.w = 0.84f;
+                ph.h = 1.0f;
+                ph.shadow = true;
+                d.elements.add(ph);
+                d.elements.add(words("Weekend away", 0.5f, 0.75f, 0.84f, 0.1f, 6, 0xFF2B2118, 1));
+                d.elements.add(words("Tap the photo frame, then Replace, to put your own picture in.", 0.5f, 0.84f, 0.8f, 0.04f, 0, 0xB32B2118, 1));
+                break;
+            }
+            default: {
+                d = page(PAPER_PX[5][0], PAPER_PX[5][1], 0);
+                d.style.color = 0xFFFFFFFF;
+                d.elements.add(shape(SQUARE, 0.02f, 0.5f, 0.04f, 0.5625f, 0xFF4F8A8B));
+                d.elements.add(words("How the year went", 0.3f, 0.14f, 0.5f, 0.04f, 2, 0xFF22170F, 0));
+                Element t = words("Sales grew every quarter\nSpring was the best season\nNew shop opened in May", 0.27f, 0.55f, 0.42f, 0.02f, 0, 0xFF3A2A1E, 0);
+                t.list = 1;
+                t.line = 1.6f;
+                d.elements.add(t);
+                Element ch = new Element(CHART);
+                ch.text = "Q1, 12\nQ2, 18\nQ3, 26\nQ4, 31";
+                ch.x = 0.72f;
+                ch.y = 0.55f;
+                ch.w = 0.44f;
+                ch.h = 0.36f;
+                ch.size = 0.016f;
+                ch.color = 0xFF3A2A1E;
+                ch.fill = 0xFF4F8A8B;
+                d.elements.add(ch);
+                break;
+            }
+        }
+        d.name = PAGE_TEMPLATES[which];
+        return d;
     }
 
     // ---------------------------------------------------------------- ready-made starts
