@@ -48,7 +48,7 @@ final class WidgetDesign {
             "Month", "Agenda", "Week", "Countdown", "Date badge", "Analog clock", "Checklist", "Starred files", "Quick button"};
     static final String[] WEEK_STARTS = {"As this phone does", "Monday", "Sunday"};
     static final String[] AGENDAS = {"Coming up", "Today only"};
-    static final String[] DIALS = {"Ticks", "Numbers", "Dots"};
+    static final String[] DIALS = ClockFaces.NAMES;
     static final String[] BUTTON_LOOKS = {"Pill with words", "Round, icon only"};
     static final String[] BRUSHES = {"Pen", "Marker", "Highlighter"};
     static final String[] EFFECTS = {"None", "Drop shadow", "Lift", "Glow", "Echo", "Glitch", "Neon", "Outline"};
@@ -182,6 +182,11 @@ final class WidgetDesign {
         boolean onClick;
         /** Centres along the path, in units of the design's width, ending where the part is. */
         float[] motion;
+        // A gradient from the main colour to a second one: 0 none, 1 across at an angle, 2 out from the middle.
+        int gradient, color2 = 0xFF6B4BD8;
+        float gradAngle;
+        // Calendar and clock options: bits of what to show, how today looks, the title, which month, days ahead.
+        int opts, look, title, shift, days;
 
         Element(int type) { this.type = type; }
 
@@ -207,6 +212,12 @@ final class WidgetDesign {
             if (anim != 0) o.put("anim", anim);
             if (loop != 0) o.put("loop", loop);
             if (onClick) o.put("onClick", true);
+            if (gradient != 0) o.put("gradient", gradient).put("color2", color2).put("gradAngle", gradAngle);
+            if (opts != 0) o.put("opts", opts);
+            if (look != 0) o.put("look", look);
+            if (title != 0) o.put("title", title);
+            if (shift != 0) o.put("shift", shift);
+            if (days != 0) o.put("days", days);
             if (motion != null) {
                 JSONArray m = new JSONArray();
                 for (float v : motion) m.put(Math.round(v * 10000) / 10000.0);
@@ -279,6 +290,14 @@ final class WidgetDesign {
             e.anim = Math.max(0, Math.min(ANIMS.length - 1, o.optInt("anim", 0)));
             e.loop = Math.max(0, Math.min(LOOPS.length - 1, o.optInt("loop", 0)));
             e.onClick = o.optBoolean("onClick", false);
+            e.gradient = Math.max(0, Math.min(2, o.optInt("gradient", 0)));
+            e.color2 = o.optInt("color2", 0xFF6B4BD8);
+            e.gradAngle = (float) o.optDouble("gradAngle", 0);
+            e.opts = o.optInt("opts", 0);
+            e.look = Math.max(0, Math.min(3, o.optInt("look", 0)));
+            e.title = Math.max(0, Math.min(MONTH_TITLES.length - 1, o.optInt("title", 0)));
+            e.shift = Math.max(0, Math.min(2, o.optInt("shift", 0)));
+            e.days = Math.max(0, Math.min(60, o.optInt("days", 0)));
             JSONArray mo = o.optJSONArray("motion");
             if (mo != null && mo.length() >= 4) {
                 e.motion = new float[mo.length() / 2 * 2];
@@ -670,10 +689,12 @@ final class WidgetDesign {
         int boxW = Math.max(1, Math.round(e.w * width));
         String s = styled(say(c, e), e);
         String key = s + "\u0000" + e.type + "," + boxW + "," + width + "," + e.size + "," + e.font + "," + e.bold + e.italic + e.underline + e.strike
-                + "," + e.letter + "," + e.line + "," + e.align + "," + e.color + "," + e.opacity + "," + e.shadow;
+                + "," + e.letter + "," + e.line + "," + e.align + "," + e.color + "," + e.opacity + "," + e.shadow
+                + "," + e.gradient + "," + e.color2 + "," + e.gradAngle;
         StaticLayout got = layouts.get(key);
         if (got != null) return got;
         got = buildLayout(e, width, boxW, s);
+        if (e.gradient != 0) got.getPaint().setShader(gradient(e, new RectF(0, 0, got.getWidth(), got.getHeight()), e.color));
         layouts.put(key, got);
         return got;
     }
@@ -809,17 +830,19 @@ final class WidgetDesign {
     }
 
     /** What is on from now: the next two weeks, or today only; done tasks and past events left out. */
-    static List<CalendarStore.Occurrence> upcoming(Context c, boolean todayOnly) {
-        return live("upcoming " + todayOnly + " " + LocalDate.now(), () -> readUpcoming(c, todayOnly));
+    static List<CalendarStore.Occurrence> upcoming(Context c, boolean todayOnly) { return upcoming(c, todayOnly ? 1 : 14); }
+
+    static List<CalendarStore.Occurrence> upcoming(Context c, int days) {
+        return live("upcoming " + days + " " + LocalDate.now(), () -> readUpcoming(c, days));
     }
 
-    private static List<CalendarStore.Occurrence> readUpcoming(Context c, boolean todayOnly) {
+    private static List<CalendarStore.Occurrence> readUpcoming(Context c, int days) {
         ArrayList<CalendarStore.Occurrence> out = new ArrayList<>();
         try {
             CalendarStore store = CalendarStore.open(c);
             long now = System.currentTimeMillis();
             LocalDate today = LocalDate.now();
-            for (CalendarStore.Occurrence o : store.between(store.startOfDay(today), store.startOfDay(today.plusDays(todayOnly ? 1 : 14)))) {
+            for (CalendarStore.Occurrence o : store.between(store.startOfDay(today), store.startOfDay(today.plusDays(Math.max(1, days))))) {
                 if (o.done() || (o.end <= now && !o.event.allDay)) continue;
                 out.add(o);
             }
@@ -843,6 +866,23 @@ final class WidgetDesign {
         return p;
     }
 
+    static void centredText(Canvas cv, String s, float x, float y, TextPaint p) { centred(cv, s, x, y, p); }
+
+    /** A gradient from one colour to the element's second, across it at its angle or out from its middle; null for none. */
+    static android.graphics.Shader gradient(Element e, RectF b, int from) {
+        if (e.gradient == 0 || b.width() <= 0 || b.height() <= 0) return null;
+        int c1 = withOpacity(from, e.opacity), c2 = withOpacity(e.color2, e.opacity);
+        if (e.gradient == 2) {
+            return new android.graphics.RadialGradient(b.centerX(), b.centerY(), Math.max(1, Math.max(b.width(), b.height()) * 0.6f), c1, c2,
+                    android.graphics.Shader.TileMode.CLAMP);
+        }
+        double a = Math.toRadians(e.gradAngle);
+        float dx = (float) Math.cos(a), dy = (float) Math.sin(a);
+        float half = (Math.abs(dx) * b.width() + Math.abs(dy) * b.height()) / 2;
+        return new android.graphics.LinearGradient(b.centerX() - dx * half, b.centerY() - dy * half, b.centerX() + dx * half, b.centerY() + dy * half,
+                c1, c2, android.graphics.Shader.TileMode.CLAMP);
+    }
+
     /** Text centred on a point, up and down as well as across. */
     private static void centred(Canvas cv, String s, float x, float y, TextPaint p) {
         Paint.FontMetrics fm = p.getFontMetrics();
@@ -854,79 +894,200 @@ final class WidgetDesign {
     /** The colour that reads on a background: dark ink on light, white on dark. */
     static int inkOn(int bg) { return (bg >>> 24) < 60 || luminance(bg) > 0.6f ? 0xFF22170F : 0xFFFFFFFF; }
 
-    /** This month: its name, the days of the week, and the days, today ringed, days with something on dotted. */
-    static void drawMonth(Context c, Canvas cv, Element e, RectF b, float width) {
-        LocalDate today = LocalDate.now(), first = today.withDayOfMonth(1);
-        java.time.DayOfWeek start = firstDay(e);
-        int lead = (first.getDayOfWeek().getValue() - start.getValue() + 7) % 7;
-        int days = today.lengthOfMonth(), weeks = (lead + days + 6) / 7;
-        float rows = weeks + 2.3f, rh = b.height() / rows, cw = b.width() / 7;
-        float ts = Math.min(e.size * width, rh * 0.52f);
-        TextPaint head = partPaint(e, width, ts * 1.15f, e.color, true);
-        String title = today.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale.getDefault()));
-        Paint.FontMetrics fm = head.getFontMetrics();
-        cv.drawText(title, b.left + cw * 0.2f, b.top + rh * 0.65f - (fm.ascent + fm.descent) / 2, head);
-        TextPaint dayNames = partPaint(e, width, ts * 0.8f, (e.color & 0xFFFFFF) | 0x99000000, true);
-        for (int k = 0; k < 7; k++) {
-            java.time.DayOfWeek d = start.plus(k);
-            String n = d.getDisplayName(java.time.format.TextStyle.NARROW, Locale.getDefault());
-            centred(cv, n, b.left + cw * (k + 0.5f), b.top + rh * 1.65f, dayNames);
-        }
-        java.util.Set<LocalDate> busy = busyDays(c, first, first.plusDays(days - 1));
-        TextPaint num = partPaint(e, width, ts, e.color, false);
-        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG), dot = new Paint(Paint.ANTI_ALIAS_FLAG);
-        ring.setColor(withOpacity(e.fill, e.opacity));
-        dot.setColor(withOpacity(e.fill, e.opacity));
-        for (int i = 0; i < days; i++) {
-            int cell = lead + i, row = cell / 7, col = cell % 7;
-            float cx = b.left + cw * (col + 0.5f), cy = b.top + rh * (row + 2.3f + 0.5f);
-            LocalDate d = first.plusDays(i);
-            boolean isToday = d.equals(today);
-            if (isToday) {
-                cv.drawCircle(cx, cy, Math.min(cw, rh) * 0.46f, ring);
-                TextPaint t = partPaint(e, width, ts, inkOn(e.fill), true);
-                centred(cv, String.valueOf(i + 1), cx, cy, t);
-            } else {
-                centred(cv, String.valueOf(i + 1), cx, cy, num);
-            }
-            if (busy.contains(d) && !isToday) cv.drawCircle(cx, cy + rh * 0.36f, Math.max(1, rh * 0.06f), dot);
+    // Options for the calendar parts, as bits of Element.opts.
+    static final int MO_NO_TITLE = 1, MO_NO_DAYS = 2, MO_WEEK_NUMBERS = 4, MO_DIM_PAST = 8, MO_WEEKENDS = 16, MO_GRID = 32,
+            MO_NO_DOTS = 64, MO_OTHER_DAYS = 128;
+    static final int WK_NO_DAYS = 1, WK_DIM_PAST = 2, WK_NO_DOTS = 4, WK_WEEKENDS = 8, WK_LETTERS = 16;
+    static final int AG_NO_HEADINGS = 1, AG_NO_TIMES = 2, AG_PLACES = 4, AG_NO_BARS = 8, AG_NO_ALL_DAY = 16;
+    static final int CD_WEEKS = 1, CD_NO_LABEL = 2, CD_RING = 4;
+    static final int BD_NO_WEEKDAY = 1;
+    static final String[] TODAY_LOOKS = {"Filled circle", "Ring", "Square", "Underline"};
+    static final String[] MONTH_TITLES = {"December 2026", "December", "DEC 2026", "Dec"};
+    static final String[] MONTH_SHOWN = {"This month", "Next month", "Last month"};
+    static final int[] AGENDA_DAYS = {1, 3, 7, 14, 30};
+    static final String[] BADGE_LOOKS = {"Desk calendar", "Round stamp", "Simple"};
+
+    static String monthTitle(LocalDate d, int style) {
+        switch (style) {
+            case 1: return d.format(DateTimeFormatter.ofPattern("LLLL", Locale.getDefault()));
+            case 2: return d.format(DateTimeFormatter.ofPattern("LLL yyyy", Locale.getDefault())).toUpperCase(Locale.getDefault()).replace(".", "");
+            case 3: return d.format(DateTimeFormatter.ofPattern("LLL", Locale.getDefault())).replace(".", "");
+            default: return d.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale.getDefault()));
         }
     }
 
-    /** This week, a day a column: its letter and date, today lit, days with something on dotted. */
+    private static boolean weekend(LocalDate d) {
+        java.time.DayOfWeek w = d.getDayOfWeek();
+        return w == java.time.DayOfWeek.SATURDAY || w == java.time.DayOfWeek.SUNDAY;
+    }
+
+    /** Today marked: a filled circle, a ring, a square or a line under it. Returns the ink for its number. */
+    private static int markToday(Canvas cv, Element e, float cx, float cy, float rad, float textH) {
+        Paint m = new Paint(Paint.ANTI_ALIAS_FLAG);
+        m.setColor(withOpacity(e.fill, e.opacity));
+        switch (e.look) {
+            case 1:
+                m.setStyle(Paint.Style.STROKE);
+                m.setStrokeWidth(Math.max(1, rad * 0.14f));
+                cv.drawCircle(cx, cy, rad * 0.92f, m);
+                return e.color;
+            case 2:
+                cv.drawRoundRect(cx - rad, cy - rad, cx + rad, cy + rad, rad * 0.25f, rad * 0.25f, m);
+                return inkOn(e.fill);
+            case 3:
+                m.setStrokeWidth(Math.max(1, rad * 0.16f));
+                m.setStrokeCap(Paint.Cap.ROUND);
+                cv.drawLine(cx - rad * 0.55f, cy + textH * 0.62f, cx + rad * 0.55f, cy + textH * 0.62f, m);
+                return e.fill;
+            default:
+                cv.drawCircle(cx, cy, rad, m);
+                return inkOn(e.fill);
+        }
+    }
+
+    /** A month: its name, the days of the week, and the days, today marked, days with something on dotted. */
+    static void drawMonth(Context c, Canvas cv, Element e, RectF b, float width) {
+        LocalDate today = LocalDate.now();
+        int shift = e.shift == 2 ? -1 : e.shift;
+        LocalDate first = today.withDayOfMonth(1).plusMonths(shift);
+        java.time.DayOfWeek start = firstDay(e);
+        int lead = (first.getDayOfWeek().getValue() - start.getValue() + 7) % 7;
+        int days = first.lengthOfMonth(), weeks = (lead + days + 6) / 7;
+        boolean title = (e.opts & MO_NO_TITLE) == 0, names = (e.opts & MO_NO_DAYS) == 0, numbers = (e.opts & MO_WEEK_NUMBERS) != 0;
+        float top = (title ? 1.3f : 0) + (names ? 1f : 0);
+        float rows = weeks + top, rh = b.height() / rows;
+        int cols = numbers ? 8 : 7;
+        float cw = b.width() / (cols - (numbers ? 0.4f : 0)), left = b.left + (numbers ? cw * 0.6f : 0);
+        float ts = Math.min(e.size * width, rh * 0.52f);
+        if (title) {
+            TextPaint head = partPaint(e, width, ts * 1.15f, e.color, true);
+            head.setShader(gradient(e, b, e.color));
+            Paint.FontMetrics fm = head.getFontMetrics();
+            String t = monthTitle(first, e.title);
+            float x = e.align == 1 ? b.centerX() - head.measureText(t) / 2 : e.align == 2 ? b.right - head.measureText(t) - cw * 0.2f : left + cw * 0.2f;
+            cv.drawText(t, x, b.top + rh * 0.65f - (fm.ascent + fm.descent) / 2, head);
+        }
+        float rowsTop = b.top + rh * top;
+        if (names) {
+            TextPaint dayNames = partPaint(e, width, ts * 0.8f, (e.color & 0xFFFFFF) | 0x99000000, true);
+            for (int k = 0; k < 7; k++) {
+                java.time.DayOfWeek d = start.plus(k);
+                String n = d.getDisplayName(java.time.format.TextStyle.NARROW, Locale.getDefault());
+                if ((e.opts & MO_WEEKENDS) != 0 && (d == java.time.DayOfWeek.SATURDAY || d == java.time.DayOfWeek.SUNDAY)) {
+                    dayNames.setColor(withOpacity((e.stroke & 0xFFFFFF) | 0xCC000000, e.opacity));
+                } else {
+                    dayNames.setColor(withOpacity((e.color & 0xFFFFFF) | 0x99000000, e.opacity));
+                }
+                centred(cv, n, left + cw * (k + 0.5f), rowsTop - rh * 0.35f, dayNames);
+            }
+        }
+        if ((e.opts & MO_GRID) != 0) {
+            Paint g = new Paint(Paint.ANTI_ALIAS_FLAG);
+            g.setColor(withOpacity((e.color & 0xFFFFFF) | 0x26000000, e.opacity));
+            g.setStrokeWidth(Math.max(1, width * 0.0015f));
+            for (int r = 0; r <= weeks; r++) cv.drawLine(left, rowsTop + rh * r, left + cw * 7, rowsTop + rh * r, g);
+            for (int k = 0; k <= 7; k++) cv.drawLine(left + cw * k, rowsTop, left + cw * k, rowsTop + rh * weeks, g);
+        }
+        java.util.Set<LocalDate> busy = (e.opts & MO_NO_DOTS) != 0 ? new java.util.HashSet<>()
+                : busyDays(c, first.minusDays(lead), first.plusDays(weeks * 7L - lead - 1));
+        TextPaint num = partPaint(e, width, ts, e.color, false);
+        Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        dot.setColor(withOpacity(e.fill, e.opacity));
+        Paint.FontMetrics nm = num.getFontMetrics();
+        float textH = nm.descent - nm.ascent;
+        if (numbers) {
+            TextPaint wn = partPaint(e, width, ts * 0.7f, (e.color & 0xFFFFFF) | 0x80000000, false);
+            java.time.temporal.WeekFields wf = java.time.temporal.WeekFields.of(start, 4);
+            for (int r = 0; r < weeks; r++) {
+                LocalDate d = first.minusDays(lead).plusDays(r * 7L);
+                centred(cv, String.valueOf(d.get(wf.weekOfWeekBasedYear())), b.left + cw * 0.3f, rowsTop + rh * (r + 0.5f), wn);
+            }
+        }
+        for (int cell = 0; cell < weeks * 7; cell++) {
+            int i = cell - lead, row = cell / 7, col = cell % 7;
+            boolean inMonth = i >= 0 && i < days;
+            if (!inMonth && (e.opts & MO_OTHER_DAYS) == 0) continue;
+            LocalDate d = first.plusDays(i);
+            float cx = left + cw * (col + 0.5f), cy = rowsTop + rh * (row + 0.5f);
+            boolean isToday = d.equals(today);
+            int ink = e.color;
+            if ((e.opts & MO_WEEKENDS) != 0 && weekend(d)) ink = e.stroke;
+            int alpha = 0xFF;
+            if (!inMonth) alpha = 0x55;
+            else if ((e.opts & MO_DIM_PAST) != 0 && d.isBefore(today)) alpha = 0x66;
+            if (isToday) ink = markToday(cv, e, cx, cy, Math.min(cw, rh) * 0.46f, textH);
+            num.setColor(withOpacity((ink & 0xFFFFFF) | (alpha << 24), e.opacity));
+            num.setFakeBoldText(isToday);
+            centred(cv, String.valueOf(d.getDayOfMonth()), cx, cy, num);
+            if (busy.contains(d) && !(isToday && e.look != 1 && e.look != 3)) cv.drawCircle(cx, cy + rh * 0.36f, Math.max(1, rh * 0.06f), dot);
+        }
+    }
+
+    /** This week, a day a column: its name and date, today lit, days with something on dotted. */
     static void drawWeek(Context c, Canvas cv, Element e, RectF b, float width) {
         LocalDate today = LocalDate.now();
         java.time.DayOfWeek start = firstDay(e);
         LocalDate first = today.minusDays((today.getDayOfWeek().getValue() - start.getValue() + 7) % 7);
-        java.util.Set<LocalDate> busy = busyDays(c, first, first.plusDays(6));
-        float cw = b.width() / 7, ts = Math.min(e.size * width, b.height() * 0.3f);
+        java.util.Set<LocalDate> busy = (e.opts & WK_NO_DOTS) != 0 ? new java.util.HashSet<>() : busyDays(c, first, first.plusDays(6));
+        boolean names = (e.opts & WK_NO_DAYS) == 0;
+        float cw = b.width() / 7, ts = Math.min(e.size * width, b.height() * (names ? 0.3f : 0.45f));
         Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
         pill.setColor(withOpacity(e.fill, e.opacity));
         for (int k = 0; k < 7; k++) {
             LocalDate d = first.plusDays(k);
             float cx = b.left + cw * (k + 0.5f);
             boolean isToday = d.equals(today);
+            int ink = (e.opts & WK_WEEKENDS) != 0 && weekend(d) ? e.stroke : e.color;
             if (isToday) {
                 float r = Math.min(cw * 0.42f, b.height() * 0.3f);
-                cv.drawRoundRect(cx - r, b.top + b.height() * 0.04f, cx + r, b.bottom - b.height() * 0.04f, r, r, pill);
+                if (e.look == 1) {
+                    Paint ring = new Paint(pill);
+                    ring.setStyle(Paint.Style.STROKE);
+                    ring.setStrokeWidth(Math.max(1, r * 0.12f));
+                    cv.drawRoundRect(cx - r, b.top + b.height() * 0.04f, cx + r, b.bottom - b.height() * 0.04f, r, r, ring);
+                } else if (e.look == 3 || e.look == 2) {
+                    cv.drawRoundRect(cx - r * 0.6f, b.bottom - b.height() * 0.1f, cx + r * 0.6f, b.bottom - b.height() * 0.04f, r, r, pill);
+                    ink = e.fill;
+                } else {
+                    cv.drawRoundRect(cx - r, b.top + b.height() * 0.04f, cx + r, b.bottom - b.height() * 0.04f, r, r, pill);
+                    ink = inkOn(e.fill);
+                }
             }
-            int ink = isToday ? inkOn(e.fill) : e.color;
-            TextPaint letter = partPaint(e, width, ts * 0.75f, isToday ? ink : (ink & 0xFFFFFF) | 0x99000000, true);
-            centred(cv, d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()), cx, b.top + b.height() * 0.3f, letter);
-            TextPaint num = partPaint(e, width, ts, ink, isToday);
-            centred(cv, String.valueOf(d.getDayOfMonth()), cx, b.top + b.height() * 0.62f, num);
+            int a = (e.opts & WK_DIM_PAST) != 0 && d.isBefore(today) ? 0x66 : 0xFF;
+            if (names) {
+                TextPaint letter = partPaint(e, width, ts * 0.75f, (ink & 0xFFFFFF) | ((isToday ? 0xFF : 0x99) * a / 0xFF << 24), true);
+                String n = d.getDayOfWeek().getDisplayName((e.opts & WK_LETTERS) != 0 ? java.time.format.TextStyle.NARROW : java.time.format.TextStyle.SHORT,
+                        Locale.getDefault());
+                centred(cv, n, cx, b.top + b.height() * 0.3f, letter);
+            }
+            TextPaint num = partPaint(e, width, ts, (ink & 0xFFFFFF) | (a << 24), isToday);
+            centred(cv, String.valueOf(d.getDayOfMonth()), cx, b.top + b.height() * (names ? 0.62f : 0.48f), num);
             if (busy.contains(d)) {
                 Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
-                dot.setColor(withOpacity(isToday ? ink : e.fill, e.opacity));
+                dot.setColor(withOpacity(isToday && e.look == 0 ? ink : e.fill, e.opacity));
                 cv.drawCircle(cx, b.top + b.height() * 0.84f, Math.max(1, b.height() * 0.035f), dot);
             }
         }
     }
 
+    /** How many days the agenda looks ahead. */
+    static int agendaDays(Element e) {
+        if (e.days > 0) return e.days;
+        return e.format == 1 ? 1 : 14;
+    }
+
     /** What is on, by day: a colour bar for each event's calendar, its time and its name. */
     static void drawAgenda(Context c, Canvas cv, Element e, RectF b, float width) {
-        List<CalendarStore.Occurrence> list = upcoming(c, e.format == 1);
-        float ts = e.size * width, line = ts * 1.55f;
+        int ahead = agendaDays(e);
+        List<CalendarStore.Occurrence> list = upcoming(c, ahead);
+        if ((e.opts & AG_NO_ALL_DAY) != 0) {
+            ArrayList<CalendarStore.Occurrence> timed = new ArrayList<>();
+            for (CalendarStore.Occurrence o : list) if (!o.event.allDay) timed.add(o);
+            list = timed;
+        }
+        boolean headings = (e.opts & AG_NO_HEADINGS) == 0 && ahead > 1, times = (e.opts & AG_NO_TIMES) == 0, bars = (e.opts & AG_NO_BARS) == 0;
+        boolean places = (e.opts & AG_PLACES) != 0;
+        float ts = e.size * width, line = ts * (places ? 2.4f : 1.55f);
         TextPaint head = partPaint(e, width, ts * 0.82f, e.fill, true);
         TextPaint name = partPaint(e, width, ts, e.color, false);
         TextPaint when = partPaint(e, width, ts * 0.82f, (e.color & 0xFFFFFF) | 0xA6000000, false);
@@ -936,7 +1097,7 @@ final class WidgetDesign {
         if (list.isEmpty()) {
             TextPaint t = partPaint(e, width, ts, (e.color & 0xFFFFFF) | 0xB3000000, false);
             Paint.FontMetrics fm = t.getFontMetrics();
-            cv.drawText(e.format == 1 ? "Nothing today" : "Nothing planned", b.left, y - fm.ascent, t);
+            cv.drawText(ahead == 1 ? "Nothing today" : "Nothing planned", b.left, y - fm.ascent, t);
             cv.restore();
             return;
         }
@@ -947,28 +1108,38 @@ final class WidgetDesign {
         for (CalendarStore.Occurrence o : list) {
             LocalDate d = store.dateOf(o.start);
             if (d.isBefore(today)) d = today;
-            if (!d.equals(shown) && e.format != 1) {
-                if (y + line > b.bottom) break;
+            if (!d.equals(shown) && headings) {
+                float hl = ts * 1.55f;
+                if (y + hl > b.bottom) break;
                 String label = d.equals(today) ? "Today" : d.equals(today.plusDays(1)) ? "Tomorrow"
                         : d.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()));
                 Paint.FontMetrics fm = head.getFontMetrics();
-                cv.drawText(label.toUpperCase(Locale.getDefault()), b.left, y + line * 0.75f - (fm.ascent + fm.descent) / 2 - line * 0.25f, head);
-                y += line * 0.9f;
+                cv.drawText(label.toUpperCase(Locale.getDefault()), b.left, y + hl * 0.5f - (fm.ascent + fm.descent) / 2, head);
+                y += hl * 0.9f;
                 shown = d;
             }
             if (y + line > b.bottom + 1) break;
-            Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG);
-            bar.setColor(withOpacity(store.colorOf(o.event) | 0xFF000000, e.opacity));
-            float bw = Math.max(2, ts * 0.22f);
-            cv.drawRoundRect(b.left, y + line * 0.12f, b.left + bw, y + line * 0.88f, bw / 2, bw / 2, bar);
-            String t = o.event.allDay ? "All day" : java.time.Instant.ofEpochMilli(o.start).atZone(java.time.ZoneId.systemDefault()).toLocalTime().format(tf);
-            float tx = b.left + bw + ts * 0.6f;
+            float bw = bars ? Math.max(2, ts * 0.22f) : 0;
+            if (bars) {
+                Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bar.setColor(withOpacity(store.colorOf(o.event) | 0xFF000000, e.opacity));
+                cv.drawRoundRect(b.left, y + line * 0.12f, b.left + bw, y + line * 0.88f, bw / 2, bw / 2, bar);
+            }
+            float tx = b.left + (bars ? bw + ts * 0.6f : 0);
             Paint.FontMetrics fm = name.getFontMetrics();
-            float base = y + line / 2 - (fm.ascent + fm.descent) / 2;
-            cv.drawText(t, tx, base, when);
-            float nx = tx + when.measureText(h24 ? "00:00" : "00:00 AM") + ts * 0.7f;
+            float base = places ? y + line * 0.36f - (fm.ascent + fm.descent) / 2 : y + line / 2 - (fm.ascent + fm.descent) / 2;
+            float nx = tx;
+            if (times) {
+                String t = o.event.allDay ? "All day" : java.time.Instant.ofEpochMilli(o.start).atZone(java.time.ZoneId.systemDefault()).toLocalTime().format(tf);
+                cv.drawText(t, tx, base, when);
+                nx = tx + when.measureText(h24 ? "00:00" : "00:00 AM") + ts * 0.7f;
+            }
             String title = o.event.title.isEmpty() ? "(No title)" : o.event.title;
             cv.drawText(android.text.TextUtils.ellipsize(title, name, Math.max(1, b.right - nx), android.text.TextUtils.TruncateAt.END).toString(), nx, base, name);
+            if (places && !o.event.place.isEmpty()) {
+                cv.drawText(android.text.TextUtils.ellipsize(o.event.place, when, Math.max(1, b.right - nx), android.text.TextUtils.TruncateAt.END).toString(),
+                        nx, base + ts * 1.1f, when);
+            }
             y += line;
         }
         cv.restore();
@@ -989,52 +1160,116 @@ final class WidgetDesign {
         long n = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), countdownDate(e));
         String what = e.text.trim().isEmpty() ? "the day" : e.text.trim();
         if (n == 0) return new String[] {"Today", what + "!"};
-        if (n < 0) return new String[] {String.valueOf(-n), (n == -1 ? "day since " : "days since ") + what};
-        return new String[] {String.valueOf(n), (n == 1 ? "day to " : "days to ") + what};
+        long a = Math.abs(n);
+        String to = n < 0 ? " since " : " to ";
+        if ((e.opts & CD_WEEKS) != 0 && a >= 7) {
+            long wk = a / 7, dd = a % 7;
+            String big = wk + (wk == 1 ? " week" : " weeks") + (dd > 0 ? " " + dd + (dd == 1 ? " day" : " days") : "");
+            return new String[] {big, to.trim() + " " + what};
+        }
+        return new String[] {String.valueOf(a), (a == 1 ? "day" : "days") + to + what};
     }
 
     static void drawCountdown(Canvas cv, Element e, RectF b, float width) {
         String[] w = countdownWords(e);
+        boolean label = (e.opts & CD_NO_LABEL) == 0;
         float ts = e.size * width;
-        TextPaint big = partPaint(e, width, Math.min(ts * 2.6f, b.height() * 0.62f), e.color, true);
-        while (big.measureText(w[0]) > b.width() * 0.95f && big.getTextSize() > 4) big.setTextSize(big.getTextSize() * 0.9f);
-        TextPaint small = partPaint(e, width, Math.min(ts, b.height() * 0.22f), e.fill, false);
-        while (small.measureText(w[1]) > b.width() && small.getTextSize() > 4) small.setTextSize(small.getTextSize() * 0.92f);
-        String label = w[1];
-        float total = big.getTextSize() * 1.02f + small.getTextSize() * 1.3f;
-        float top = b.centerY() - total / 2;
-        float x = e.align == 0 ? b.left : e.align == 2 ? b.right : b.centerX();
-        Paint.Align a = e.align == 0 ? Paint.Align.LEFT : e.align == 2 ? Paint.Align.RIGHT : Paint.Align.CENTER;
-        big.setTextAlign(a);
-        small.setTextAlign(a);
+        RectF area = new RectF(b);
+        if ((e.opts & CD_RING) != 0) {
+            // A ring that fills up as the day comes, over the last 30 days (or since the countdown began).
+            long n = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), countdownDate(e));
+            float f = n <= 0 ? 1 : Math.max(0, 1 - n / 30f);
+            float r = Math.min(b.width(), b.height()) / 2 * 0.92f;
+            Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(r * 0.12f);
+            ring.setStrokeCap(Paint.Cap.ROUND);
+            ring.setColor(withOpacity((e.fill & 0xFFFFFF) | 0x40000000, e.opacity));
+            RectF o = new RectF(b.centerX() - r, b.centerY() - r, b.centerX() + r, b.centerY() + r);
+            cv.drawArc(o, 0, 360, false, ring);
+            ring.setColor(withOpacity(e.fill, e.opacity));
+            ring.setShader(gradient(e, o, e.fill));
+            cv.drawArc(o, -90, 360 * f, false, ring);
+            float in = r * 0.72f;
+            area.set(b.centerX() - in, b.centerY() - in, b.centerX() + in, b.centerY() + in);
+        }
+        TextPaint big = partPaint(e, width, Math.min(ts * 2.6f, area.height() * (label ? 0.62f : 0.8f)), e.color, true);
+        while (big.measureText(w[0]) > area.width() * 0.95f && big.getTextSize() > 4) big.setTextSize(big.getTextSize() * 0.9f);
+        TextPaint small = partPaint(e, width, Math.min(ts, area.height() * 0.22f), e.fill, false);
+        while (small.measureText(w[1]) > area.width() && small.getTextSize() > 4) small.setTextSize(small.getTextSize() * 0.92f);
+        float total = big.getTextSize() * 1.02f + (label ? small.getTextSize() * 1.3f : 0);
+        float top = area.centerY() - total / 2;
+        boolean ringed = (e.opts & CD_RING) != 0;
+        float x = ringed || e.align == 1 ? area.centerX() : e.align == 0 ? area.left : area.right;
+        Paint.Align al = ringed || e.align == 1 ? Paint.Align.CENTER : e.align == 0 ? Paint.Align.LEFT : Paint.Align.RIGHT;
+        big.setTextAlign(al);
+        small.setTextAlign(al);
+        big.setShader(gradient(e, area, e.color));
         cv.drawText(w[0], x, top - big.getFontMetrics().ascent * 0.92f, big);
-        cv.drawText(label, x, top + big.getTextSize() * 1.02f - small.getFontMetrics().ascent, small);
+        if (label) cv.drawText(w[1], x, top + big.getTextSize() * 1.02f - small.getFontMetrics().ascent, small);
     }
 
-    /** A page torn off a desk calendar: the month on a band, the day big, the weekday under it. */
+    /** Today's date as a page torn off a desk calendar, a round stamp, or simply. */
     static void drawBadge(Canvas cv, Element e, RectF b, float width) {
         LocalDate d = LocalDate.now();
-        float r = Math.min(b.width(), b.height()) * 0.16f;
+        boolean weekday = (e.opts & BD_NO_WEEKDAY) == 0;
+        String month = d.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())).toUpperCase(Locale.getDefault()).replace(".", "");
+        String wd = d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault());
+        int ink = Math.abs(luminance(e.color) - luminance(e.stroke)) < 0.35f ? inkOn(e.stroke) : e.color;
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (e.look == 1) {
+            float r = Math.min(b.width(), b.height()) / 2;
+            p.setColor(withOpacity(e.stroke, e.opacity));
+            p.setShadowLayer(width * 0.01f, 0, width * 0.004f, 0x40000000);
+            cv.drawCircle(b.centerX(), b.centerY(), r, p);
+            p.clearShadowLayer();
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(r * 0.06f);
+            p.setColor(withOpacity(e.fill, e.opacity));
+            p.setShader(gradient(e, b, e.fill));
+            cv.drawCircle(b.centerX(), b.centerY(), r * 0.86f, p);
+            p.setShader(null);
+            TextPaint m = partPaint(e, width, r * 0.24f, e.fill, true);
+            m.setLetterSpacing(0.12f);
+            centred(cv, month, b.centerX(), b.centerY() - r * 0.42f, m);
+            TextPaint day = partPaint(e, width, r * 0.62f, ink, true);
+            centred(cv, String.valueOf(d.getDayOfMonth()), b.centerX(), b.centerY() + r * 0.04f, day);
+            if (weekday) centred(cv, wd, b.centerX(), b.centerY() + r * 0.5f, partPaint(e, width, r * 0.16f, (ink & 0xFFFFFF) | 0xA6000000, false));
+            return;
+        }
+        if (e.look == 2) {
+            TextPaint m = partPaint(e, width, b.height() * 0.2f, e.fill, true);
+            m.setLetterSpacing(0.12f);
+            centred(cv, month, b.centerX(), b.top + b.height() * 0.16f, m);
+            TextPaint day = partPaint(e, width, b.height() * 0.55f, e.color, true);
+            day.setShader(gradient(e, b, e.color));
+            centred(cv, String.valueOf(d.getDayOfMonth()), b.centerX(), b.top + b.height() * 0.55f, day);
+            if (weekday) centred(cv, wd, b.centerX(), b.top + b.height() * 0.9f, partPaint(e, width, b.height() * 0.13f, (e.color & 0xFFFFFF) | 0xA6000000, false));
+            return;
+        }
+        float r = Math.min(b.width(), b.height()) * 0.16f;
         p.setColor(withOpacity(e.stroke, e.opacity));
         p.setShadowLayer(width * 0.01f, 0, width * 0.004f, 0x40000000);
         cv.drawRoundRect(b, r, r, p);
         p.clearShadowLayer();
         float band = b.height() * 0.28f;
         p.setColor(withOpacity(e.fill, e.opacity));
+        p.setShader(gradient(e, b, e.fill));
         cv.save();
         cv.clipRect(b.left, b.top, b.right, b.top + band);
         cv.drawRoundRect(b, r, r, p);
         cv.restore();
+        p.setShader(null);
         TextPaint m = partPaint(e, width, band * 0.5f, inkOn(e.fill), true);
         m.setLetterSpacing(0.12f);
-        centred(cv, d.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())).toUpperCase(Locale.getDefault()).replace(".", ""), b.centerX(), b.top + band / 2, m);
-        // The day in its colour, unless that would not show on the paper.
-        int ink = Math.abs(luminance(e.color) - luminance(e.stroke)) < 0.35f ? inkOn(e.stroke) : e.color;
-        TextPaint day = partPaint(e, width, (b.height() - band) * 0.5f, ink, true);
-        centred(cv, String.valueOf(d.getDayOfMonth()), b.centerX(), b.top + band + (b.height() - band) * 0.42f, day);
-        TextPaint wd = partPaint(e, width, (b.height() - band) * 0.15f, (ink & 0xFFFFFF) | 0xA6000000, false);
-        centred(cv, d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault()), b.centerX(), b.top + band + (b.height() - band) * 0.8f, wd);
+        centred(cv, month, b.centerX(), b.top + band / 2, m);
+        float body = b.height() - band;
+        TextPaint day = partPaint(e, width, body * (weekday ? 0.5f : 0.62f), ink, true);
+        centred(cv, String.valueOf(d.getDayOfMonth()), b.centerX(), b.top + band + body * (weekday ? 0.42f : 0.5f), day);
+        if (weekday) {
+            TextPaint w = partPaint(e, width, body * 0.15f, (ink & 0xFFFFFF) | 0xA6000000, false);
+            centred(cv, wd, b.centerX(), b.top + band + body * 0.8f, w);
+        }
     }
 
     /**
@@ -1042,64 +1277,7 @@ final class WidgetDesign {
      * hour hand alone and 8 the minute hand alone, upright, for the home screen to turn.
      */
     static void drawAnalog(Canvas cv, Element e, RectF b, LocalTime t, boolean centre, int what) {
-        float r = Math.min(b.width(), b.height()) / 2, cx = b.centerX(), cy = b.centerY();
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        if ((what & 1) != 0) {
-            if ((e.fill >>> 24) > 0) {
-                p.setColor(withOpacity(e.fill, e.opacity));
-                p.setShadowLayer(r * 0.06f, 0, r * 0.025f, 0x40000000);
-                cv.drawCircle(cx, cy, r * 0.97f, p);
-                p.clearShadowLayer();
-            }
-            p.setColor(withOpacity(e.color, e.opacity));
-            for (int i = 0; i < 60; i++) {
-                double a = i * Math.PI / 30;
-                float sx = cx + (float) Math.sin(a) * r, sy = cy - (float) Math.cos(a) * r;
-                boolean hour = i % 5 == 0;
-                if (e.format == 0) {
-                    if (!hour && r < 40) continue;
-                    p.setStrokeWidth(hour ? r * 0.035f : r * 0.012f);
-                    p.setStrokeCap(Paint.Cap.ROUND);
-                    float in = hour ? 0.78f : 0.86f;
-                    cv.drawLine(cx + (float) Math.sin(a) * r * in, cy - (float) Math.cos(a) * r * in, cx + (float) Math.sin(a) * r * 0.9f, cy - (float) Math.cos(a) * r * 0.9f, p);
-                } else if (e.format == 2 && hour) {
-                    cv.drawCircle(cx + (sx - cx) * 0.84f, cy + (sy - cy) * 0.84f, r * (i % 15 == 0 ? 0.05f : 0.03f), p);
-                }
-            }
-            if (e.format == 1) {
-                TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                tp.setTypeface(Typeface.create(FAMILIES[e.font], Typeface.BOLD));
-                tp.setTextSize(r * 0.22f);
-                tp.setColor(withOpacity(e.color, e.opacity));
-                for (int i = 1; i <= 12; i++) {
-                    double a = i * Math.PI / 6;
-                    centred(cv, String.valueOf(i), cx + (float) Math.sin(a) * r * 0.74f, cy - (float) Math.cos(a) * r * 0.74f, tp);
-                }
-            }
-        }
-        float hourAngle = (t.getHour() % 12 + t.getMinute() / 60f) * 30, minuteAngle = (t.getMinute() + t.getSecond() / 60f) * 6;
-        p.setStrokeCap(Paint.Cap.ROUND);
-        p.setColor(withOpacity(e.color, e.opacity));
-        if ((what & 2) != 0 || (what & 4) != 0) {
-            float a = (what & 4) != 0 && (what & 2) == 0 ? 0 : hourAngle;
-            p.setStrokeWidth(r * 0.075f);
-            cv.save();
-            cv.rotate(a, cx, cy);
-            cv.drawLine(cx, cy + r * 0.1f, cx, cy - r * 0.5f, p);
-            cv.restore();
-        }
-        if ((what & 2) != 0 || (what & 8) != 0) {
-            float a = (what & 8) != 0 && (what & 2) == 0 ? 0 : minuteAngle;
-            p.setStrokeWidth(r * 0.05f);
-            cv.save();
-            cv.rotate(a, cx, cy);
-            cv.drawLine(cx, cy + r * 0.12f, cx, cy - r * 0.76f, p);
-            cv.restore();
-        }
-        if (centre && ((what & 2) != 0 || (what & 8) != 0)) {
-            p.setColor(withOpacity(e.stroke, e.opacity));
-            cv.drawCircle(cx, cy, r * 0.06f, p);
-        }
+        ClockFaces.draw(cv, e, b, t);
     }
 
     /** Items, one a line; a line starting "[x] " is ticked off. */
@@ -1206,7 +1384,9 @@ final class WidgetDesign {
             shape.set(b.centerX() - d / 2, b.centerY() - d / 2, b.centerX() + d / 2, b.centerY() + d / 2);
         }
         float r = Math.min(shape.width(), shape.height()) / 2;
+        p.setShader(gradient(e, shape, e.fill));
         cv.drawRoundRect(shape, r, r, p);
+        p.setShader(null);
         int ink = inkOn(e.fill);
         float icon = Math.min(shape.height() * 0.62f, shape.width() * 0.62f);
         String words = e.text.trim().isEmpty() ? (e.action > 0 ? ACTIONS[e.action] : "Button") : e.text.trim();
@@ -1761,9 +1941,11 @@ final class WidgetDesign {
         paper.lineTo(b.left, b.bottom);
         paper.close();
         p.setColor(withOpacity(e.color, e.opacity));
+        p.setShader(gradient(e, b, e.color));
         p.setShadowLayer(shadowR * (e.shadow ? 1.6f : 0.8f), 0, shadowY * (e.shadow ? 2 : 1), 0x55000000);
         cv.drawPath(paper, p);
         p.clearShadowLayer();
+        p.setShader(null);
         Path corner = new Path();
         corner.moveTo(b.right, b.bottom - fold);
         corner.lineTo(b.right - fold, b.bottom - fold);
@@ -2036,6 +2218,7 @@ final class WidgetDesign {
         boolean filled = (e.color >>> 24) > 0;
         if (filled) {
             p.setColor(withOpacity(e.color, e.opacity));
+            p.setShader(gradient(e, b, e.color));
             if (e.shadow) p.setShadowLayer(shadowR, 0, shadowY, 0x66000000);
             if (e.round > 0 && rounds(e.shape)) p.setPathEffect(new android.graphics.CornerPathEffect(e.round * Math.min(b.width(), b.height()) * 0.3f));
             cv.drawPath(path, p);

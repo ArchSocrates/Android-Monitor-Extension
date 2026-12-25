@@ -669,6 +669,18 @@ public class DesignEditorActivity extends GlassActivity {
         Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel(what,
                 e.color, e.type == WidgetDesign.SHAPE && e.shape != WidgetDesign.LINE, c -> e.color = c)));
         context.addView(dot, gap(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32))));
+        if (takesGradient(e)) {
+            View g = new View(this);
+            int from = gradientOnFill(e) ? e.fill : e.color;
+            GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[] {from | 0xFF000000, (e.gradient != 0 ? e.color2 : from) | 0xFF000000});
+            gd.setShape(GradientDrawable.OVAL);
+            gd.setStroke(Ui.dp(2), e.gradient != 0 ? 0xFFE3A857 : 0x80FFFFFF);
+            g.setBackground(gd);
+            g.setContentDescription("Gradient");
+            Ui.pressable(g, 0.9f, () -> openPanel(gradientPanel(e, gradientOnFill(e))));
+            context.addView(g, gap(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32))));
+        }
     }
 
     /** A drawing's colour: tapping a new one paints every stroke in it. */
@@ -2398,24 +2410,68 @@ public class DesignEditorActivity extends GlassActivity {
         return new Page(WidgetDesign.KINDS[e.type], list -> {
             switch (e.type) {
                 case WidgetDesign.MONTH:
-                case WidgetDesign.WEEK:
+                case WidgetDesign.WEEK: {
+                    boolean month = e.type == WidgetDesign.MONTH;
+                    if (month) {
+                        heading(list, "Which month");
+                        choose(list, WidgetDesign.MONTH_SHOWN, e.shift, k -> set(() -> e.shift = k));
+                        heading(list, "Title");
+                        String[] titles = new String[WidgetDesign.MONTH_TITLES.length];
+                        for (int i = 0; i < titles.length; i++) titles[i] = WidgetDesign.monthTitle(java.time.LocalDate.now(), i);
+                        choose(list, titles, (e.opts & WidgetDesign.MO_NO_TITLE) != 0 ? -1 : e.title, k -> set(() -> {
+                            e.title = k;
+                            e.opts &= ~WidgetDesign.MO_NO_TITLE;
+                        }));
+                    }
                     heading(list, "Week starts on");
-                    choose(list, WidgetDesign.WEEK_STARTS, e.format, k -> {
-                        e.format = k;
-                        commit();
-                        refreshPanel();
-                    });
-                    note(list, "Today is ringed; a dot marks a day with something on in Calendar.");
-                    break;
-                case WidgetDesign.AGENDA:
+                    choose(list, WidgetDesign.WEEK_STARTS, e.format, k -> set(() -> e.format = k));
+                    heading(list, "Today looks like");
+                    choose(list, WidgetDesign.TODAY_LOOKS, e.look, k -> set(() -> e.look = k));
                     heading(list, "Show");
-                    choose(list, WidgetDesign.AGENDAS, e.format, k -> {
-                        e.format = k;
-                        commit();
-                        refreshPanel();
-                    });
-                    note(list, "From your Calendar, the next two weeks. Done tasks are left out.");
+                    if (month) {
+                        flag(list, e, "Month name", WidgetDesign.MO_NO_TITLE, true);
+                        flag(list, e, "Days of the week", WidgetDesign.MO_NO_DAYS, true);
+                        flag(list, e, "Week numbers", WidgetDesign.MO_WEEK_NUMBERS, false);
+                        flag(list, e, "Days from the months either side", WidgetDesign.MO_OTHER_DAYS, false);
+                        flag(list, e, "Lines between the days", WidgetDesign.MO_GRID, false);
+                        flag(list, e, "Dim the days gone by", WidgetDesign.MO_DIM_PAST, false);
+                        flag(list, e, "Weekends in their own colour", WidgetDesign.MO_WEEKENDS, false);
+                        flag(list, e, "Dots for days with something on", WidgetDesign.MO_NO_DOTS, true);
+                    } else {
+                        flag(list, e, "Days of the week", WidgetDesign.WK_NO_DAYS, true);
+                        flag(list, e, "Just a letter for each day", WidgetDesign.WK_LETTERS, false);
+                        flag(list, e, "Dim the days gone by", WidgetDesign.WK_DIM_PAST, false);
+                        flag(list, e, "Weekends in their own colour", WidgetDesign.WK_WEEKENDS, false);
+                        flag(list, e, "Dots for days with something on", WidgetDesign.WK_NO_DOTS, true);
+                    }
+                    if ((e.opts & (month ? WidgetDesign.MO_WEEKENDS : WidgetDesign.WK_WEEKENDS)) != 0) {
+                        button(list, "Weekend colour", () -> pushPanel(colourPanel("Weekend colour", e.stroke, false, c -> e.stroke = c)));
+                    }
+                    note(list, "Dots come from your Calendar.");
                     break;
+                }
+                case WidgetDesign.AGENDA: {
+                    heading(list, "Days ahead");
+                    String[] days = new String[WidgetDesign.AGENDA_DAYS.length];
+                    int on = -1;
+                    for (int i = 0; i < days.length; i++) {
+                        int n = WidgetDesign.AGENDA_DAYS[i];
+                        days[i] = n == 1 ? "Today only" : n + " days";
+                        if (n == WidgetDesign.agendaDays(e)) on = i;
+                    }
+                    choose(list, days, on, k -> set(() -> {
+                        e.days = WidgetDesign.AGENDA_DAYS[k];
+                        e.format = 0;
+                    }));
+                    heading(list, "Show");
+                    flag(list, e, "A heading for each day", WidgetDesign.AG_NO_HEADINGS, true);
+                    flag(list, e, "Times", WidgetDesign.AG_NO_TIMES, true);
+                    flag(list, e, "Calendar colour bars", WidgetDesign.AG_NO_BARS, true);
+                    flag(list, e, "Places", WidgetDesign.AG_PLACES, false);
+                    flag(list, e, "All-day events", WidgetDesign.AG_NO_ALL_DAY, true);
+                    note(list, "From your Calendar. Done tasks are left out.");
+                    break;
+                }
                 case WidgetDesign.COUNTDOWN: {
                     heading(list, "Counting to");
                     java.time.LocalDate to = WidgetDesign.countdownDate(e);
@@ -2433,6 +2489,10 @@ public class DesignEditorActivity extends GlassActivity {
                         handler.removeCallbacks(commitSoon);
                         handler.postDelayed(commitSoon, 500);
                     }));
+                    heading(list, "Show");
+                    flag(list, e, "Weeks and days", WidgetDesign.CD_WEEKS, false);
+                    flag(list, e, "A ring that fills as the day comes", WidgetDesign.CD_RING, false);
+                    flag(list, e, "What it is for", WidgetDesign.CD_NO_LABEL, true);
                     String[] w = WidgetDesign.countdownWords(e);
                     note(list, "Shows: " + w[0] + " " + w[1]);
                     break;
@@ -2493,16 +2553,18 @@ public class DesignEditorActivity extends GlassActivity {
                     break;
                 }
                 case WidgetDesign.ANALOG:
-                    heading(list, "Face");
-                    choose(list, WidgetDesign.DIALS, e.format, k -> {
-                        e.format = k;
-                        commit();
-                        refreshPanel();
-                    });
+                    heading(list, "Faces");
+                    faces(list, e, 0, ClockFaces.CAT);
+                    heading(list, "Animals");
+                    faces(list, e, ClockFaces.CAT, ClockFaces.NAMES.length);
+                    note(list, "Picking a face gives it its own colours; change them below or with the colour dot.");
                     button(list, "Centre colour", () -> pushPanel(colourPanel("Centre colour", e.stroke, false, c -> e.stroke = c)));
                     note(list, design.widget ? "On the home screen the widget is drawn again each minute while the screen is on, so the hands move." : "It shows the time when you look.");
                     break;
                 case WidgetDesign.BADGE:
+                    heading(list, "Looks");
+                    choose(list, WidgetDesign.BADGE_LOOKS, e.look, k -> set(() -> e.look = Math.min(2, k)));
+                    flag(list, e, "Day of the week", WidgetDesign.BD_NO_WEEKDAY, true);
                     button(list, "Paper colour", () -> pushPanel(colourPanel("Paper colour", e.stroke, false, c -> e.stroke = c)));
                     break;
                 case WidgetDesign.STARRED:
@@ -2518,6 +2580,139 @@ public class DesignEditorActivity extends GlassActivity {
                 button(list, "Face colour", () -> pushPanel(colourPanel("Face colour", e.fill, true, c -> e.fill = c)));
             }
         });
+    }
+
+    /** Changes something, keeps it for undo, and shows it. */
+    private void set(Runnable change) {
+        change.run();
+        commit();
+        refreshPanel();
+    }
+
+    /** A tick for one option bit. Shown ticked when the bit is set, or when it is clear for an option that is on unless turned off. */
+    private void flag(LinearLayout list, WidgetDesign.Element e, String name, int bit, boolean offBit) {
+        boolean on = offBit ? (e.opts & bit) == 0 : (e.opts & bit) != 0;
+        pick(list, name, on, () -> {
+            e.opts ^= bit;
+            commit();
+        });
+    }
+
+    /** Clock faces from..to as small clocks to pick from. */
+    private void faces(LinearLayout list, WidgetDesign.Element e, int from, int to) {
+        WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+        row.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(4));
+        for (int i = from; i < to; i++) {
+            final int k = i;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            View tile = new View(this) {
+                @Override
+                protected void onDraw(Canvas c) {
+                    WidgetDesign.Element f = new WidgetDesign.Element(WidgetDesign.ANALOG);
+                    f.format = k;
+                    f.fill = ClockFaces.COLOURS[k][0];
+                    f.color = ClockFaces.COLOURS[k][1];
+                    f.stroke = ClockFaces.COLOURS[k][2];
+                    if (e.format == k) {
+                        f.fill = e.fill;
+                        f.color = e.color;
+                        f.stroke = e.stroke;
+                        f.gradient = e.gradient;
+                        f.color2 = e.color2;
+                        f.gradAngle = e.gradAngle;
+                    }
+                    float pad = getWidth() * 0.1f;
+                    ClockFaces.draw(c, f, new RectF(pad, pad, getWidth() - pad, getHeight() - pad), java.time.LocalTime.of(10, 9));
+                }
+            };
+            tile.setBackground(new Ui.Glass(Ui.dp(14), e.format == k ? 0x66E3A857 : Ui.GLASS));
+            cell.addView(tile, new LinearLayout.LayoutParams(Ui.dp(84), Ui.dp(84)));
+            TextView n = text(12, Ui.WHITE, e.format == k);
+            n.setText(ClockFaces.NAMES[k]);
+            cell.addView(n);
+            cell.setContentDescription("Face: " + ClockFaces.NAMES[k]);
+            Ui.pressable(cell, 0.94f, () -> set(() -> {
+                if (e.format != k) {
+                    e.fill = ClockFaces.COLOURS[k][0];
+                    e.color = ClockFaces.COLOURS[k][1];
+                    e.stroke = ClockFaces.COLOURS[k][2];
+                    e.gradient = 0;
+                }
+                e.format = k;
+            }));
+            row.addView(cell);
+        }
+        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    static final int[][] GRADIENTS = {{0xFFFF7A59, 0xFFFFC94A}, {0xFF2E8BFF, 0xFF6BE3D9}, {0xFFFF6FB5, 0xFF8A5CFF}, {0xFF3DDC97, 0xFFE3F26B},
+            {0xFFE3A857, 0xFF8A4E2A}, {0xFF0F2A4A, 0xFF6B4BD8}, {0xFFFFFFFF, 0xFFB8C6D9}, {0xFF1A1A1A, 0xFF5A5A5A}};
+    static final String[] GRADIENT_NAMES = {"Sunset", "Ocean", "Candy", "Lime", "Caramel", "Night", "Frost", "Graphite"};
+
+    /** A second colour fading into the first: across at an angle, or out from the middle. */
+    private Page gradientPanel(WidgetDesign.Element e, boolean usesFill) {
+        return new Page("Gradient", list -> {
+            choose(list, new String[] {"None", "Across", "From the middle"}, e.gradient, k -> set(() -> e.gradient = k));
+            heading(list, "Ready-made");
+            String[] names = new String[GRADIENTS.length];
+            Runnable[] picks = new Runnable[GRADIENTS.length];
+            for (int i = 0; i < GRADIENTS.length; i++) {
+                final int k = i;
+                names[i] = GRADIENT_NAMES[i];
+                picks[i] = () -> set(() -> {
+                    if (usesFill) e.fill = GRADIENTS[k][0];
+                    else e.color = GRADIENTS[k][0];
+                    e.color2 = GRADIENTS[k][1];
+                    if (e.gradient == 0) e.gradient = 1;
+                });
+            }
+            pairs(list, names, picks);
+            if (e.gradient != 0) {
+                button(list, "Second colour", () -> pushPanel(colourPanel("Second colour", e.color2, false, c -> e.color2 = c)));
+                button(list, "Swap the colours", () -> set(() -> {
+                    int a = usesFill ? e.fill : e.color;
+                    if (usesFill) e.fill = e.color2;
+                    else e.color = e.color2;
+                    e.color2 = a;
+                }));
+                if (e.gradient == 1) {
+                    heading(list, "Angle: " + Math.round(e.gradAngle) + "°");
+                    slider(list, e.gradAngle / 360f, "Gradient angle", new LineSeekBar.Listener() {
+                        public void onScrub(float f) {
+                            e.gradAngle = Math.round(f * 24) * 15f;
+                            board.invalidate();
+                        }
+                        public void onSeek(float f) {
+                            onScrub(f);
+                            commit();
+                            refreshPanel();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /** Whether a part's colour can fade into a second one, and which colour fades: its main one or its fill. */
+    static boolean takesGradient(WidgetDesign.Element e) {
+        switch (e.type) {
+            case WidgetDesign.SHAPE: return e.shape != WidgetDesign.LINE;
+            case WidgetDesign.STICKY:
+            case WidgetDesign.ANALOG:
+            case WidgetDesign.BUTTON:
+            case WidgetDesign.BADGE:
+            case WidgetDesign.COUNTDOWN:
+            case WidgetDesign.MONTH:
+                return true;
+            default:
+                return e.isText();
+        }
+    }
+
+    static boolean gradientOnFill(WidgetDesign.Element e) {
+        return e.type == WidgetDesign.ANALOG || e.type == WidgetDesign.BUTTON || (e.type == WidgetDesign.BADGE && e.look != 2);
     }
 
     /** Buttons two to a row, the one that is on ticked; -1 for none on. */

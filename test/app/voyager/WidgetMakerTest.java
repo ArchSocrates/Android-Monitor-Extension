@@ -1464,7 +1464,7 @@ public class WidgetMakerTest {
         assertEquals(WidgetDesign.ANALOG, a.chosen().type);
         HomeLayoutTestShim.find(root, "Clock face").performClick();
         idle();
-        HomeLayoutTestShim.find(root, "Numbers").performClick();
+        HomeLayoutTestShim.find(root, "Face: Numbers").performClick();
         idle();
         assertEquals(1, a.chosen().format);
         HomeLayoutTestShim.find(root, "Live").performClick();
@@ -1479,6 +1479,176 @@ public class WidgetMakerTest {
         int live = 0;
         for (WidgetDesign.Element e : saved.elements) if (e.live()) live++;
         assertEquals(5, live);
+        ctl.stop().destroy();
+    }
+
+    @Test
+    public void clockFacesCalendarOptionsAndGradients() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        // Every face, at ten past ten, in its own colours.
+        int n = ClockFaces.NAMES.length;
+        Bitmap sheet = Bitmap.createBitmap(6 * 200, ((n + 5) / 6) * 200, Bitmap.Config.ARGB_8888);
+        Canvas sc = new Canvas(sheet);
+        sc.drawColor(0xFF3A5A7A);
+        java.util.HashSet<Integer> looks = new java.util.HashSet<>();
+        for (int i = 0; i < n; i++) {
+            WidgetDesign.Element f = new WidgetDesign.Element(WidgetDesign.ANALOG);
+            f.format = i;
+            f.fill = ClockFaces.COLOURS[i][0];
+            f.color = ClockFaces.COLOURS[i][1];
+            f.stroke = ClockFaces.COLOURS[i][2];
+            float x = (i % 6) * 200, y = (i / 6) * 200;
+            ClockFaces.draw(sc, f, new RectF(x + 15, y + 15, x + 185, y + 185), java.time.LocalTime.of(10, 9));
+            Bitmap one = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888);
+            ClockFaces.draw(new Canvas(one), f, new RectF(0, 0, 120, 120), java.time.LocalTime.of(10, 9));
+            int sum = 0;
+            for (int yy = 0; yy < 120; yy += 6) for (int xx = 0; xx < 120; xx += 6) sum = sum * 31 + one.getPixel(xx, yy);
+            looks.add(sum);
+            // Animals have ears or tufts above the round face.
+            if (ClockFaces.animal(i)) {
+                boolean above = false;
+                for (int xx = 0; xx < 120; xx++) if ((one.getPixel(xx, 20) >>> 24) > 0) above = true;
+                assertTrue(ClockFaces.NAMES[i] + " has ears", above);
+            }
+        }
+        assertEquals("every face looks different", n, looks.size());
+        save(sheet, "craft-clock-faces");
+        // The hands move with the time.
+        WidgetDesign.Element f = new WidgetDesign.Element(WidgetDesign.ANALOG);
+        f.format = ClockFaces.PIXEL;
+        f.fill = 0xFF000000;
+        f.color = 0xFFFFFFFF;
+        Bitmap a = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888), b = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+        ClockFaces.draw(new Canvas(a), f, new RectF(0, 0, 100, 100), java.time.LocalTime.of(3, 0));
+        ClockFaces.draw(new Canvas(b), f, new RectF(0, 0, 100, 100), java.time.LocalTime.of(9, 30));
+        assertFalse(a.sameAs(b));
+
+        // Calendar options change what is drawn, and are kept.
+        WidgetDesign.Element m = new WidgetDesign.Element(WidgetDesign.MONTH);
+        m.color = 0xFF22170F;
+        m.fill = 0xFFD9573B;
+        m.stroke = 0xFF2E8BFF;
+        m.size = 0.05f;
+        m.w = 0.9f;
+        m.h = 0.8f;
+        m.x = 0.5f;
+        m.y = 0.5f;
+        Bitmap plain = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawElement(c, new Canvas(plain), m, 400, 400);
+        m.opts = WidgetDesign.MO_WEEK_NUMBERS | WidgetDesign.MO_GRID | WidgetDesign.MO_WEEKENDS | WidgetDesign.MO_OTHER_DAYS | WidgetDesign.MO_DIM_PAST;
+        m.look = 2;
+        m.title = 2;
+        m.shift = 1;
+        WidgetDesign.Element back = WidgetDesign.Element.fromJson(m.toJson());
+        assertEquals(m.opts, back.opts);
+        assertEquals(2, back.look);
+        assertEquals(2, back.title);
+        assertEquals(1, back.shift);
+        Bitmap full = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawElement(c, new Canvas(full), back, 400, 400);
+        assertFalse(plain.sameAs(full));
+        WidgetDesign.Element ag = new WidgetDesign.Element(WidgetDesign.AGENDA);
+        ag.days = 3;
+        assertEquals(3, WidgetDesign.agendaDays(WidgetDesign.Element.fromJson(ag.toJson())));
+        ag.days = 0;
+        ag.format = 1;
+        assertEquals("older designs keep today only", 1, WidgetDesign.agendaDays(ag));
+        WidgetDesign.Element cd = new WidgetDesign.Element(WidgetDesign.COUNTDOWN);
+        cd.text = "the trip";
+        cd.ref = java.time.LocalDate.now().plusDays(16).toString();
+        cd.opts = WidgetDesign.CD_WEEKS;
+        assertEquals("2 weeks 2 days", WidgetDesign.countdownWords(cd)[0]);
+        assertEquals("to the trip", WidgetDesign.countdownWords(cd)[1]);
+
+        // Gradients: the colour runs from one to the other, across or out from the middle.
+        WidgetDesign.Element sq = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        sq.shape = 0;
+        sq.color = 0xFFFF0000;
+        sq.color2 = 0xFF0000FF;
+        sq.gradient = 1;
+        sq.strokeStyle = 0;
+        sq.w = 1;
+        sq.h = 1;
+        Bitmap g = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
+        WidgetDesign.drawElement(c, new Canvas(g), sq, 200, 200);
+        int left = g.getPixel(30, 100), right = g.getPixel(170, 100);
+        assertTrue("red on the left", ((left >> 16) & 0xFF) > (left & 0xFF));
+        assertTrue("blue on the right", (right & 0xFF) > ((right >> 16) & 0xFF));
+        WidgetDesign.Element sqBack = WidgetDesign.Element.fromJson(sq.toJson());
+        assertEquals(1, sqBack.gradient);
+        assertEquals(0xFF0000FF, sqBack.color2);
+        Bitmap gs = Bitmap.createBitmap(900, 300, Bitmap.Config.ARGB_8888);
+        Canvas gc = new Canvas(gs);
+        gc.drawColor(0xFFF6EFE6);
+        WidgetDesign.Element word = new WidgetDesign.Element(WidgetDesign.TEXT);
+        word.text = "Gradient";
+        word.bold = true;
+        word.size = 0.09f;
+        word.w = 0.4f;
+        word.x = 0.25f;
+        word.y = 0.5f;
+        word.color = 0xFFFF6FB5;
+        word.color2 = 0xFF8A5CFF;
+        word.gradient = 1;
+        WidgetDesign.drawElement(c, gc, word, 900, 300);
+        WidgetDesign.Element star = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        star.shape = WidgetDesign.STAR;
+        star.color = 0xFFFFC94A;
+        star.color2 = 0xFFFF7A59;
+        star.gradient = 2;
+        star.strokeStyle = 0;
+        star.w = 0.25f;
+        star.h = 0.25f;
+        star.x = 0.62f;
+        star.y = 0.5f;
+        WidgetDesign.drawElement(c, gc, star, 900, 300);
+        WidgetDesign.Element clock = new WidgetDesign.Element(WidgetDesign.ANALOG);
+        clock.format = 1;
+        clock.fill = 0xFF2E8BFF;
+        clock.color2 = 0xFF6BE3D9;
+        clock.gradient = 1;
+        clock.gradAngle = 90;
+        clock.color = 0xFFFFFFFF;
+        clock.w = 0.28f;
+        clock.h = 0.28f;
+        clock.x = 0.86f;
+        clock.y = 0.5f;
+        WidgetDesign.drawElement(c, gc, clock, 900, 300);
+        save(gs, "craft-gradients");
+        save(full, "craft-month-options");
+    }
+
+    @Test
+    @Config(qualifiers = "w1504dp-h1000dp-land-xhdpi")
+    public void craftFacesAndGradientInTheEditor() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign start = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Analog clock"));
+        start.save(c);
+        ActivityController<DesignEditorActivity> ctl = Robolectric.buildActivity(DesignEditorActivity.class,
+                new Intent(c, DesignEditorActivity.class).putExtra(DesignEditorActivity.DESIGN, start.id)).setup();
+        DesignEditorActivity a = ctl.get();
+        idle();
+        View root = a.getWindow().getDecorView();
+        a.select(0);
+        HomeLayoutTestShim.find(root, "Clock face").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Face: Cat").performClick();
+        idle();
+        assertEquals(ClockFaces.CAT, a.chosen().format);
+        assertEquals(ClockFaces.COLOURS[ClockFaces.CAT][0], a.chosen().fill);
+        HomeLayoutTest.shot(a, "pad8-craft-faces");
+        a.undo();
+        assertEquals(1, a.chosen().format);
+        a.redo();
+        HomeLayoutTestShim.find(root, "Gradient").performClick();
+        idle();
+        assertEquals("Gradient", a.panelShowing());
+        HomeLayoutTestShim.find(root, "Sunset").performClick();
+        idle();
+        assertEquals(1, a.chosen().gradient);
+        assertEquals(DesignEditorActivity.GRADIENTS[0][0], a.chosen().fill);
         ctl.stop().destroy();
     }
 
