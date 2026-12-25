@@ -157,6 +157,14 @@
         <data android:mimeType="image/*"/>
       </intent-filter>
     </activity>
+    <!-- How a widget looks: opens when one is added, or set up again. -->
+    <activity android:name=".WidgetStyleActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:label="Widget style" android:taskAffinity="app.voyager.widgetstyle" android:excludeFromRecents="true"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+      </intent-filter>
+    </activity>
     <!-- Home-screen widgets. -->
     <receiver android:name=".AgendaWidget" android:exported="true" android:label="@string/widget_agenda">
       <intent-filter>

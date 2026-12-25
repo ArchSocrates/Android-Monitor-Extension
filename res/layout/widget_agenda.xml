@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Agenda widget: today's date, a + for a new event, and what is coming up. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@drawable/widget_bg"
-    android:clipToOutline="true" android:padding="14dp">
+    android:background="@drawable/widget_frame" android:clipToOutline="true">
+  <!-- Your style: colour, transparency, texture and effects, drawn as a picture. -->
+  <ImageView android:id="@+id/style_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY" android:src="@drawable/widget_bg" android:importantForAccessibility="no"/>
+  <LinearLayout android:id="@+id/content"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" 
+     android:padding="14dp">
   <LinearLayout android:id="@+id/header" android:layout_width="match_parent" android:layout_height="wrap_content"
       android:orientation="horizontal" android:gravity="center_vertical">
     <TextView android:id="@+id/day_number" android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -29,3 +35,7 @@
       android:gravity="center" android:text="Nothing planned for the next two weeks" android:textSize="13sp"
       android:textColor="#80FFF1E0" android:visibility="gone"/>
 </LinearLayout>
+  <!-- Stickers, over everything; taps pass through to the widget below. -->
+  <ImageView android:id="@+id/style_deco" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY" android:importantForAccessibility="no"/>
+</FrameLayout>

@@ -42,6 +42,10 @@ final class Widgets {
     static final String PREV = "app.voyager.widgets.PREV", NEXT = "app.voyager.widgets.NEXT";
     static final int CREAM = 0xFFF6ECDF, OCHRE = 0xFFE3A857;
 
+    /** While a look is being chosen: the widget it is for, drawn with this look instead of its saved one. */
+    static WidgetStyle preview;
+    static int previewId = -1;
+
     /** What each widget last showed, for the tests. */
     static final android.util.SparseArray<RemoteViews> last = new android.util.SparseArray<>();
 
@@ -92,6 +96,7 @@ final class Widgets {
             android.content.SharedPreferences.Editor e = c.getSharedPreferences("widgets", Context.MODE_PRIVATE).edit();
             for (int id : ids) e.remove("month" + id);
             e.apply();
+            for (int id : ids) WidgetStyle.forget(c, id);
         }
     }
 
@@ -205,16 +210,71 @@ final class Widgets {
         }
     }
 
+    /** This widget's size in pixels for its pictures, kept within what a widget may hold. */
+    static int[] pixels(Context c, AppWidgetManager m, int id, int wDefault, int hDefault) {
+        Bundle o = m.getAppWidgetOptions(id);
+        boolean land = c.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        int wDp = o == null ? 0 : o.getInt(land ? AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH : AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
+        int hDp = o == null ? 0 : o.getInt(land ? AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT : AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0);
+        if (wDp <= 0) wDp = wDefault;
+        if (hDp <= 0) hDp = hDefault;
+        float scale = Math.min(c.getResources().getDisplayMetrics().density, 2f);
+        // A big widget on a tablet: fewer pixels per dp, so two pictures stay under the limit.
+        while (wDp * hDp * scale * scale > 900_000 && scale > 1) scale -= 0.25f;
+        return new int[] {Math.round(wDp * scale), Math.round(hDp * scale), Math.round(scale * 100)};
+    }
+
+    /** Puts this widget's own look on it (see {@link WidgetStyle}) and returns it, for the text colours. */
+    static WidgetStyle styled(Context c, AppWidgetManager m, int id, RemoteViews v, int wDefault, int hDefault) {
+        WidgetStyle st = preview != null && previewId == id ? preview : WidgetStyle.load(c, id);
+        int[] px = pixels(c, m, id, wDefault, hDefault);
+        float radius = 24 * px[2] / 100f;
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                radius = c.getResources().getDimension(android.R.dimen.system_app_widget_background_radius) * (px[2] / 100f)
+                        / c.getResources().getDisplayMetrics().density;
+            } catch (RuntimeException ignored) {
+                // Older resources: keep 24dp.
+            }
+        }
+        try {
+            v.setImageViewBitmap(R.id.style_bg, st.background(c, px[0], px[1], radius));
+            Bitmap deco = st.stickers(c, px[0], px[1]);
+            if (deco != null) v.setImageViewBitmap(R.id.style_deco, deco);
+            v.setViewVisibility(R.id.style_deco, deco != null ? View.VISIBLE : View.GONE);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Ui.warn("Widget style could not be drawn", e);
+        }
+        return st;
+    }
+
+    /** Text and buttons on a light widget: dark text and darker glass. */
+    static void ink(RemoteViews v, WidgetStyle st, int[] primary, int[] secondary, int[] faint, int[] accent, int[] buttons) {
+        for (int i : primary) v.setTextColor(i, st.primary());
+        for (int i : secondary) v.setTextColor(i, st.secondary());
+        for (int i : faint) v.setTextColor(i, st.faint());
+        for (int i : accent) v.setTextColor(i, st.accentColor());
+        if (st.darkInk()) for (int i : buttons) v.setInt(i, "setBackgroundResource", R.drawable.widget_button_bg_dark);
+    }
+
+    static void inkItem(RemoteViews r, WidgetStyle st, int item, int primary, int secondary) {
+        r.setTextColor(primary, st.primary());
+        if (secondary != 0) r.setTextColor(secondary, st.secondary());
+        if (st.darkInk()) r.setInt(item, "setBackgroundResource", R.drawable.widget_item_bg_dark);
+    }
+
     // ---------------------------------------------------------------- the agenda
 
     static RemoteViews agenda(Context c, AppWidgetManager m, int id) {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_agenda);
+        WidgetStyle st = styled(c, m, id, v, 250, 250);
+        ink(v, st, new int[] {R.id.day_number}, new int[] {R.id.month}, new int[] {R.id.empty}, new int[] {R.id.weekday}, new int[] {R.id.add});
         LocalDate today = LocalDate.now();
         Locale l = Locale.getDefault();
         v.setTextViewText(R.id.day_number, String.valueOf(today.getDayOfMonth()));
         v.setTextViewText(R.id.weekday, today.getDayOfWeek().getDisplayName(TextStyle.FULL, l));
         v.setTextViewText(R.id.month, today.format(DateTimeFormatter.ofPattern("MMMM yyyy", l)));
-        v.setImageViewBitmap(R.id.add, icon(c, GlyphIcon.ADD, 22, CREAM));
+        v.setImageViewBitmap(R.id.add, icon(c, GlyphIcon.ADD, 22, st.primary()));
         v.setOnClickPendingIntent(R.id.add, activity(c, 101, new Intent(c, CalendarActivity.class).putExtra(CalendarActivity.NEW_EVENT, true)));
         v.setOnClickPendingIntent(R.id.header, activity(c, 102, new Intent(c, CalendarActivity.class)));
 
@@ -242,6 +302,7 @@ final class Widgets {
                 String label = d.equals(today) ? "TODAY" : d.equals(today.plusDays(1)) ? "TOMORROW"
                         : d.format(DateTimeFormatter.ofPattern("EEE d MMM", l)).toUpperCase(l);
                 h.setTextViewText(R.id.label, label);
+                h.setTextColor(R.id.label, st.accentColor());
                 items.add(h);
                 fills.add(new Intent().putExtra(CalendarActivity.DAY, store.startOfDay(d)));
             }
@@ -249,7 +310,8 @@ final class Widgets {
             r.setTextViewText(R.id.title, CalendarViews.label(o));
             r.setTextViewText(R.id.when, when(c, o) + (o.event.place.isEmpty() ? "" : "  ·  " + o.event.place));
             r.setInt(R.id.bar, "setBackgroundColor", store.colorOf(o.event));
-            if (o.done()) r.setTextColor(R.id.title, 0x80F6ECDF);
+            inkItem(r, st, R.id.item, R.id.title, R.id.when);
+            if (o.done()) r.setTextColor(R.id.title, st.faint());
             items.add(r);
             fills.add(new Intent().putExtra(CalendarActivity.DAY, store.startOfDay(d)));
         }
@@ -268,13 +330,15 @@ final class Widgets {
 
     static RemoteViews month(Context c, AppWidgetManager m, int id) {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_month);
+        WidgetStyle st = styled(c, m, id, v, 300, 280);
+        ink(v, st, new int[] {R.id.month_title}, new int[0], new int[0], new int[0], new int[] {R.id.prev, R.id.next, R.id.add});
         int offset = c.getSharedPreferences("widgets", Context.MODE_PRIVATE).getInt("month" + id, 0);
         YearMonth ym = YearMonth.now().plusMonths(offset);
         Locale l = Locale.getDefault();
         v.setTextViewText(R.id.month_title, ym.format(DateTimeFormatter.ofPattern("MMMM yyyy", l)));
-        v.setImageViewBitmap(R.id.prev, icon(c, GlyphIcon.BACK, 18, CREAM));
-        v.setImageViewBitmap(R.id.next, icon(c, GlyphIcon.NEXT, 18, CREAM));
-        v.setImageViewBitmap(R.id.add, icon(c, GlyphIcon.ADD, 18, CREAM));
+        v.setImageViewBitmap(R.id.prev, icon(c, GlyphIcon.BACK, 18, st.primary()));
+        v.setImageViewBitmap(R.id.next, icon(c, GlyphIcon.NEXT, 18, st.primary()));
+        v.setImageViewBitmap(R.id.add, icon(c, GlyphIcon.ADD, 18, st.primary()));
         v.setOnClickPendingIntent(R.id.prev, PendingIntent.getBroadcast(c, 2000 + id * 2,
                 new Intent(c, MonthWidget.class).setAction(PREV).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
@@ -296,12 +360,18 @@ final class Widgets {
         // The picture fits under the title; kept small enough for the widget's memory limit.
         float scale = Math.min(density, 2.5f);
         int w = Math.round((wDp - 24) * scale), h = Math.round((hDp - 24 - 44) * scale);
-        v.setImageViewBitmap(R.id.grid, monthPicture(c, store, ym, Math.max(160, w), Math.max(140, h), scale));
+        v.setImageViewBitmap(R.id.grid, monthPicture(c, store, ym, Math.max(160, w), Math.max(140, h), scale, st));
         return v;
     }
 
     /** The month as a picture: weekday letters, the days, today ringed, and up to three dots for events. */
     static Bitmap monthPicture(Context c, CalendarStore store, YearMonth ym, int w, int h, float scale) {
+        return monthPicture(c, store, ym, w, h, scale, new WidgetStyle());
+    }
+
+    static Bitmap monthPicture(Context c, CalendarStore store, YearMonth ym, int w, int h, float scale, WidgetStyle st) {
+        int ink = st.primary(), dim = st.secondary(), faint = st.darkInk() ? 0x4022170F : 0x40FFF1E0;
+        int weekendInk = st.darkInk() ? 0xCC5A3D22 : 0xCCE3C9A8, todayFill = st.accentColor();
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(b);
         Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -316,7 +386,7 @@ final class Widgets {
         float headH = 18 * scale;
         float cellW = w / 7f, cellH = (h - headH) / weeks;
         text.setTextSize(10.5f * scale);
-        text.setColor(0x99FFF1E0);
+        text.setColor(dim);
         for (int i = 0; i < 7; i++) {
             DayOfWeek d = start.plus(i);
             cv.drawText(d.getDisplayName(TextStyle.NARROW, Locale.getDefault()), cellW * (i + 0.5f), headH * 0.7f, text);
@@ -332,13 +402,13 @@ final class Widgets {
             float cy = top + cellH * 0.42f;
             boolean inMonth = d.getMonth() == ym.getMonth();
             if (d.equals(today)) {
-                fill.setColor(OCHRE);
+                fill.setColor(todayFill);
                 float r = Math.min(cellW, cellH) * 0.34f;
                 cv.drawCircle(cx, cy - numberSize * 0.35f, r, fill);
-                text.setColor(0xFF2A1A0E);
+                text.setColor(Theme.lightness(todayFill) > 0.5f ? 0xFF2A1A0E : 0xFFFFF6EA);
             } else {
                 boolean weekend = d.getDayOfWeek() == DayOfWeek.SATURDAY || d.getDayOfWeek() == DayOfWeek.SUNDAY;
-                text.setColor(!inMonth ? 0x40FFF1E0 : weekend ? 0xCCE3C9A8 : CREAM);
+                text.setColor(!inMonth ? faint : weekend ? weekendInk : ink);
             }
             cv.drawText(String.valueOf(d.getDayOfMonth()), cx, cy, text);
             // Dots in the calendars' colours.
@@ -356,7 +426,7 @@ final class Widgets {
             float dy = top + cellH * 0.76f;
             int n = Math.min(3, Math.max(colors.size(), Math.min(dots, 3)));
             for (int i = 0; i < n; i++) {
-                fill.setColor(colors.isEmpty() ? OCHRE : colors.get(Math.min(i, colors.size() - 1)));
+                fill.setColor(colors.isEmpty() ? todayFill : colors.get(Math.min(i, colors.size() - 1)));
                 fill.setAlpha(inMonth ? 255 : 90);
                 cv.drawCircle(cx + (i - (n - 1) / 2f) * gap, dy, dr, fill);
                 fill.setAlpha(255);
@@ -369,9 +439,11 @@ final class Widgets {
 
     static RemoteViews notes(Context c, AppWidgetManager m, int id) {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_notes);
-        v.setImageViewBitmap(R.id.icon, icon(c, GlyphIcon.NOTE, 26, CREAM));
-        v.setImageViewBitmap(R.id.add, icon(c, GlyphIcon.ADD, 20, CREAM));
-        v.setImageViewBitmap(R.id.checklist, icon(c, GlyphIcon.CHECKLIST, 20, CREAM));
+        WidgetStyle st = styled(c, m, id, v, 250, 250);
+        ink(v, st, new int[] {R.id.heading}, new int[0], new int[] {R.id.empty}, new int[0], new int[] {R.id.add, R.id.checklist});
+        v.setImageViewBitmap(R.id.icon, icon(c, GlyphIcon.NOTE, 26, st.accentColor()));
+        v.setImageViewBitmap(R.id.add, icon(c, GlyphIcon.ADD, 20, st.primary()));
+        v.setImageViewBitmap(R.id.checklist, icon(c, GlyphIcon.CHECKLIST, 20, st.primary()));
         v.setOnClickPendingIntent(R.id.add, activity(c, 301, new Intent(c, NotesActivity.class).putExtra(NotesActivity.NEW, true)));
         v.setOnClickPendingIntent(R.id.checklist, activity(c, 302, new Intent(c, NotesActivity.class).putExtra("checklist", true)));
         v.setOnClickPendingIntent(R.id.heading, activity(c, 303, new Intent(c, NotesActivity.class)));
@@ -400,10 +472,11 @@ final class Widgets {
                 title = firstLine.isEmpty() ? "Note" : firstLine;
                 snippet = snippet.contains("\n") && !n.checklist ? snippet.substring(snippet.indexOf('\n') + 1) : n.checklist ? snippet : "";
             }
+            inkItem(r, st, R.id.item, R.id.title, R.id.snippet);
             r.setTextViewText(R.id.title, (n.pinned ? "📌 " : "") + title);
             r.setTextViewText(R.id.snippet, snippet);
             r.setViewVisibility(R.id.snippet, snippet.isEmpty() ? View.GONE : View.VISIBLE);
-            r.setInt(R.id.bar, "setBackgroundColor", n.color != 0 ? n.color | 0xFF000000 : OCHRE);
+            r.setInt(R.id.bar, "setBackgroundColor", n.color != 0 ? n.color | 0xFF000000 : st.accentColor());
             items.add(r);
             fills.add(new Intent().putExtra(NotesActivity.NOTE, n.id));
         }
@@ -416,7 +489,12 @@ final class Widgets {
 
     static RemoteViews files(Context c, AppWidgetManager m, int id) {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_files);
-        v.setImageViewBitmap(R.id.lens, icon(c, GlyphIcon.SEARCH, 22, CREAM));
+        WidgetStyle st = styled(c, m, id, v, 320, 300);
+        ink(v, st, new int[0], new int[] {R.id.search_hint, R.id.act1_label, R.id.act2_label, R.id.act3_label, R.id.act4_label},
+                new int[] {R.id.empty}, new int[] {R.id.recent_heading},
+                new int[] {R.id.act1_icon, R.id.act2_icon, R.id.act3_icon, R.id.act4_icon});
+        if (st.darkInk()) v.setInt(R.id.search, "setBackgroundResource", R.drawable.widget_pill_bg_dark);
+        v.setImageViewBitmap(R.id.lens, icon(c, GlyphIcon.SEARCH, 22, st.secondary()));
         v.setOnClickPendingIntent(R.id.search, activity(c, 401, new Intent(c, FilesActivity.class).putExtra(FilesActivity.SEARCH, "")));
         int[][] acts = {{R.id.act1, R.id.act1_icon, R.id.act1_label, GlyphIcon.WRITE}, {R.id.act2, R.id.act2_icon, R.id.act2_label, GlyphIcon.DOC},
                 {R.id.act3, R.id.act3_icon, R.id.act3_label, GlyphIcon.STAR}, {R.id.act4, R.id.act4_icon, R.id.act4_label, GlyphIcon.FILES}};
@@ -424,7 +502,7 @@ final class Widgets {
         Intent[] go = {new Intent(c, WriteActivity.class).putExtra(WriteActivity.NEW, true), new Intent(c, PdfMakerActivity.class),
                 new Intent(c, FilesActivity.class).putExtra(FilesActivity.PLACE, FilesActivity.STARRED), new Intent(c, FilesActivity.class)};
         for (int i = 0; i < acts.length; i++) {
-            v.setImageViewBitmap(acts[i][1], icon(c, acts[i][3], 24, CREAM));
+            v.setImageViewBitmap(acts[i][1], icon(c, acts[i][3], 24, st.primary()));
             v.setTextViewText(acts[i][2], labels[i]);
             v.setOnClickPendingIntent(acts[i][0], activity(c, 410 + i, go[i]));
         }
@@ -447,6 +525,7 @@ final class Widgets {
                 case Recents.VIDEOS: badge = "VID"; color = 0xFFD07090; break;
                 default: badge = "PDF"; color = 0xFFE07A5A; break;
             }
+            inkItem(r, st, R.id.item, R.id.title, R.id.when);
             r.setTextViewText(R.id.badge, badge);
             r.setTextColor(R.id.badge, color);
             r.setTextViewText(R.id.title, e.name);

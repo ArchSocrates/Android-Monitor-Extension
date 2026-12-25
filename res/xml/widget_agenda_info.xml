@@ -5,6 +5,8 @@
     android:targetCellWidth="3" android:targetCellHeight="2"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
+    android:configure="app.voyager.WidgetStyleActivity"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_agenda"
     android:previewImage="@drawable/widget_preview_agenda"

@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Notes widget: pinned and recent notes, and a + for a new one. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@drawable/widget_bg"
-    android:clipToOutline="true" android:padding="14dp">
+    android:background="@drawable/widget_frame" android:clipToOutline="true">
+  <!-- Your style: colour, transparency, texture and effects, drawn as a picture. -->
+  <ImageView android:id="@+id/style_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY" android:src="@drawable/widget_bg" android:importantForAccessibility="no"/>
+  <LinearLayout android:id="@+id/content"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" 
+     android:padding="14dp">
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
       android:orientation="horizontal" android:gravity="center_vertical">
     <ImageView android:id="@+id/icon" android:layout_width="28dp" android:layout_height="28dp" android:importantForAccessibility="no"/>
@@ -24,3 +30,7 @@
       android:gravity="center" android:text="No notes yet. Tap + to write one." android:textSize="13sp"
       android:textColor="#80FFF1E0" android:visibility="gone"/>
 </LinearLayout>
+  <!-- Stickers, over everything; taps pass through to the widget below. -->
+  <ImageView android:id="@+id/style_deco" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY" android:importantForAccessibility="no"/>
+</FrameLayout>

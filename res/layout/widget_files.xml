@@ -1,15 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Files widget, as Drive's: a search bar, four quick actions, and recent files. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@drawable/widget_bg"
-    android:clipToOutline="true" android:padding="14dp">
+    android:background="@drawable/widget_frame" android:clipToOutline="true">
+  <!-- Your style: colour, transparency, texture and effects, drawn as a picture. -->
+  <ImageView android:id="@+id/style_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY" android:src="@drawable/widget_bg" android:importantForAccessibility="no"/>
+  <LinearLayout android:id="@+id/content"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" 
+     android:padding="14dp">
   <LinearLayout android:id="@+id/search" android:layout_width="match_parent" android:layout_height="44dp"
       android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/widget_pill_bg"
       android:paddingStart="14dp" android:paddingEnd="14dp" android:contentDescription="Search in Files">
     <ImageView android:id="@+id/lens" android:layout_width="22dp" android:layout_height="22dp" android:importantForAccessibility="no"/>
-    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+    <TextView android:id="@+id/search_hint" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
         android:layout_marginStart="10dp" android:text="Search in Files" android:textSize="15sp" android:textColor="#B3FFF1E0"
         android:maxLines="1"/>
   </LinearLayout>
@@ -55,3 +61,7 @@
       android:gravity="center" android:text="Files you open in Voyager appear here" android:textSize="13sp"
       android:textColor="#80FFF1E0" android:visibility="gone"/>
 </LinearLayout>
+  <!-- Stickers, over everything; taps pass through to the widget below. -->
+  <ImageView android:id="@+id/style_deco" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY" android:importantForAccessibility="no"/>
+</FrameLayout>

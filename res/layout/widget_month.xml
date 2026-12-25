@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Month widget: the month's name, buttons to move between months, and the month drawn as a picture. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@drawable/widget_bg"
-    android:clipToOutline="true" android:padding="12dp">
+    android:background="@drawable/widget_frame" android:clipToOutline="true">
+  <!-- Your style: colour, transparency, texture and effects, drawn as a picture. -->
+  <ImageView android:id="@+id/style_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY" android:src="@drawable/widget_bg" android:importantForAccessibility="no"/>
+  <LinearLayout android:id="@+id/content"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" 
+     android:padding="12dp">
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
       android:orientation="horizontal" android:gravity="center_vertical">
     <TextView android:id="@+id/month_title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
@@ -20,3 +26,7 @@
   <ImageView android:id="@+id/grid" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
       android:layout_marginTop="6dp" android:scaleType="fitCenter" android:contentDescription="This month"/>
 </LinearLayout>
+  <!-- Stickers, over everything; taps pass through to the widget below. -->
+  <ImageView android:id="@+id/style_deco" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY" android:importantForAccessibility="no"/>
+</FrameLayout>

@@ -755,10 +755,64 @@ public class HomeActivity extends GlassActivity {
             row(list, "Planet", Theme.PLANETS[Theme.planet], () -> push(planetPage()));
             row(list, "Tool cards", Theme.CARDS[Theme.cards], () -> push(cardsPage()));
             row(list, "Your name", Theme.name.trim().isEmpty() ? "Not set" : Theme.name.trim(), () -> push(namePage()));
+            int placed = placedWidgets().size();
+            row(list, "Widgets", placed == 0 ? "None yet" : placed == 1 ? "1 on your home screen" : placed + " on your home screen",
+                    () -> push(widgetsPage()));
+            row(list, "Stickers", "Make your own", () -> startActivity(new Intent(this, StickerPickerActivity.class)));
             action(list, "Back to the original look", () -> {
                 Theme.reset(this);
                 restyle();
             });
+        });
+    }
+
+    /** Voyager's widgets on the home screen, each as its kind and id. */
+    private java.util.List<int[]> placedWidgets() {
+        java.util.List<int[]> out = new java.util.ArrayList<>();
+        try {
+            android.appwidget.AppWidgetManager m = android.appwidget.AppWidgetManager.getInstance(this);
+            for (int k = 0; k < Widgets.ALL.length; k++) {
+                int[] ids = m.getAppWidgetIds(new android.content.ComponentName(this, Widgets.ALL[k]));
+                if (ids != null) for (int id : ids) out.add(new int[] {k, id});
+            }
+        } catch (RuntimeException e) {
+            Ui.warn("Widgets unavailable", e);
+        }
+        return out;
+    }
+
+    private Page widgetsPage() {
+        return new Page("Widgets", list -> {
+            java.util.List<int[]> placed = placedWidgets();
+            int[] seen = new int[Widgets.ALL.length];
+            for (int[] w : placed) {
+                Class<?> k = Widgets.ALL[w[0]];
+                int n = ++seen[w[0]];
+                long same = placed.stream().filter(x -> x[0] == w[0]).count();
+                row(list, WidgetStyleActivity.nameOf(k) + (same > 1 ? " " + n : ""), "Change its look", () -> startActivity(
+                        new Intent(this, WidgetStyleActivity.class).putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, w[1])));
+            }
+            if (placed.isEmpty()) {
+                TextView none = label("Add a widget to your home screen, then give it your own colours, textures and stickers here.", 0x99FFF1E0);
+                none.setSingleLine(false);
+                LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+                np.leftMargin = np.rightMargin = Ui.dp(20);
+                np.topMargin = Ui.dp(8);
+                np.bottomMargin = Ui.dp(8);
+                list.addView(none, np);
+            }
+            android.appwidget.AppWidgetManager m = android.appwidget.AppWidgetManager.getInstance(this);
+            if (m != null && m.isRequestPinAppWidgetSupported()) {
+                for (Class<?> k : Widgets.ALL) action(list, "Add " + WidgetStyleActivity.nameOf(k) + " to the home screen", () -> {
+                    if (!m.requestPinAppWidget(new android.content.ComponentName(this, k), null, null)) show("Your home screen did not take it. Add it from the home screen's widget list.");
+                });
+            } else {
+                TextView how = label("To add one: touch and hold the home screen, choose Widgets, then Voyager.", 0x99FFF1E0);
+                how.setSingleLine(false);
+                LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
+                hp.leftMargin = hp.rightMargin = Ui.dp(20);
+                list.addView(how, hp);
+            }
         });
     }
 
