@@ -56,6 +56,16 @@ public class CustomWidget extends Widgets.Provider {
             if (id != AppWidgetManager.INVALID_APPWIDGET_ID && design != null) assign(c, id, design);
             return;
         }
+        if (MUSIC.equals(i.getAction())) {
+            Phone.control(c, i.getIntExtra(SPOT, Phone.PLAY_PAUSE));
+            // The music app answers in a moment; the widget then shows it.
+            final PendingResult pending = goAsync();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                Widgets.refreshAll(c);
+                if (pending != null) pending.finish();
+            }, 600);
+            return;
+        }
         if (PLAY.equals(i.getAction())) {
             play(c, i.getStringExtra(WidgetMakerActivity.DESIGN), i.getIntExtra(PART, -1), i.getIntExtra(SPOT, 0));
             return;
@@ -88,6 +98,7 @@ public class CustomWidget extends Widgets.Provider {
             case 9: return new Intent(c, DrawActivity.class);
             case 10: return new Intent(c, PlayerActivity.class);
             case 11: return new Intent(c, PdfMakerActivity.class);
+            case 12: return new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS);
             default: return new Intent(c, HomeActivity.class);
         }
     }
@@ -130,7 +141,8 @@ public class CustomWidget extends Widgets.Provider {
         // Analog clocks are drawn into the picture, so they show on every home screen; the
         // widget is drawn again at each new minute while there is one.
         boolean analog = false;
-        for (WidgetDesign.Element e : d.elements) if (e.type == WidgetDesign.ANALOG && !e.hidden) analog = true;
+        // Earbuds' battery is looked at again each minute too.
+        for (WidgetDesign.Element e : d.elements) if ((e.type == WidgetDesign.ANALOG || e.type == WidgetDesign.BUDS) && !e.hidden) analog = true;
         if (analog) tickNextMinute(c);
 
         int[] used = new int[WidgetDesign.FONTS.length];
@@ -169,6 +181,31 @@ public class CustomWidget extends Widgets.Provider {
             for (int index = 0; index < d.elements.size(); index++) {
                 WidgetDesign.Element e = d.elements.get(index);
                 if (e.hidden || zone >= ZONES) continue;
+                if (e.type == WidgetDesign.MUSIC) {
+                    RectF b = WidgetDesign.box(c, e, dw, dh);
+                    boolean allowed = Phone.musicAllowed(c);
+                    if (allowed) for (int k = 0; k < 3 && zone < ZONES; k++) {
+                        RectF r = new RectF(Phone.musicButtons(e, b)[k]);
+                        r.inset(-r.width() * 0.2f, -r.height() * 0.2f);
+                        int zid = place(c, v, zone, r, ox, oy, f);
+                        Intent mi = new Intent(c, CustomWidget.class).setAction(MUSIC).putExtra(SPOT, k);
+                        v.setOnClickPendingIntent(zid, android.app.PendingIntent.getBroadcast(c, 800_000 + k, mi,
+                                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE));
+                        zone++;
+                    }
+                    if (zone < ZONES) {
+                        // The cover and the words open the app playing, or the settings to allow it.
+                        RectF top = new RectF(b.left, b.top, b.right, allowed ? Phone.musicButtons(e, b)[0].top : b.bottom);
+                        if (allowed && e.format != 1 && b.width() > b.height() * 1.6f) top = new RectF(b.left, b.top, b.left + b.height(), b.bottom);
+                        int zid = place(c, v, zone, top, ox, oy, f);
+                        Phone.Song song = allowed ? Phone.song(c) : null;
+                        if (song != null && song.open != null) v.setOnClickPendingIntent(zid, song.open);
+                        else v.setOnClickPendingIntent(zid, Widgets.activity(c, 6000 + id * ZONES + zone,
+                                new Intent(allowed ? android.provider.Settings.ACTION_SOUND_SETTINGS : "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
+                        zone++;
+                    }
+                    continue;
+                }
                 if (plays(e)) {
                     RectF b = WidgetDesign.box(c, e, dw, dh);
                     for (float[] z : Toys.zones(c, e, b, dw)) {
@@ -219,7 +256,7 @@ public class CustomWidget extends Widgets.Provider {
     }
 
     static final String TICK = "app.voyager.CLOCK_TICK";
-    static final String PLAY = "app.voyager.PLAY", PART = "part", SPOT = "spot";
+    static final String PLAY = "app.voyager.PLAY", PART = "part", SPOT = "spot", MUSIC = "app.voyager.MUSIC";
 
     /**
      * A tap on a toy or a checklist line: it changes and is kept. A spinner, die or coin then moves
@@ -284,6 +321,17 @@ public class CustomWidget extends Widgets.Provider {
             R.id.zone_10, R.id.zone_11, R.id.zone_12, R.id.zone_13, R.id.zone_14, R.id.zone_15, R.id.zone_16, R.id.zone_17, R.id.zone_18, R.id.zone_19, R.id.zone_20, R.id.zone_21, R.id.zone_22, R.id.zone_23};
 
     static int clockId(Context c, int font, int slot) { return CLOCKS[font][slot]; }
+
+    /** Shows a place to tap, over part of the widget. */
+    private static int place(Context c, RemoteViews v, int zone, RectF r, float ox, float oy, float f) {
+        int zid = zoneId(c, zone);
+        v.setViewVisibility(zid, View.VISIBLE);
+        v.setViewLayoutMargin(zid, RemoteViews.MARGIN_LEFT, (r.left + ox) * f, TypedValue.COMPLEX_UNIT_PX);
+        v.setViewLayoutMargin(zid, RemoteViews.MARGIN_TOP, (r.top + oy) * f, TypedValue.COMPLEX_UNIT_PX);
+        v.setViewLayoutWidth(zid, r.width() * f, TypedValue.COMPLEX_UNIT_PX);
+        v.setViewLayoutHeight(zid, r.height() * f, TypedValue.COMPLEX_UNIT_PX);
+        return zid;
+    }
 
     /** Parts played with on the home screen: toys, and checklists with no other tap. */
     static boolean plays(WidgetDesign.Element e) {

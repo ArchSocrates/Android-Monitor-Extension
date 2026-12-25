@@ -1959,6 +1959,92 @@ public class WidgetMakerTest {
         ctl.stop().destroy();
     }
 
+    @Test
+    public void earbudsAndMusicParts() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        try {
+            Bitmap cover = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+            new Canvas(cover).drawColor(0xFF7A3FB8);
+            Phone.Song song = new Phone.Song();
+            song.title = "Morning Light";
+            song.artist = "The Lanterns";
+            song.app = "Music";
+            song.art = cover;
+            song.playing = true;
+            String[] cases = {"buds", "buds-ring", "buds-none", "buds-not-allowed", "music", "music-paused", "music-plain", "music-not-allowed"};
+            Bitmap sheet = Bitmap.createBitmap(2 * 520, 4 * 200, Bitmap.Config.ARGB_8888);
+            Canvas sc = new Canvas(sheet);
+            sc.drawColor(0xFF1A1410);
+            for (int i = 0; i < cases.length; i++) {
+                String k = cases[i];
+                Phone.fakeBluetoothAllowed = !k.equals("buds-not-allowed");
+                Phone.fakeBuds = k.equals("buds-none") ? new java.util.ArrayList<>()
+                        : java.util.Arrays.asList(new Phone.Buds("Pebble Buds", k.equals("buds-ring") ? 15 : 72), new Phone.Buds("Car", -1));
+                Phone.fakeMusicAllowed = !k.equals("music-not-allowed");
+                song.playing = !k.equals("music-paused");
+                Phone.fakeSong = k.equals("music-not-allowed") ? null : song;
+                WidgetDesign.liveStamp++;
+                WidgetDesign.Element e = new WidgetDesign.Element(k.startsWith("buds") ? WidgetDesign.BUDS : WidgetDesign.MUSIC);
+                e.fill = k.startsWith("buds") ? 0xFF5FB85A : Theme.accent;
+                e.color = 0xFFFFFFFF;
+                e.size = 0.03f;
+                e.format = k.equals("buds-ring") || k.equals("music-plain") ? 1 : 0;
+                float x = (i % 2) * 520 + 20, y = (i / 2) * 200 + 20;
+                RectF b = k.equals("buds-ring") ? new RectF(x + 170, y, x + 330, y + 160) : new RectF(x, y + 20, x + 480, y + 140);
+                if (k.startsWith("buds")) Phone.drawBuds(c, sc, e, b, 1000);
+                else Phone.drawMusic(c, sc, e, b, 1000);
+                if (k.equals("music")) {
+                    int px = sheet.getPixel(Math.round(b.left + b.height() / 2), Math.round(b.centerY()));
+                    assertEquals("the cover shows", 0xFF7A3FB8, px);
+                }
+            }
+            save(sheet, "craft-phone-parts");
+
+            // On the home screen: back, play and on are places to tap; play sends a play-or-pause.
+            Phone.fakeMusicAllowed = true;
+            Phone.fakeSong = song;
+            WidgetDesign.liveStamp++;
+            AppWidgetManager m = AppWidgetManager.getInstance(c);
+            int id = shadowOf(m).createWidget(CustomWidget.class, R.layout.widget_custom);
+            WidgetDesign d = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Now playing"));
+            d.save(c);
+            CustomWidget.assign(c, id, d.id);
+            View v = Widgets.last.get(id).apply(c, new AppWidgetHostView(c));
+            for (int z = 0; z < 4; z++) assertEquals("music zone " + z, View.VISIBLE, v.findViewById(CustomWidget.zoneId(c, z)).getVisibility());
+            assertEquals(View.GONE, v.findViewById(CustomWidget.zoneId(c, 4)).getVisibility());
+            float dens = c.getResources().getDisplayMetrics().density;
+            int w = Math.round(250 * dens), hh = Math.round(125 * dens);
+            v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(hh, View.MeasureSpec.EXACTLY));
+            v.layout(0, 0, w, hh);
+            Bitmap shot = Bitmap.createBitmap(w, hh, Bitmap.Config.ARGB_8888);
+            v.draw(new Canvas(shot));
+            save(shot, "widget-music");
+            assertEquals("its cover", 0xFF7A3FB8, shot.getPixel(Math.round(w * 0.25f), hh / 2) | 0xFF000000);
+            // With no song to control, a tap does nothing harmful.
+            new CustomWidget().onReceive(c, new Intent(c, CustomWidget.class).setAction(CustomWidget.MUSIC).putExtra(CustomWidget.SPOT, Phone.PLAY_PAUSE));
+            d.delete(c);
+            new CustomWidget().onDeleted(c, new int[] {id});
+            // Earbuds: tapping opens Bluetooth settings, and the widget looks again each minute.
+            WidgetDesign bd = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Earbuds battery"));
+            assertEquals("Bluetooth settings", WidgetDesign.ACTIONS[bd.elements.get(0).action]);
+            assertEquals(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS, CustomWidget.intentFor(c, 12).getAction());
+            // Without fakes, nothing is allowed yet and nothing breaks.
+            Phone.fakeBuds = null;
+            Phone.fakeBluetoothAllowed = null;
+            Phone.fakeSong = null;
+            Phone.fakeMusicAllowed = null;
+            assertTrue(Phone.buds(c).isEmpty());
+            assertNull(Phone.song(c));
+            assertTrue(!Phone.musicAllowed(c));
+        } finally {
+            Phone.fakeBuds = null;
+            Phone.fakeBluetoothAllowed = null;
+            Phone.fakeSong = null;
+            Phone.fakeMusicAllowed = null;
+        }
+    }
+
     static final class HomeLayoutTestShim {
         static View find(View v, String said) {
             CharSequence d = v.getContentDescription();

@@ -43,11 +43,11 @@ final class WidgetDesign {
     static final int TEXT = 0, CLOCK = 1, DATE = 2, STICKER = 3, PHOTO = 4, SHAPE = 5, EVENT = 6, NOTE = 7, GREETING = 8,
             DRAWING = 9, STICKY = 10, TABLE = 11, CHART = 12,
             MONTH = 13, AGENDA = 14, WEEK = 15, COUNTDOWN = 16, BADGE = 17, ANALOG = 18, CHECKLIST = 19, STARRED = 20, BUTTON = 21,
-            SPINNER = 22, DICE = 23, COIN = 24, COUNTER = 25, BUBBLES = 26;
+            SPINNER = 22, DICE = 23, COIN = 24, COUNTER = 25, BUBBLES = 26, BUDS = 27, MUSIC = 28;
     static final String[] KINDS = {"Text", "Clock", "Date", "Sticker", "Photo", "Shape", "Next event", "Note", "Greeting",
             "Drawing", "Sticky note", "Table", "Chart",
             "Month", "Agenda", "Week", "Countdown", "Date badge", "Analog clock", "Checklist", "Starred files", "Quick button",
-            "Fidget spinner", "Dice", "Coin", "Counter", "Bubble wrap"};
+            "Fidget spinner", "Dice", "Coin", "Counter", "Bubble wrap", "Earbuds", "Music"};
     static final String[] WEEK_STARTS = {"As this phone does", "Monday", "Sunday"};
     static final String[] AGENDAS = {"Coming up", "Today only"};
     static final String[] DIALS = ClockFaces.NAMES;
@@ -141,7 +141,7 @@ final class WidgetDesign {
     static final int[] PAPER_UNIT = {1, 2, 2, 2, 1, 0, 0, 0, 1, 1};
 
     static final String[] ACTIONS = {"Nothing", "Open Voyager", "Calendar", "New event", "Notes", "New note", "Files", "Write", "Photos",
-            "Draw", "Videos", "Make PDF"};
+            "Draw", "Videos", "Make PDF", "Bluetooth settings"};
 
     /** One thing on the design. */
     static final class Element {
@@ -204,7 +204,7 @@ final class WidgetDesign {
         boolean boxed() { return type == STICKY || type == TABLE || type == CHART || live(); }
 
         /** Calendar, clock, list and button parts that show what is true now. */
-        boolean live() { return type >= MONTH && type <= BUBBLES; }
+        boolean live() { return type >= MONTH && type <= MUSIC; }
 
         boolean isText() { return type == TEXT || type == CLOCK || type == DATE || type == EVENT || type == NOTE || type == GREETING; }
 
@@ -1797,6 +1797,10 @@ final class WidgetDesign {
             case COUNTER:
             case BUBBLES: Toys.draw(cv, e, b, width);
                 break;
+            case BUDS: Phone.drawBuds(c, cv, e, b, width);
+                break;
+            case MUSIC: Phone.drawMusic(c, cv, e, b, width);
+                break;
             default: {
                 StaticLayout l = layout(c, e, width);
                 if (e.shadow) l.getPaint().setShadowLayer(shadowR, 0, shadowY, 0x80000000);
@@ -2707,7 +2711,8 @@ final class WidgetDesign {
 
     static final String[] TEMPLATES = {"Blank", "Clock and date", "Today", "Photo frame", "Quote", "Sticker board",
             "Month calendar", "Week ahead", "Analog clock", "Countdown", "Quick buttons",
-            "Slim clock", "Slim counter", "Slim next event", "Fidget spinner", "Bubble wrap", "Dice and coin"};
+            "Slim clock", "Slim counter", "Slim next event", "Fidget spinner", "Bubble wrap", "Dice and coin",
+            "Now playing", "Earbuds battery"};
 
     static WidgetDesign template(Context c, int which) {
         WidgetDesign d = new WidgetDesign();
@@ -2940,6 +2945,27 @@ final class WidgetDesign {
                 coin.x = 0.72f; coin.y = 0.5f; coin.w = 0.36f; coin.h = 0.36f; coin.fill = 0xFFE3A857;
                 d.elements.add(die);
                 d.elements.add(coin);
+                break;
+            }
+            case 17: {
+                d.sizeKind = 1;
+                d.style.color = 0xFF101010;
+                d.style.opacity = 75;
+                d.style.texture = WidgetStyle.FROSTED;
+                d.style.effects = WidgetStyle.SHEEN;
+                Element m = new Element(MUSIC);
+                m.x = 0.5f; m.y = 0.5f; m.w = 0.88f; m.h = 0.38f; m.size = 0.055f; m.fill = Theme.accent; m.color = 0xFFFFFFFF;
+                d.elements.add(m);
+                break;
+            }
+            case 18: {
+                d.sizeKind = 2;
+                d.style.color = 0xFF101010;
+                d.style.opacity = 75;
+                d.style.texture = WidgetStyle.FROSTED;
+                Element b = new Element(BUDS);
+                b.x = 0.5f; b.y = 0.5f; b.w = 0.9f; b.h = 0.2f; b.size = 0.05f; b.fill = 0xFF5FB85A; b.color = 0xFFFFFFFF; b.action = 12;
+                d.elements.add(b);
                 break;
             }
             default:

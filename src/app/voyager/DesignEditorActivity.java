@@ -872,6 +872,21 @@ public class DesignEditorActivity extends GlassActivity {
                 e.state = kind == WidgetDesign.DICE ? 6 : 0;
                 break;
             }
+            case WidgetDesign.BUDS:
+                e.w = 0.7f;
+                e.h = Math.min(0.24f, design.aspect() * 0.6f);
+                e.size = design.widget ? 0.06f : 0.03f;
+                e.fill = 0xFF5FB85A;
+                e.action = 12;
+                askForBluetooth();
+                break;
+            case WidgetDesign.MUSIC:
+                e.w = 0.86f;
+                e.h = Math.min(0.3f, design.aspect() * 0.8f);
+                e.size = design.widget ? 0.055f : 0.03f;
+                e.fill = Theme.accent;
+                if (!Phone.musicAllowed(this)) show("To show music from any app, allow Voyager under notification access: Looks, then Allow.");
+                break;
             case WidgetDesign.COUNTER:
                 e.w = 0.7f;
                 e.h = Math.min(0.3f, design.aspect() * 0.7f);
@@ -2421,6 +2436,8 @@ public class DesignEditorActivity extends GlassActivity {
             heading(list, "Lists and buttons");
             choose(list, new String[] {"Checklist", "Latest note", "Starred files", "Quick button"}, -1, i ->
                     add(new int[] {WidgetDesign.CHECKLIST, WidgetDesign.NOTE, WidgetDesign.STARRED, WidgetDesign.BUTTON}[i]));
+            heading(list, "From the phone");
+            choose(list, new String[] {"Earbuds battery", "Music playing"}, -1, i -> add(i == 0 ? WidgetDesign.BUDS : WidgetDesign.MUSIC));
             heading(list, "To play with");
             choose(list, new String[] {"Fidget spinner", "Dice", "Coin", "Counter", "Bubble wrap"}, -1, i ->
                     add(new int[] {WidgetDesign.SPINNER, WidgetDesign.DICE, WidgetDesign.COIN, WidgetDesign.COUNTER, WidgetDesign.BUBBLES}[i]));
@@ -2437,7 +2454,9 @@ public class DesignEditorActivity extends GlassActivity {
             case WidgetDesign.SPINNER:
             case WidgetDesign.DICE:
             case WidgetDesign.COIN:
-            case WidgetDesign.BUBBLES: return "Looks";
+            case WidgetDesign.BUBBLES:
+            case WidgetDesign.BUDS:
+            case WidgetDesign.MUSIC: return "Looks";
             case WidgetDesign.ANALOG: return "Clock face";
             default: return "Settings";
         }
@@ -2644,6 +2663,29 @@ public class DesignEditorActivity extends GlassActivity {
                     note(list, design.widget ? "On the home screen, tap the right side to add one and the left to take one away; the middle starts again." : "");
                     break;
                 }
+                case WidgetDesign.BUDS:
+                    heading(list, "Looks");
+                    choose(list, new String[] {"Name and bar", "Battery ring"}, e.format, k -> set(() -> {
+                        e.format = k;
+                        if (k == 1 && e.h < e.w * 0.9f) e.h = Math.min(e.w, design.aspect() * 0.9f);
+                    }));
+                    if (!Phone.bluetoothAllowed(this)) button(list, "Let Voyager see your earbuds", this::askForBluetooth);
+                    note(list, "Shows headphones and earbuds connected over Bluetooth, with their battery when they give it; not every pair does, and some phones keep it to themselves. Nothing leaves the phone.");
+                    break;
+                case WidgetDesign.MUSIC:
+                    heading(list, "Looks");
+                    choose(list, new String[] {"With the cover", "Words and buttons"}, e.format, k -> set(() -> e.format = k));
+                    if (!Phone.musicAllowed(this)) {
+                        button(list, "Allow: notification access", () -> {
+                            try {
+                                startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+                            } catch (RuntimeException ex) {
+                                show("Open Settings, then Notifications, then Notification access, and turn on Voyager.");
+                            }
+                        });
+                    }
+                    note(list, "Shows what is playing in any music app, with back, play and on. Android lets an app see other apps' music only with notification access; Voyager reads no notifications with it.");
+                    break;
                 case WidgetDesign.BUBBLES: {
                     heading(list, "How many");
                     choose(list, Toys.BUBBLE_SIZES, e.format, k -> set(() -> {
@@ -2781,6 +2823,24 @@ public class DesignEditorActivity extends GlassActivity {
         });
     }
 
+    /** Android 12 and newer ask before an app sees Bluetooth devices. */
+    void askForBluetooth() {
+        if (android.os.Build.VERSION.SDK_INT >= 31 && !Phone.bluetoothAllowed(this)) {
+            requestPermissions(new String[] {"android.permission.BLUETOOTH_CONNECT"}, 7);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] names, int[] results) {
+        super.onRequestPermissionsResult(request, names, results);
+        if (request == 7) {
+            WidgetDesign.liveStamp++;
+            board.invalidate();
+            refreshPanel();
+            Widgets.refreshAll(this);
+        }
+    }
+
     /** Plays with a toy on the page: it moves for a moment, and what it shows is kept. */
     void playHere(WidgetDesign.Element e, int part) {
         if (!Toys.play(e, part)) return;
@@ -2802,6 +2862,8 @@ public class DesignEditorActivity extends GlassActivity {
             case WidgetDesign.SPINNER:
             case WidgetDesign.DICE:
             case WidgetDesign.COUNTER:
+            case WidgetDesign.BUDS:
+            case WidgetDesign.MUSIC:
             case WidgetDesign.MONTH:
                 return true;
             default:
@@ -2811,7 +2873,8 @@ public class DesignEditorActivity extends GlassActivity {
 
     static boolean gradientOnFill(WidgetDesign.Element e) {
         return e.type == WidgetDesign.ANALOG || e.type == WidgetDesign.BUTTON || (e.type == WidgetDesign.BADGE && e.look != 2)
-                || e.type == WidgetDesign.SPINNER || e.type == WidgetDesign.DICE || e.type == WidgetDesign.COUNTER;
+                || e.type == WidgetDesign.SPINNER || e.type == WidgetDesign.DICE || e.type == WidgetDesign.COUNTER
+                || e.type == WidgetDesign.BUDS || e.type == WidgetDesign.MUSIC;
     }
 
     /** Buttons two to a row, the one that is on ticked; -1 for none on. */
