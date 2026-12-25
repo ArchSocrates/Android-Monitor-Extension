@@ -152,6 +152,8 @@ public class DrawActivity extends GlassActivity {
         if (last != 0 && (oraOf(last).exists() || jsonOf(last).exists())) load(last); else newDrawing(0);
         choosePreset(find(p.getString("preset", "Round, hard")), false);
         updateTools();
+        // Opened from a file manager or from Files: an .ora file or a picture becomes a drawing.
+        if (state == null && getIntent().getData() != null) openFile(getIntent().getData());
     }
 
     private SharedPreferences prefs() { return getSharedPreferences("draw", MODE_PRIVATE); }

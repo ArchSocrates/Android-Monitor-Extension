@@ -108,6 +108,8 @@ public class CalendarActivity extends GlassActivity {
         finishLayout();
         refresh();
         CalendarAlarm.schedule(this);
+        // Opened from a file manager or from Files with an .ics file: its events are added.
+        if (state == null && getIntent().getData() != null) importFrom(getIntent().getData());
     }
 
     private SharedPreferences prefs() { return getSharedPreferences("calendar", MODE_PRIVATE); }

@@ -20,15 +20,16 @@ final class GlyphIcon extends View {
             INDENT = 29, OUTDENT = 30, CLEAR_FORMAT = 31, KEYBOARD = 32, OUTLINE = 33, MONITOR = 34,
             TABLE = 35, PAGE_BREAK = 36, ROTATE = 37, CROP = 38, ADD = 39, FILTER = 40, PAGES = 41, DOTS = 42,
             CALENDAR = 43, NOTE = 44, BRUSH = 45, ERASER = 46, SHAPES = 47, SEARCH = 48, PIN = 49,
-            LAYERS = 50, FILL = 51, PICKER = 52, EYE = 53;
+            LAYERS = 50, FILL = 51, PICKER = 52, EYE = 53, FOLDER = 54, STAR = 55, GRID = 56, LIST = 57,
+            SHARE = 58, FILES = 59, AUDIO = 60, ARCHIVE = 61, CLOCK = 62, HOME = 63, MORE = 64;
     /** How many icons there are, for tests that draw them all. */
-    static final int COUNT = 54;
+    static final int COUNT = 65;
     static final int DECO_NONE = 0, DECO_UNDERLINE = 1, DECO_STRIKE = 2, DECO_BAR = 3;
     private String text = "";
     private int deco;
     private int barColor = Ui.WHITE;
 
-    private final int type;
+    private int type;
     private final float scale;
     private float morph;
     private ValueAnimator morphAnimator;
@@ -65,6 +66,12 @@ final class GlyphIcon extends View {
 
     void setBarColor(int color) {
         barColor = color;
+        invalidate();
+    }
+
+    /** Changes the icon drawn, such as the list and grid switch. */
+    void setType(int t) {
+        type = t;
         invalidate();
     }
 
@@ -457,6 +464,77 @@ final class GlyphIcon extends View {
                 path.quadTo(X(0), Y(0.5f), X(-0.46f), Y(0));
                 c.drawPath(path, line);
                 ring(c, 0, 0, 0.15f, accent);
+                break;
+            case FOLDER:
+                // A folder with its tab.
+                poly(c, line, true, -0.44f, -0.3f, -0.14f, -0.3f, -0.04f, -0.18f, 0.44f, -0.18f, 0.44f, 0.34f, -0.44f, 0.34f);
+                acc(c, -0.44f, -0.06f, 0.44f, -0.06f);
+                break;
+            case STAR:
+                path.reset();
+                for (int i = 0; i < 10; i++) {
+                    double a = Math.PI * (i / 5.0) - Math.PI / 2;
+                    float r = i % 2 == 0 ? 0.44f : 0.19f;
+                    float x = X((float) (Math.cos(a) * r)), y = Y((float) (Math.sin(a) * r) + 0.04f);
+                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                path.close();
+                c.drawPath(path, line);
+                dot(c, 0, 0.04f, 0.06f, accent.getColor());
+                break;
+            case GRID:
+                rect(c, -0.4f, -0.4f, -0.06f, -0.06f, 0.06f, line);
+                rect(c, 0.06f, -0.4f, 0.4f, -0.06f, 0.06f, line);
+                rect(c, -0.4f, 0.06f, -0.06f, 0.4f, 0.06f, line);
+                rect(c, 0.06f, 0.06f, 0.4f, 0.4f, 0.06f, accent);
+                break;
+            case LIST:
+                for (int i = 0; i < 3; i++) {
+                    float y = -0.3f + i * 0.3f;
+                    dot(c, -0.36f, y, 0.06f, accent.getColor());
+                    ln(c, -0.18f, y, 0.4f, y);
+                }
+                break;
+            case SHARE:
+                ring(c, -0.28f, 0, 0.1f, line);
+                ring(c, 0.28f, -0.3f, 0.1f, line);
+                ring(c, 0.28f, 0.3f, 0.1f, accent);
+                ln(c, -0.19f, -0.05f, 0.19f, -0.25f);
+                ln(c, -0.19f, 0.05f, 0.19f, 0.25f);
+                break;
+            case FILES:
+                // Two folders, one behind the other: the file manager.
+                poly(c, line, false, -0.34f, -0.36f, -0.08f, -0.36f, 0.0f, -0.26f, 0.44f, -0.26f, 0.44f, 0.2f);
+                poly(c, line, true, -0.44f, -0.2f, -0.16f, -0.2f, -0.08f, -0.1f, 0.34f, -0.1f, 0.34f, 0.38f, -0.44f, 0.38f);
+                acc(c, -0.44f, 0.06f, 0.34f, 0.06f);
+                break;
+            case AUDIO:
+                // A note.
+                ring(c, -0.18f, 0.26f, 0.13f, line);
+                ln(c, -0.05f, 0.26f, -0.05f, -0.36f);
+                poly(c, accent, false, -0.05f, -0.36f, 0.3f, -0.24f, 0.3f, -0.06f, -0.05f, -0.18f);
+                break;
+            case MORE:
+                // Three dots in a column: more for this item.
+                dot(c, 0, -0.3f, 0.065f, line.getColor());
+                dot(c, 0, 0, 0.065f, line.getColor());
+                dot(c, 0, 0.3f, 0.065f, accent.getColor());
+                break;
+            case CLOCK:
+                ring(c, 0, 0, 0.4f, line);
+                ln(c, 0, 0, 0, -0.24f);
+                acc(c, 0, 0, 0.18f, 0.1f);
+                break;
+            case HOME:
+                poly(c, line, true, -0.4f, -0.04f, 0, -0.4f, 0.4f, -0.04f, 0.3f, -0.04f, 0.3f, 0.38f, -0.3f, 0.38f, -0.3f, -0.04f);
+                acc(c, -0.1f, 0.38f, -0.1f, 0.14f);
+                acc(c, 0.1f, 0.14f, 0.1f, 0.38f);
+                acc(c, -0.1f, 0.14f, 0.1f, 0.14f);
+                break;
+            case ARCHIVE:
+                rect(c, -0.36f, -0.38f, 0.36f, 0.38f, 0.08f, line);
+                for (int i = 0; i < 4; i++) acc(c, i % 2 == 0 ? -0.06f : 0.06f, -0.34f + i * 0.1f, i % 2 == 0 ? 0.06f : -0.06f, -0.3f + i * 0.1f);
+                rect(c, -0.1f, 0.06f, 0.1f, 0.24f, 0.03f, accent);
                 break;
             default: break;
         }

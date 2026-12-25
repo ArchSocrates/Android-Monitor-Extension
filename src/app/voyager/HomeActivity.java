@@ -52,6 +52,7 @@ public class HomeActivity extends GlassActivity {
 
     // Jupiter's colours: its gold and ochre belts, the red spot, the brown bands, the blue-grey poles.
     private static final Tool[] TOOLS = {
+            new Tool(GlyphIcon.FILES, "Files", "Every file, like Drive", FilesActivity.class, DOCUMENTS, 0xF0A88A4E, 0xF0574522, 0xFFFFEBC4),
             new Tool(GlyphIcon.PHOTO, "Photos", "View and present", PhotoActivity.class, PHOTOS, 0xF0B98A36, 0xF0735218, 0xFFFFE4A6),
             new Tool(GlyphIcon.FILTER, "Edit photo", "Crop, adjust, add text", EditorActivity.class, PHOTOS, 0xF0B5573D, 0xF0662A1C, 0xFFFFCDB8),
             new Tool(GlyphIcon.BRUSH, "Draw", "Brushes and layers", DrawActivity.class, PHOTOS, 0xF0C2654E, 0xF05E2618, 0xFFFFD3C4),
@@ -577,16 +578,7 @@ public class HomeActivity extends GlassActivity {
     }
 
     /** The tool that opens a file of this type. */
-    static Class<?> screenFor(String mime, String name) {
-        String m = mime == null ? "" : mime;
-        String n = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
-        if (m.equals("application/pdf") || n.endsWith(".pdf")) return PdfActivity.class;
-        if (m.startsWith("image/")) return PhotoActivity.class;
-        if (m.startsWith("video/")) return PlayerActivity.class;
-        if (m.contains("wordprocessingml") || m.startsWith("text/") || n.endsWith(".docx") || n.endsWith(".md")
-                || n.endsWith(".txt")) return WriteActivity.class;
-        return null;
-    }
+    static Class<?> screenFor(String mime, String name) { return FilesActivity.screenFor(mime, name); }
 
     @Override
     protected void onBack() {

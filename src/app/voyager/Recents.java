@@ -135,6 +135,20 @@ final class Recents {
             for (int k = 0; k < clip.getItemCount(); k++) if (clip.getItemAt(k).getUri() != null) out.add(clip.getItemAt(k).getUri());
         }
         if (out.isEmpty() && i.getData() != null) out.add(i.getData());
+        if (out.isEmpty()) {
+            // Shared from another app: the files come as streams.
+            try {
+                if (Intent.ACTION_SEND.equals(i.getAction())) {
+                    Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+                    if (u != null) out.add(u);
+                } else if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+                    ArrayList<Uri> list = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                    if (list != null) out.addAll(list);
+                }
+            } catch (RuntimeException e) {
+                Ui.warn("Unreadable shared files", e);
+            }
+        }
         return out;
     }
 

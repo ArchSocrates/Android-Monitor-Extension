@@ -135,6 +135,8 @@ public class PdfMakerActivity extends GlassActivity {
 
         finishLayout();
         updateEmpty();
+        // Pictures shared to Voyager from a gallery or a file manager.
+        if (state == null) addPictures(Recents.uris(getIntent()));
     }
 
     private Item current() { return index >= 0 && index < items.size() ? items.get(index) : null; }
@@ -177,6 +179,11 @@ public class PdfMakerActivity extends GlassActivity {
         } else if (data.getData() != null) {
             picked.add(data.getData());
         }
+        addPictures(picked);
+    }
+
+    /** Adds pictures to the PDF: picked here, or shared to Voyager from another app. */
+    private void addPictures(ArrayList<Uri> picked) {
         if (picked.isEmpty()) return;
         int first = items.size();
         for (Uri u : picked) {
