@@ -30,6 +30,8 @@ android {
         unitTests.includeAndroidResources = true
         unitTests.all {
             it.maxHeapSize = '2g'
+            // Names each test as it starts, so a crash of the test process shows where it happened.
+            it.testLogging { events 'started', 'failed'; exceptionFormat 'full' }
             it.dependsOn 'robolectricJars'
             it.systemProperty 'robolectric.offline', 'true'
             it.systemProperty 'robolectric.dependency.dir', layout.buildDirectory.dir('robolectric').get().asFile.path

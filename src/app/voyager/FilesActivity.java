@@ -142,7 +142,11 @@ public class FilesActivity extends GlassActivity {
         @Override
         protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
     };
-    private final ExecutorService thumbWorker = Executors.newFixedThreadPool(2);
+    private final ExecutorService thumbWorker = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "Files pictures");
+        t.setDaemon(true);
+        return t;
+    });
 
     // ---------------------------------------------------------------- layout
 
@@ -1500,7 +1504,13 @@ public class FilesActivity extends GlassActivity {
 
     @Override
     protected void onDestroy() {
+        // Pictures still being made stop with the screen, and none outlive it.
         thumbWorker.shutdownNow();
+        try {
+            thumbWorker.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         super.onDestroy();
     }
 
