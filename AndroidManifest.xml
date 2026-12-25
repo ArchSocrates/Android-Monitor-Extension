@@ -165,6 +165,16 @@
         <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
       </intent-filter>
     </activity>
+    <!-- The widget maker: your designs, and making one. Also picks the design for a new widget. -->
+    <activity android:name=".WidgetMakerActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:label="Widget maker" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+      </intent-filter>
+    </activity>
+    <activity android:name=".DesignEditorActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:windowSoftInputMode="adjustResize"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
     <!-- Home-screen widgets. -->
     <receiver android:name=".AgendaWidget" android:exported="true" android:label="@string/widget_agenda">
       <intent-filter>
@@ -183,6 +193,12 @@
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
       </intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_notes_info"/>
+    </receiver>
+    <receiver android:name=".CustomWidget" android:exported="true" android:label="@string/widget_custom">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_custom_info"/>
     </receiver>
     <receiver android:name=".FilesWidget" android:exported="true" android:label="@string/widget_files">
       <intent-filter>

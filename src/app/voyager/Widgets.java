@@ -103,6 +103,11 @@ final class Widgets {
     @SuppressWarnings("unchecked")
     static final Class<? extends Provider>[] ALL = new Class[] {AgendaWidget.class, MonthWidget.class, NotesWidget.class, FilesWidget.class};
 
+    /** Every widget to redraw when something changes: the four above and your own designs. */
+    @SuppressWarnings("unchecked")
+    static final Class<? extends Provider>[] EVERY = new Class[] {AgendaWidget.class, MonthWidget.class, NotesWidget.class, FilesWidget.class,
+            CustomWidget.class};
+
     /** Redraws every Voyager widget on the home screen. Cheap when there are none. */
     static void refreshAll(Context c) {
         Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
@@ -113,7 +118,7 @@ final class Widgets {
             return;
         }
         if (m == null) return;
-        for (Class<? extends Provider> k : ALL) {
+        for (Class<? extends Provider> k : EVERY) {
             int[] ids = m.getAppWidgetIds(new ComponentName(app, k));
             if (ids == null || ids.length == 0) continue;
             try {

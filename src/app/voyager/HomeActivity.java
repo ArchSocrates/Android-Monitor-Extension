@@ -758,6 +758,7 @@ public class HomeActivity extends GlassActivity {
             int placed = placedWidgets().size();
             row(list, "Widgets", placed == 0 ? "None yet" : placed == 1 ? "1 on your home screen" : placed + " on your home screen",
                     () -> push(widgetsPage()));
+            row(list, "Widget maker", "Design your own widget", () -> startActivity(new Intent(this, WidgetMakerActivity.class)));
             row(list, "Stickers", "Make your own", () -> startActivity(new Intent(this, StickerPickerActivity.class)));
             action(list, "Back to the original look", () -> {
                 Theme.reset(this);
@@ -801,6 +802,7 @@ public class HomeActivity extends GlassActivity {
                 np.bottomMargin = Ui.dp(8);
                 list.addView(none, np);
             }
+            action(list, "Design your own in the widget maker", () -> startActivity(new Intent(this, WidgetMakerActivity.class)));
             android.appwidget.AppWidgetManager m = android.appwidget.AppWidgetManager.getInstance(this);
             if (m != null && m.isRequestPinAppWidgetSupported()) {
                 for (Class<?> k : Widgets.ALL) action(list, "Add " + WidgetStyleActivity.nameOf(k) + " to the home screen", () -> {

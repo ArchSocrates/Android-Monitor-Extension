@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A widget you designed: the picture, clocks that tick by themselves, and places to tap. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+  <ImageView android:id="@+id/picture" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:scaleType="fitXY"/>
+  <TextClock android:id="@+id/clock_0_0" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="sans-serif" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_0_1" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="sans-serif" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_1_0" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="sans-serif-light" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_1_1" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="sans-serif-light" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_2_0" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="sans-serif-black" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_2_1" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="sans-serif-black" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_3_0" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="sans-serif-condensed" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_3_1" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="sans-serif-condensed" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_4_0" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="serif" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_4_1" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="serif" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_5_0" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="monospace" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_5_1" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="monospace" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_6_0" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="cursive" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <TextClock android:id="@+id/clock_6_1" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone" android:maxLines="1" android:fontFamily="cursive" android:gravity="top|center_horizontal"
+      android:includeFontPadding="true" android:importantForAccessibility="no"/>
+  <FrameLayout android:id="@+id/zone_0" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_1" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_2" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_3" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_4" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_5" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_6" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_7" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_8" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_9" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+</FrameLayout>
