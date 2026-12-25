@@ -32,6 +32,7 @@ import org.robolectric.annotation.GraphicsMode;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.List;
 
 /** The widget maker: designs, the editor's handles and snapping, undo, and the widget that shows a design. */
 @RunWith(RobolectricTestRunner.class)
@@ -1266,6 +1267,212 @@ public class WidgetMakerTest {
     }
 
     /** Finds views by what they say, for taps. */
+    @Test
+    public void liveCalendarClockAndListParts() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        // Something on today and on a day later this month, so the calendar parts have dots and rows.
+        new File(c.getFilesDir(), "calendar.json").delete();
+        CalendarStore cal = CalendarStore.open(c);
+        cal.events.clear();
+        java.time.ZoneId z = java.time.ZoneId.systemDefault();
+        java.time.LocalDate today = java.time.LocalDate.now();
+        CalendarStore.Event ev = new CalendarStore.Event();
+        ev.title = "Dentist";
+        ev.start = today.atTime(23, 0).atZone(z).toInstant().toEpochMilli();
+        ev.end = ev.start + 30 * 60_000L;
+        ev.calendar = cal.calendars.get(0).id;
+        cal.put(ev);
+        CalendarStore.Event trip = new CalendarStore.Event();
+        trip.title = "Trip to the coast";
+        trip.allDay = true;
+        trip.start = cal.startOfDay(today.plusDays(2));
+        trip.end = cal.startOfDay(today.plusDays(3));
+        trip.calendar = cal.calendars.get(0).id;
+        cal.put(trip);
+        cal.save();
+        WidgetDesign.liveStamp++;
+
+        // The things they work out.
+        WidgetDesign.Element cd = new WidgetDesign.Element(WidgetDesign.COUNTDOWN);
+        cd.text = "the holiday";
+        cd.ref = today.plusDays(12).toString();
+        assertEquals("12", WidgetDesign.countdownWords(cd)[0]);
+        assertEquals("days to the holiday", WidgetDesign.countdownWords(cd)[1]);
+        cd.ref = today.toString();
+        assertEquals("Today", WidgetDesign.countdownWords(cd)[0]);
+        cd.ref = "not a date";
+        assertEquals(today.plusMonths(1), WidgetDesign.countdownDate(cd));
+        WidgetDesign.Element wk = new WidgetDesign.Element(WidgetDesign.WEEK);
+        wk.format = 1;
+        assertEquals(java.time.DayOfWeek.MONDAY, WidgetDesign.firstDay(wk));
+        wk.format = 2;
+        assertEquals(java.time.DayOfWeek.SUNDAY, WidgetDesign.firstDay(wk));
+        assertTrue(WidgetDesign.busyDays(c, today, today.plusDays(6)).contains(today.plusDays(2)));
+        List<CalendarStore.Occurrence> up = WidgetDesign.upcoming(c, false);
+        assertTrue(up.size() >= 2);
+        assertEquals(1, WidgetDesign.upcoming(c, true).size());
+
+        // Each part draws something, and keeps its settings when saved.
+        int[] kinds = {WidgetDesign.MONTH, WidgetDesign.WEEK, WidgetDesign.AGENDA, WidgetDesign.COUNTDOWN, WidgetDesign.BADGE,
+                WidgetDesign.ANALOG, WidgetDesign.CHECKLIST, WidgetDesign.STARRED, WidgetDesign.BUTTON};
+        Bitmap sheet = Bitmap.createBitmap(1200, 1200, Bitmap.Config.ARGB_8888);
+        Canvas sc = new Canvas(sheet);
+        sc.drawColor(0xFF1D2A44);
+        for (int i = 0; i < kinds.length; i++) {
+            WidgetDesign.Element e = new WidgetDesign.Element(kinds[i]);
+            e.color = 0xFFFFFFFF;
+            e.fill = 0xFFE0A040;
+            e.stroke = 0xFFFFFBF4;
+            e.size = 0.025f;
+            e.w = 0.3f;
+            e.h = kinds[i] == WidgetDesign.WEEK ? 0.12f : kinds[i] == WidgetDesign.BUTTON ? 0.08f : 0.3f;
+            e.x = 0.18f + (i % 3) * 0.32f;
+            e.y = 0.18f + (i / 3) * 0.32f;
+            if (kinds[i] == WidgetDesign.CHECKLIST) e.text = "[x] Water the plants\n[ ] Call Sam\n[ ] Buy bread";
+            if (kinds[i] == WidgetDesign.COUNTDOWN) { e.text = "the holiday"; e.ref = today.plusDays(12).toString(); e.size = 0.04f; }
+            if (kinds[i] == WidgetDesign.BUTTON) e.action = 3;
+            if (kinds[i] == WidgetDesign.ANALOG) e.format = 1;
+            e.format = kinds[i] == WidgetDesign.ANALOG ? 1 : e.format;
+            assertTrue(e.live());
+            Bitmap one = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888);
+            WidgetDesign.Element solo = WidgetDesign.Element.fromJson(e.toJson());
+            solo.x = 0.5f;
+            solo.y = 0.5f;
+            solo.w = 0.9f;
+            solo.h = Math.min(0.9f, e.h * 3);
+            WidgetDesign.drawElement(c, new Canvas(one), solo, 400, 400);
+            int lit = 0;
+            for (int y = 0; y < 400; y += 4) for (int x = 0; x < 400; x += 4) if ((one.getPixel(x, y) >>> 24) > 0) lit++;
+            assertTrue(WidgetDesign.KINDS[kinds[i]] + " draws", lit > 20);
+            WidgetDesign.drawElement(c, sc, e, 1200, 1200);
+            WidgetDesign.Element back = WidgetDesign.Element.fromJson(e.toJson());
+            assertEquals(e.type, back.type);
+            assertEquals(e.format, back.format);
+            assertEquals(e.text, back.text);
+        }
+        save(sheet, "craft-live-parts");
+
+        // The widget templates for them.
+        int first = java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Month calendar");
+        assertTrue(first > 0);
+        Bitmap row = Bitmap.createBitmap(1500, 600, Bitmap.Config.ARGB_8888);
+        Canvas rc = new Canvas(row);
+        rc.drawColor(0xFF3A5A7A);
+        float x = 20;
+        for (int t = first; t < WidgetDesign.TEMPLATES.length; t++) {
+            WidgetDesign d = WidgetDesign.template(c, t);
+            float aspect = d.aspect(), w = aspect >= 1 ? 260 / aspect : 260, h = w * aspect;
+            if (aspect < 1) { w = 380; h = w * aspect; }
+            rc.save();
+            rc.translate(x, 20);
+            d.draw(c, rc, w, h, true);
+            rc.restore();
+            x += w + 30;
+        }
+        save(row, "craft-live-templates");
+
+        // On the home screen: the analog clock is the home screen's own, so its hands turn by themselves.
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        int id = shadowOf(m).createWidget(CustomWidget.class, R.layout.widget_custom);
+        WidgetDesign d = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Analog clock"));
+        d.save(c);
+        CustomWidget.assign(c, id, d.id);
+        View v = Widgets.last.get(id).apply(c, new AppWidgetHostView(c));
+        View analog = v.findViewById(R.id.analog_0);
+        assertEquals(View.VISIBLE, analog.getVisibility());
+        assertTrue(analog.getLayoutParams().width > 0);
+        assertEquals(analog.getLayoutParams().width, analog.getLayoutParams().height);
+        assertEquals(View.GONE, v.findViewById(R.id.analog_1).getVisibility());
+        Bitmap face = CustomWidget.analogPart(d.elements.get(0), 200, 1), hand = CustomWidget.analogPart(d.elements.get(0), 200, 8);
+        assertTrue("the face is drawn", (face.getPixel(100, 30) >>> 24) > 0);
+        assertTrue("the minute hand points up", (hand.getPixel(100, 60) >>> 24) > 0);
+        assertEquals("and only up", 0, hand.getPixel(160, 100) >>> 24);
+        d.delete(c);
+        new CustomWidget().onDeleted(c, new int[] {id});
+    }
+
+    @Test
+    @Config(qualifiers = "w1504dp-h1000dp-land-xhdpi")
+    public void craftLivePartsInTheEditor() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign start = WidgetDesign.template(c, 0);
+        start.sizeKind = 3;
+        start.save(c);
+        ActivityController<DesignEditorActivity> ctl = Robolectric.buildActivity(DesignEditorActivity.class,
+                new Intent(c, DesignEditorActivity.class).putExtra(DesignEditorActivity.DESIGN, start.id)).setup();
+        DesignEditorActivity a = ctl.get();
+        idle();
+        View root = a.getWindow().getDecorView();
+        HomeLayoutTestShim.find(root, "Live").performClick();
+        idle();
+        assertEquals("Live", a.panelShowing());
+        HomeLayoutTestShim.find(root, "Month").performClick();
+        idle();
+        assertEquals(WidgetDesign.MONTH, a.chosen().type);
+        assertEquals("opens the calendar when tapped", 2, a.chosen().action);
+        HomeLayoutTestShim.find(root, "Settings").performClick();
+        idle();
+        assertEquals("Month", a.panelShowing());
+        HomeLayoutTestShim.find(root, "Sunday").performClick();
+        idle();
+        assertEquals(2, a.chosen().format);
+        a.undo();
+        assertEquals(0, a.chosen().format);
+
+        // A checklist: ticking from the panel.
+        HomeLayoutTestShim.find(root, "Live").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Checklist").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Edit list").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Call Sam").performClick();
+        idle();
+        assertTrue(a.chosen().text.contains("[x] Call Sam"));
+        HomeLayoutTest.shot(a, "pad8-craft-checklist");
+
+        // A button and where it goes.
+        HomeLayoutTestShim.find(root, "Live").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Quick button").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Edit button").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Round, icon only").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Write").performClick();
+        idle();
+        assertEquals(1, a.chosen().format);
+        assertEquals(7, a.chosen().action);
+
+        // A countdown and an analog clock, with the panel.
+        HomeLayoutTestShim.find(root, "Live").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Analog clock").performClick();
+        idle();
+        assertEquals(WidgetDesign.ANALOG, a.chosen().type);
+        HomeLayoutTestShim.find(root, "Clock face").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Numbers").performClick();
+        idle();
+        assertEquals(1, a.chosen().format);
+        HomeLayoutTestShim.find(root, "Live").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Countdown").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Edit countdown").performClick();
+        idle();
+        assertNotNull(HomeLayoutTestShim.find(root, "Countdown date"));
+        HomeLayoutTest.shot(a, "pad8-craft-live");
+        WidgetDesign saved = WidgetDesign.load(c, start.id);
+        int live = 0;
+        for (WidgetDesign.Element e : saved.elements) if (e.live()) live++;
+        assertEquals(5, live);
+        ctl.stop().destroy();
+    }
+
     static final class HomeLayoutTestShim {
         static View find(View v, String said) {
             CharSequence d = v.getContentDescription();

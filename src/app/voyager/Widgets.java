@@ -110,6 +110,7 @@ final class Widgets {
 
     /** Redraws every Voyager widget on the home screen. Cheap when there are none. */
     static void refreshAll(Context c) {
+        WidgetDesign.liveStamp++;
         Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
         AppWidgetManager m;
         try {

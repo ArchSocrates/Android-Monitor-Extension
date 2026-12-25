@@ -495,6 +495,7 @@ public class DesignEditorActivity extends GlassActivity {
         if (e.type == WidgetDesign.TEXT || e.type == WidgetDesign.STICKY) tool("Edit", () -> openSheet(textPage(e)));
         if (e.type == WidgetDesign.TABLE) tool("Edit table", () -> openPanel(tablePanel(e)));
         if (e.type == WidgetDesign.CHART) tool("Edit chart", () -> openPanel(chartPanel(e)));
+        if (e.live()) tool(liveEditName(e), () -> openPanel(livePartPanel(e)));
         if (e.type == WidgetDesign.DRAWING) {
             inkDot(e);
             tool("Draw more", () -> {
@@ -785,6 +786,71 @@ public class DesignEditorActivity extends GlassActivity {
                 e.h = Math.min(0.4f, design.aspect() * 0.5f);
                 e.size = design.widget ? 0.045f : 0.022f;
                 e.fill = Theme.accent;
+                break;
+            case WidgetDesign.MONTH:
+                e.w = Math.min(0.6f, design.aspect() * 0.62f);
+                e.h = e.w * 0.92f;
+                e.size = e.w * 0.065f;
+                e.fill = Theme.accent;
+                e.action = design.widget ? 2 : 0;
+                break;
+            case WidgetDesign.WEEK:
+                e.w = 0.86f;
+                e.h = Math.min(0.17f, design.aspect() * 0.4f);
+                e.size = design.widget ? 0.05f : 0.028f;
+                e.fill = Theme.accent;
+                e.action = design.widget ? 2 : 0;
+                break;
+            case WidgetDesign.AGENDA:
+                e.w = 0.8f;
+                e.h = Math.min(0.4f, design.aspect() * 0.7f);
+                e.size = design.widget ? 0.05f : 0.026f;
+                e.fill = Theme.accent;
+                e.action = design.widget ? 2 : 0;
+                break;
+            case WidgetDesign.COUNTDOWN:
+                e.w = 0.6f;
+                e.h = Math.min(0.26f, design.aspect() * 0.5f);
+                e.size = design.widget ? 0.07f : 0.04f;
+                e.text = "the holiday";
+                e.ref = java.time.LocalDate.now().plusDays(30).toString();
+                e.fill = Theme.accent;
+                break;
+            case WidgetDesign.BADGE:
+                e.w = Math.min(0.26f, design.aspect() * 0.42f);
+                e.h = e.w * 1.08f;
+                e.fill = 0xFFD9573B;
+                e.stroke = 0xFFFFFBF4;
+                e.color = 0xFF22170F;
+                e.action = design.widget ? 2 : 0;
+                break;
+            case WidgetDesign.ANALOG:
+                e.w = Math.min(0.42f, design.aspect() * 0.8f);
+                e.h = e.w;
+                e.fill = (ink() & 0xFFFFFF) == 0xFFFFFF ? 0x33FFFFFF : 0x22000000;
+                e.stroke = Theme.accent;
+                e.action = design.widget ? 1 : 0;
+                break;
+            case WidgetDesign.CHECKLIST:
+                e.w = 0.7f;
+                e.h = Math.min(0.32f, design.aspect() * 0.6f);
+                e.size = design.widget ? 0.055f : 0.03f;
+                e.text = "[x] Water the plants\n[ ] Call Sam\n[ ] Buy bread";
+                e.fill = Theme.accent;
+                break;
+            case WidgetDesign.STARRED:
+                e.w = 0.7f;
+                e.h = Math.min(0.3f, design.aspect() * 0.6f);
+                e.size = design.widget ? 0.05f : 0.028f;
+                e.fill = Theme.accent;
+                e.action = design.widget ? 6 : 0;
+                break;
+            case WidgetDesign.BUTTON:
+                e.w = 0.42f;
+                e.h = Math.min(0.12f, design.aspect() * 0.3f);
+                e.size = design.widget ? 0.06f : 0.03f;
+                e.fill = Theme.accent;
+                e.action = 5;
                 break;
             default:
                 e.size = design.widget ? 0.05f : 0.03f;
@@ -2305,13 +2371,190 @@ public class DesignEditorActivity extends GlassActivity {
     private Page livePanel() {
         return new Page("Live", list -> {
             note(list, design.widget ? "These keep themselves up to date on the home screen." : "These show what is true when you look at them.");
-            int[] kinds = {WidgetDesign.CLOCK, WidgetDesign.DATE, WidgetDesign.GREETING, WidgetDesign.EVENT, WidgetDesign.NOTE};
-            String[] names = {"Clock", "Date", "Greeting", "Next event", "Latest note"};
-            for (int i = 0; i < kinds.length; i++) {
-                final int k = kinds[i];
-                button(list, names[i], () -> add(k));
+            heading(list, "Time");
+            choose(list, new String[] {"Clock", "Analog clock", "Date", "Greeting"}, -1, i ->
+                    add(new int[] {WidgetDesign.CLOCK, WidgetDesign.ANALOG, WidgetDesign.DATE, WidgetDesign.GREETING}[i]));
+            heading(list, "Calendar");
+            choose(list, new String[] {"Month", "Week", "Agenda", "Next event", "Date badge", "Countdown"}, -1, i ->
+                    add(new int[] {WidgetDesign.MONTH, WidgetDesign.WEEK, WidgetDesign.AGENDA, WidgetDesign.EVENT, WidgetDesign.BADGE, WidgetDesign.COUNTDOWN}[i]));
+            heading(list, "Lists and buttons");
+            choose(list, new String[] {"Checklist", "Latest note", "Starred files", "Quick button"}, -1, i ->
+                    add(new int[] {WidgetDesign.CHECKLIST, WidgetDesign.NOTE, WidgetDesign.STARRED, WidgetDesign.BUTTON}[i]));
+        });
+    }
+
+    private static String liveEditName(WidgetDesign.Element e) {
+        switch (e.type) {
+            case WidgetDesign.CHECKLIST: return "Edit list";
+            case WidgetDesign.COUNTDOWN: return "Edit countdown";
+            case WidgetDesign.BUTTON: return "Edit button";
+            case WidgetDesign.ANALOG: return "Clock face";
+            default: return "Settings";
+        }
+    }
+
+    /** What a live part shows and how: week starts, which days, the date counted to, the items, where a button goes. */
+    Page livePartPanel(WidgetDesign.Element e) {
+        return new Page(WidgetDesign.KINDS[e.type], list -> {
+            switch (e.type) {
+                case WidgetDesign.MONTH:
+                case WidgetDesign.WEEK:
+                    heading(list, "Week starts on");
+                    choose(list, WidgetDesign.WEEK_STARTS, e.format, k -> {
+                        e.format = k;
+                        commit();
+                        refreshPanel();
+                    });
+                    note(list, "Today is ringed; a dot marks a day with something on in Calendar.");
+                    break;
+                case WidgetDesign.AGENDA:
+                    heading(list, "Show");
+                    choose(list, WidgetDesign.AGENDAS, e.format, k -> {
+                        e.format = k;
+                        commit();
+                        refreshPanel();
+                    });
+                    note(list, "From your Calendar, the next two weeks. Done tasks are left out.");
+                    break;
+                case WidgetDesign.COUNTDOWN: {
+                    heading(list, "Counting to");
+                    java.time.LocalDate to = WidgetDesign.countdownDate(e);
+                    TextView date = button(list, to.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", java.util.Locale.getDefault())), () ->
+                            new android.app.DatePickerDialog(this, (dp, y, m, dd) -> {
+                                e.ref = java.time.LocalDate.of(y, m + 1, dd).toString();
+                                commit();
+                                refreshPanel();
+                            }, to.getYear(), to.getMonthValue() - 1, to.getDayOfMonth()).show());
+                    date.setContentDescription("Countdown date");
+                    heading(list, "What for");
+                    EditText what = field(list, e.text, "the holiday", "Countdown name");
+                    what.addTextChangedListener(after(t -> {
+                        e.text = t;
+                        handler.removeCallbacks(commitSoon);
+                        handler.postDelayed(commitSoon, 500);
+                    }));
+                    String[] w = WidgetDesign.countdownWords(e);
+                    note(list, "Shows: " + w[0] + " " + w[1]);
+                    break;
+                }
+                case WidgetDesign.CHECKLIST: {
+                    heading(list, "Items, one a line");
+                    EditText items = field(list, e.text, "Something to do", "Checklist items");
+                    items.setSingleLine(false);
+                    items.setMinLines(4);
+                    items.addTextChangedListener(after(t -> {
+                        e.text = t;
+                        handler.removeCallbacks(commitSoon);
+                        handler.postDelayed(commitSoon, 500);
+                    }));
+                    note(list, "Start a line with [x] to tick it off, or tap an item below.");
+                    String[] lines = e.text.split("\n");
+                    for (int i = 0; i < lines.length; i++) {
+                        final int k = i;
+                        String raw = lines[i];
+                        if (raw.trim().isEmpty()) continue;
+                        boolean done = raw.startsWith("[x] ") || raw.startsWith("[X] ");
+                        String item = done || raw.startsWith("[ ] ") ? raw.substring(4) : raw;
+                        pick(list, item, done, () -> {
+                            String[] now = e.text.split("\n");
+                            if (k >= now.length) return;
+                            String r = now[k];
+                            boolean was = r.startsWith("[x] ") || r.startsWith("[X] ");
+                            String body = was || r.startsWith("[ ] ") ? r.substring(4) : r;
+                            now[k] = (was ? "[ ] " : "[x] ") + body;
+                            e.text = String.join("\n", now);
+                            commit();
+                            refreshPanel();
+                        });
+                    }
+                    break;
+                }
+                case WidgetDesign.BUTTON: {
+                    heading(list, "Words");
+                    EditText words = field(list, e.text, WidgetDesign.ACTIONS[Math.max(0, e.action)], "Button words");
+                    words.addTextChangedListener(after(t -> {
+                        e.text = t;
+                        handler.removeCallbacks(commitSoon);
+                        handler.postDelayed(commitSoon, 500);
+                    }));
+                    heading(list, "Looks");
+                    choose(list, WidgetDesign.BUTTON_LOOKS, e.format, k -> {
+                        e.format = k;
+                        commit();
+                        refreshPanel();
+                    });
+                    heading(list, "Opens");
+                    String[] where = java.util.Arrays.copyOfRange(WidgetDesign.ACTIONS, 1, WidgetDesign.ACTIONS.length);
+                    choose(list, where, e.action - 1, k -> {
+                        e.action = k + 1;
+                        commit();
+                        refreshPanel();
+                    });
+                    break;
+                }
+                case WidgetDesign.ANALOG:
+                    heading(list, "Face");
+                    choose(list, WidgetDesign.DIALS, e.format, k -> {
+                        e.format = k;
+                        commit();
+                        refreshPanel();
+                    });
+                    button(list, "Centre colour", () -> pushPanel(colourPanel("Centre colour", e.stroke, false, c -> e.stroke = c)));
+                    note(list, design.widget ? "On the home screen the hands turn by themselves (Android 12 and later)." : "It shows the time when you look.");
+                    break;
+                case WidgetDesign.BADGE:
+                    button(list, "Paper colour", () -> pushPanel(colourPanel("Paper colour", e.stroke, false, c -> e.stroke = c)));
+                    break;
+                case WidgetDesign.STARRED:
+                    note(list, "Star a file in Files to add it here; the newest stars come first.");
+                    break;
+                default:
+                    break;
+            }
+            if (e.type != WidgetDesign.ANALOG) {
+                button(list, e.type == WidgetDesign.BADGE ? "Band colour" : e.type == WidgetDesign.BUTTON ? "Button colour" : "Highlight colour",
+                        () -> pushPanel(colourPanel("Highlight colour", e.fill, true, c -> e.fill = c)));
+            } else {
+                button(list, "Face colour", () -> pushPanel(colourPanel("Face colour", e.fill, true, c -> e.fill = c)));
             }
         });
+    }
+
+    /** Buttons two to a row, the one that is on ticked; -1 for none on. */
+    private void choose(LinearLayout list, String[] names, int on, java.util.function.IntConsumer chose) {
+        String[] shown = new String[names.length];
+        Runnable[] acts = new Runnable[names.length];
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            shown[i] = (i == on ? "✓ " : "") + names[i];
+            acts[i] = () -> chose.accept(k);
+        }
+        pairs(list, shown, acts);
+    }
+
+    private static android.text.TextWatcher after(java.util.function.Consumer<String> then) {
+        return new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) { then.accept(s.toString()); }
+        };
+    }
+
+    private EditText field(LinearLayout list, String text, String hint, String description) {
+        EditText t = new EditText(this);
+        t.setText(text);
+        t.setHint(hint);
+        t.setTextColor(Ui.WHITE);
+        t.setHintTextColor(0x66FFFFFF);
+        t.setTextSize(15);
+        t.setContentDescription(description);
+        t.setBackground(new Ui.Glass(Ui.dp(12), Ui.GLASS));
+        t.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.leftMargin = lp.rightMargin = Ui.dp(16);
+        lp.topMargin = Ui.dp(6);
+        list.addView(t, lp);
+        return t;
     }
 
     private Page notesPanel() {
@@ -3583,6 +3826,12 @@ public class DesignEditorActivity extends GlassActivity {
             place();
             if (presenting) c.drawColor(0xFF000000);
             Context ctx = getContext();
+            // Clocks and calendars on the page stay right: drawn again at the turn of each minute.
+            for (WidgetDesign.Element e : design.elements) if (e.live() || e.ticks()) {
+                long now = System.currentTimeMillis();
+                postInvalidateDelayed(60_000 - now % 60_000 + 50);
+                break;
+            }
             float radius = design.radius(dw, dh);
             c.drawRoundRect(ox + Ui.dp(2), oy + Ui.dp(6), ox + dw + Ui.dp(2), oy + dh + Ui.dp(6), radius, radius, shade);
             String key = design.style.toJson() + "|" + Math.round(dw) + "x" + Math.round(dh) + "|" + design.widget;
@@ -4059,6 +4308,7 @@ public class DesignEditorActivity extends GlassActivity {
                             if (e.type == WidgetDesign.TEXT || e.type == WidgetDesign.STICKY) openSheet(textPage(e));
                             else if (e.type == WidgetDesign.TABLE) openPanel(tablePanel(e));
                             else if (e.type == WidgetDesign.CHART) openPanel(chartPanel(e));
+                            else if (e.live()) openPanel(livePartPanel(e));
                         }
                         lastTap = now;
                         lastTapOn = selected;
