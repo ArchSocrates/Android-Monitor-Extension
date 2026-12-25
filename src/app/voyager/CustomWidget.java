@@ -54,6 +54,11 @@ public class CustomWidget extends Widgets.Provider {
             if (id != AppWidgetManager.INVALID_APPWIDGET_ID && design != null) assign(c, id, design);
             return;
         }
+        if (TICK.equals(i.getAction())) {
+            // A new minute: draw the widgets again; those with an analog clock ask for the next one.
+            refresh(c);
+            return;
+        }
         super.onReceive(c, i);
     }
 
@@ -110,34 +115,13 @@ public class CustomWidget extends Widgets.Provider {
         float ox = (W - dw) / 2, oy = (H - dh) / 2;
         // From the picture's pixels to the widget's real ones.
         float f = c.getResources().getDisplayMetrics().density / (px[2] / 100f);
-        // Analog clocks the home screen turns by itself, from Android 12; drawn as they are now before it.
-        java.util.ArrayList<WidgetDesign.Element> turning = new java.util.ArrayList<>();
-        if (Build.VERSION.SDK_INT >= 31) {
-            for (WidgetDesign.Element e : d.elements) {
-                if (e.type != WidgetDesign.ANALOG || e.hidden || turning.size() >= ANALOGS.length) continue;
-                turning.add(e);
-                e.hidden = true;
-            }
-        }
         cv.translate(ox, oy);
         d.draw(c, cv, dw, dh, false);
-        for (int i = 0; i < turning.size(); i++) {
-            WidgetDesign.Element e = turning.get(i);
-            e.hidden = false;
-            RectF b = WidgetDesign.box(c, e, dw, dh);
-            float side = Math.min(b.width(), b.height());
-            int s = Math.max(1, Math.round(side * f));
-            float cx = (b.centerX() + ox) * f, cy = (b.centerY() + oy) * f;
-            int vid = ANALOGS[i];
-            v.setViewVisibility(vid, View.VISIBLE);
-            v.setViewLayoutMargin(vid, RemoteViews.MARGIN_LEFT, cx - s / 2f, TypedValue.COMPLEX_UNIT_PX);
-            v.setViewLayoutMargin(vid, RemoteViews.MARGIN_TOP, cy - s / 2f, TypedValue.COMPLEX_UNIT_PX);
-            v.setViewLayoutWidth(vid, s, TypedValue.COMPLEX_UNIT_PX);
-            v.setViewLayoutHeight(vid, s, TypedValue.COMPLEX_UNIT_PX);
-            v.setIcon(vid, "setDial", android.graphics.drawable.Icon.createWithBitmap(analogPart(e, s, 1)));
-            v.setIcon(vid, "setHourHand", android.graphics.drawable.Icon.createWithBitmap(analogPart(e, s, 4)));
-            v.setIcon(vid, "setMinuteHand", android.graphics.drawable.Icon.createWithBitmap(analogPart(e, s, 8)));
-        }
+        // Analog clocks are drawn into the picture, so they show on every home screen; the
+        // widget is drawn again at each new minute while there is one.
+        boolean analog = false;
+        for (WidgetDesign.Element e : d.elements) if (e.type == WidgetDesign.ANALOG && !e.hidden) analog = true;
+        if (analog) tickNextMinute(c);
 
         int[] used = new int[WidgetDesign.FONTS.length];
         for (WidgetDesign.Element e : d.elements) {
@@ -200,13 +184,25 @@ public class CustomWidget extends Widgets.Provider {
         return v;
     }
 
-    private static final int[] ANALOGS = {R.id.analog_0, R.id.analog_1};
+    static final String TICK = "app.voyager.CLOCK_TICK";
 
-    /** One layer of an analog clock, side pixels square: 1 the face, 4 the hour hand, 8 the minute hand, upright. */
-    static Bitmap analogPart(WidgetDesign.Element e, int side, int what) {
-        Bitmap b = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
-        WidgetDesign.drawAnalog(new Canvas(b), e, new RectF(0, 0, side, side), java.time.LocalTime.MIDNIGHT, what == 8, what);
-        return b;
+    /**
+     * Asks to be woken at the start of the next minute to move the hands. Not a wake-up alarm:
+     * while the screen is off it waits, so a sleeping phone is not kept busy.
+     */
+    static void tickNextMinute(Context c) {
+        try {
+            android.app.AlarmManager am = (android.app.AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent i = new Intent(c, CustomWidget.class).setAction(TICK);
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(c, 4242, i,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+            long now = System.currentTimeMillis(), next = now - now % 60_000 + 60_000 + 200;
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExact(android.app.AlarmManager.RTC, next, pi);
+            else am.setWindow(android.app.AlarmManager.RTC, next, 15_000, pi);
+        } catch (RuntimeException e) {
+            Ui.warn("Clock tick not set", e);
+        }
     }
 
     private static final int[][] CLOCKS = {

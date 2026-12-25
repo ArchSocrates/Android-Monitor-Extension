@@ -2500,7 +2500,7 @@ public class DesignEditorActivity extends GlassActivity {
                         refreshPanel();
                     });
                     button(list, "Centre colour", () -> pushPanel(colourPanel("Centre colour", e.stroke, false, c -> e.stroke = c)));
-                    note(list, design.widget ? "On the home screen the hands turn by themselves (Android 12 and later)." : "It shows the time when you look.");
+                    note(list, design.widget ? "On the home screen the widget is drawn again each minute while the screen is on, so the hands move." : "It shows the time when you look.");
                     break;
                 case WidgetDesign.BADGE:
                     button(list, "Paper colour", () -> pushPanel(colourPanel("Paper colour", e.stroke, false, c -> e.stroke = c)));

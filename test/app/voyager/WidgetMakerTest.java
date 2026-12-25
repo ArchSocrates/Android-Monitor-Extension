@@ -1372,22 +1372,31 @@ public class WidgetMakerTest {
         }
         save(row, "craft-live-templates");
 
-        // On the home screen: the analog clock is the home screen's own, so its hands turn by themselves.
+        // On the home screen: the analog clock is in the widget's picture, and the widget is drawn again each minute.
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         int id = shadowOf(m).createWidget(CustomWidget.class, R.layout.widget_custom);
         WidgetDesign d = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Analog clock"));
         d.save(c);
         CustomWidget.assign(c, id, d.id);
-        View v = Widgets.last.get(id).apply(c, new AppWidgetHostView(c));
-        View analog = v.findViewById(R.id.analog_0);
-        assertEquals(View.VISIBLE, analog.getVisibility());
-        assertTrue(analog.getLayoutParams().width > 0);
-        assertEquals(analog.getLayoutParams().width, analog.getLayoutParams().height);
-        assertEquals(View.GONE, v.findViewById(R.id.analog_1).getVisibility());
-        Bitmap face = CustomWidget.analogPart(d.elements.get(0), 200, 1), hand = CustomWidget.analogPart(d.elements.get(0), 200, 8);
-        assertTrue("the face is drawn", (face.getPixel(100, 30) >>> 24) > 0);
-        assertTrue("the minute hand points up", (hand.getPixel(100, 60) >>> 24) > 0);
-        assertEquals("and only up", 0, hand.getPixel(160, 100) >>> 24);
+        android.app.AlarmManager am = (android.app.AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm tick = shadowOf(am).getNextScheduledAlarm();
+        assertNotNull("a tick for the next minute", tick);
+        long now = System.currentTimeMillis();
+        assertTrue(tick.getTriggerAtMs() > now && tick.getTriggerAtMs() <= now + 61_000);
+        AppWidgetHostView host = new AppWidgetHostView(c);
+        View v = Widgets.last.get(id).apply(c, host);
+        float dens = c.getResources().getDisplayMetrics().density;
+        int w = Math.round(250 * dens), hh = Math.round(125 * dens);
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(hh, View.MeasureSpec.EXACTLY));
+        v.layout(0, 0, w, hh);
+        Bitmap shot = Bitmap.createBitmap(w, hh, Bitmap.Config.ARGB_8888);
+        v.draw(new Canvas(shot));
+        assertTrue("the face is in the picture", (shot.getPixel(w / 2, hh / 2 - hh / 4) >>> 24) > 0);
+        save(shot, "widget-analog");
+        // The tick draws it again.
+        Widgets.last.remove(id);
+        new CustomWidget().onReceive(c, new Intent(c, CustomWidget.class).setAction(CustomWidget.TICK));
+        assertNotNull(Widgets.last.get(id));
         d.delete(c);
         new CustomWidget().onDeleted(c, new int[] {id});
     }

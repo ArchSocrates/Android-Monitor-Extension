@@ -47,10 +47,6 @@
   <TextClock android:id="@+id/clock_6_1" android:layout_width="match_parent" android:layout_height="match_parent"
       android:visibility="gone" android:maxLines="1" android:fontFamily="cursive" android:gravity="top|center_horizontal"
       android:includeFontPadding="true" android:importantForAccessibility="no"/>
-  <AnalogClock android:id="@+id/analog_0" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
-      android:visibility="gone" android:importantForAccessibility="no"/>
-  <AnalogClock android:id="@+id/analog_1" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
-      android:visibility="gone" android:importantForAccessibility="no"/>
   <FrameLayout android:id="@+id/zone_0" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
       android:visibility="gone"/>
   <FrameLayout android:id="@+id/zone_1" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"

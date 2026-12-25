@@ -580,7 +580,9 @@ final class WidgetDesign {
         }
     }
 
-    static String nextEvent(Context c) {
+    static String nextEvent(Context c) { return live("next event", () -> readNextEvent(c)); }
+
+    private static String readNextEvent(Context c) {
         try {
             CalendarStore store = CalendarStore.open(c);
             long now = System.currentTimeMillis();
@@ -602,7 +604,9 @@ final class WidgetDesign {
         }
     }
 
-    static String latestNote(Context c) {
+    static String latestNote(Context c) { return live("latest note", () -> readLatestNote(c)); }
+
+    private static String readLatestNote(Context c) {
         try {
             for (NotesStore.Note n : NotesStore.open(c).shown("", false)) {
                 if (n.isEmpty()) continue;
@@ -659,11 +663,24 @@ final class WidgetDesign {
         return (c & 0x00FFFFFF) | (a << 24);
     }
 
+    /** Laid-out text, kept while nothing that changes it changes: laying text out is slow, and the editor draws often. */
+    private static final LruCache<String, StaticLayout> layouts = new LruCache<>(200);
+
     static StaticLayout layout(Context c, Element e, float width) {
-        TextPaint p = textPaint(e, width);
         int boxW = Math.max(1, Math.round(e.w * width));
-        Layout.Alignment a = e.align == 0 ? Layout.Alignment.ALIGN_NORMAL : e.align == 2 ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_CENTER;
         String s = styled(say(c, e), e);
+        String key = s + "\u0000" + e.type + "," + boxW + "," + width + "," + e.size + "," + e.font + "," + e.bold + e.italic + e.underline + e.strike
+                + "," + e.letter + "," + e.line + "," + e.align + "," + e.color + "," + e.opacity + "," + e.shadow;
+        StaticLayout got = layouts.get(key);
+        if (got != null) return got;
+        got = buildLayout(e, width, boxW, s);
+        layouts.put(key, got);
+        return got;
+    }
+
+    private static StaticLayout buildLayout(Element e, float width, int boxW, String s) {
+        TextPaint p = textPaint(e, width);
+        Layout.Alignment a = e.align == 0 ? Layout.Alignment.ALIGN_NORMAL : e.align == 2 ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_CENTER;
         return StaticLayout.Builder.obtain(s, 0, s.length(), p, boxW).setAlignment(a).setIncludePad(true)
                 .setLineSpacing(0, e.line)
                 .setMaxLines(e.type == CLOCK || e.type == DATE ? 1 : 40).setEllipsize(android.text.TextUtils.TruncateAt.END).build();
@@ -742,6 +759,28 @@ final class WidgetDesign {
     /** Raised when the calendar, notes or starred files change, so pictures of live parts are made again. */
     static volatile long liveStamp;
 
+    private static final java.util.HashMap<String, Object> liveCache = new java.util.HashMap<>();
+    private static String liveCacheOf = "";
+
+    /**
+     * What a live part shows, worked out once a minute and again when the calendar, notes or
+     * starred files change, not on every frame: reading them is slow, and the editor draws often.
+     */
+    @SuppressWarnings("unchecked")
+    static synchronized <T> T live(String key, java.util.function.Supplier<T> make) {
+        String now = liveStamp + "|" + System.currentTimeMillis() / 60_000;
+        if (!now.equals(liveCacheOf)) {
+            liveCache.clear();
+            liveCacheOf = now;
+        }
+        Object v = liveCache.get(key);
+        if (v == null && !liveCache.containsKey(key)) {
+            v = make.get();
+            liveCache.put(key, v);
+        }
+        return (T) v;
+    }
+
     /** The first day of the week: the phone's, or Monday, or Sunday. */
     static java.time.DayOfWeek firstDay(Element e) {
         if (e.format == 1) return java.time.DayOfWeek.MONDAY;
@@ -751,6 +790,10 @@ final class WidgetDesign {
 
     /** Days with something on, between two days. Empty when the calendar cannot be read. */
     static java.util.Set<LocalDate> busyDays(Context c, LocalDate from, LocalDate to) {
+        return live("busy " + from + " " + to, () -> readBusyDays(c, from, to));
+    }
+
+    private static java.util.Set<LocalDate> readBusyDays(Context c, LocalDate from, LocalDate to) {
         java.util.HashSet<LocalDate> out = new java.util.HashSet<>();
         try {
             CalendarStore store = CalendarStore.open(c);
@@ -767,6 +810,10 @@ final class WidgetDesign {
 
     /** What is on from now: the next two weeks, or today only; done tasks and past events left out. */
     static List<CalendarStore.Occurrence> upcoming(Context c, boolean todayOnly) {
+        return live("upcoming " + todayOnly + " " + LocalDate.now(), () -> readUpcoming(c, todayOnly));
+    }
+
+    private static List<CalendarStore.Occurrence> readUpcoming(Context c, boolean todayOnly) {
         ArrayList<CalendarStore.Occurrence> out = new ArrayList<>();
         try {
             CalendarStore store = CalendarStore.open(c);
@@ -893,7 +940,7 @@ final class WidgetDesign {
             cv.restore();
             return;
         }
-        CalendarStore store = CalendarStore.open(c);
+        CalendarStore store = live("store", () -> CalendarStore.open(c));
         LocalDate shown = null, today = LocalDate.now();
         boolean h24 = android.text.format.DateFormat.is24HourFormat(c);
         DateTimeFormatter tf = DateTimeFormatter.ofPattern(h24 ? "HH:mm" : "h:mm a", Locale.getDefault());
@@ -1102,12 +1149,13 @@ final class WidgetDesign {
 
     /** Starred files from Files, newest star first, a star before each. */
     static void drawStarred(Context c, Canvas cv, Element e, RectF b, float width) {
-        List<File> files;
-        try {
-            files = FilesActivity.starred(c);
-        } catch (RuntimeException ex) {
-            files = new ArrayList<>();
-        }
+        List<File> files = live("starred", () -> {
+            try {
+                return FilesActivity.starred(c);
+            } catch (RuntimeException ex) {
+                return new ArrayList<File>();
+            }
+        });
         float ts = e.size * width, line = ts * 1.7f;
         cv.save();
         cv.clipRect(b);
@@ -1216,7 +1264,11 @@ final class WidgetDesign {
         int px = Math.max(1, Math.round(side * shrink));
         String key;
         try {
-            key = e.toJson().toString() + "|" + Math.round(width) + "x" + Math.round(height) + "|" + px + "|" + (e.type == PHOTO ? e.ref : "")
+            // Where the part is does not change its picture, so moving it uses the same one.
+            JSONObject o = e.toJson();
+            o.remove("x");
+            o.remove("y");
+            key = o.toString() + "|" + Math.round(width) + "x" + Math.round(height) + "|" + px + "|" + (e.type == PHOTO ? e.ref : "")
                     + (e.live() || e.type == EVENT || e.type == NOTE || e.type == GREETING ? "|" + System.currentTimeMillis() / 60_000 + "|" + liveStamp : "");
         } catch (Exception ex) {
             key = null;
