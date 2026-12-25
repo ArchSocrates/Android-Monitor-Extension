@@ -478,10 +478,12 @@ public class WidgetMakerActivity extends GlassActivity {
     /** Asks the home screen to add a widget showing this design. */
     void pin(WidgetDesign d) {
         AppWidgetManager m = AppWidgetManager.getInstance(this);
+        // A slim design goes in a widget one row high; others in the usual one.
+        Class<?> kind = d.sizeKind == 2 ? SlimWidget.class : CustomWidget.class;
         Intent done = new Intent(this, CustomWidget.class).setAction(PINNED).putExtra(DESIGN, d.id);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
         PendingIntent callback = PendingIntent.getBroadcast(this, d.id.hashCode(), done, flags);
-        if (!m.requestPinAppWidget(new ComponentName(this, CustomWidget.class), null, callback)) {
+        if (!m.requestPinAppWidget(new ComponentName(this, kind), null, callback)) {
             show("Your home screen did not take it. Add \"Voyager: your design\" from its widget list.");
         }
     }

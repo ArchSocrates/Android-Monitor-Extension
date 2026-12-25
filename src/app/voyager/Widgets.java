@@ -106,7 +106,7 @@ final class Widgets {
     /** Every widget to redraw when something changes: the four above and your own designs. */
     @SuppressWarnings("unchecked")
     static final Class<? extends Provider>[] EVERY = new Class[] {AgendaWidget.class, MonthWidget.class, NotesWidget.class, FilesWidget.class,
-            CustomWidget.class};
+            CustomWidget.class, SlimWidget.class};
 
     /** Redraws every Voyager widget on the home screen. Cheap when there are none. */
     static void refreshAll(Context c) {

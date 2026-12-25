@@ -496,6 +496,7 @@ public class DesignEditorActivity extends GlassActivity {
         if (e.type == WidgetDesign.TABLE) tool("Edit table", () -> openPanel(tablePanel(e)));
         if (e.type == WidgetDesign.CHART) tool("Edit chart", () -> openPanel(chartPanel(e)));
         if (e.live()) tool(liveEditName(e), () -> openPanel(livePartPanel(e)));
+        if (Toys.moves(e.type)) tool(e.type == WidgetDesign.SPINNER ? "Spin" : e.type == WidgetDesign.DICE ? "Roll" : "Flip", () -> playHere(e, 0));
         if (e.type == WidgetDesign.DRAWING) {
             inkDot(e);
             tool("Draw more", () -> {
@@ -858,6 +859,32 @@ public class DesignEditorActivity extends GlassActivity {
                 e.size = design.widget ? 0.05f : 0.028f;
                 e.fill = Theme.accent;
                 e.action = design.widget ? 6 : 0;
+                break;
+            case WidgetDesign.SPINNER:
+            case WidgetDesign.DICE:
+            case WidgetDesign.COIN: {
+                float side = Math.min(kind == WidgetDesign.SPINNER ? 0.5f : 0.34f, design.aspect() * 0.8f);
+                e.w = side;
+                e.h = side;
+                e.fill = kind == WidgetDesign.SPINNER ? Theme.accent : kind == WidgetDesign.DICE ? 0xFFFFFDF8 : 0xFFE3A857;
+                e.color = kind == WidgetDesign.SPINNER ? 0xFFD9D4CC : 0xFF2B2118;
+                e.stroke = kind == WidgetDesign.SPINNER ? 0xFF2B2118 : 0xFFE8534A;
+                e.state = kind == WidgetDesign.DICE ? 6 : 0;
+                break;
+            }
+            case WidgetDesign.COUNTER:
+                e.w = 0.7f;
+                e.h = Math.min(0.3f, design.aspect() * 0.7f);
+                e.size = design.widget ? 0.06f : 0.03f;
+                e.fill = Theme.accent;
+                e.text = "Glasses of water";
+                e.days = 8;
+                break;
+            case WidgetDesign.BUBBLES:
+                e.w = 0.7f;
+                e.h = Math.min(0.5f, design.aspect() * 0.8f);
+                e.format = 1;
+                e.fill = 0xFFBFE3F7;
                 break;
             case WidgetDesign.BUTTON:
                 e.w = 0.42f;
@@ -2394,6 +2421,10 @@ public class DesignEditorActivity extends GlassActivity {
             heading(list, "Lists and buttons");
             choose(list, new String[] {"Checklist", "Latest note", "Starred files", "Quick button"}, -1, i ->
                     add(new int[] {WidgetDesign.CHECKLIST, WidgetDesign.NOTE, WidgetDesign.STARRED, WidgetDesign.BUTTON}[i]));
+            heading(list, "To play with");
+            choose(list, new String[] {"Fidget spinner", "Dice", "Coin", "Counter", "Bubble wrap"}, -1, i ->
+                    add(new int[] {WidgetDesign.SPINNER, WidgetDesign.DICE, WidgetDesign.COIN, WidgetDesign.COUNTER, WidgetDesign.BUBBLES}[i]));
+            if (design.widget) note(list, "On the home screen: tap the spinner to spin it, the die to roll, the coin to flip; tap the counter's plus or minus, and pop the bubbles one by one. Checklists tick there too.");
         });
     }
 
@@ -2402,6 +2433,11 @@ public class DesignEditorActivity extends GlassActivity {
             case WidgetDesign.CHECKLIST: return "Edit list";
             case WidgetDesign.COUNTDOWN: return "Edit countdown";
             case WidgetDesign.BUTTON: return "Edit button";
+            case WidgetDesign.COUNTER: return "Edit counter";
+            case WidgetDesign.SPINNER:
+            case WidgetDesign.DICE:
+            case WidgetDesign.COIN:
+            case WidgetDesign.BUBBLES: return "Looks";
             case WidgetDesign.ANALOG: return "Clock face";
             default: return "Settings";
         }
@@ -2572,11 +2608,59 @@ public class DesignEditorActivity extends GlassActivity {
                 case WidgetDesign.STARRED:
                     note(list, "Star a file in Files to add it here; the newest stars come first.");
                     break;
+                case WidgetDesign.SPINNER:
+                    heading(list, "Shape");
+                    choose(list, Toys.SPINNERS, e.format, k -> set(() -> e.format = k));
+                    button(list, "Spin it", () -> playHere(e, 0));
+                    button(list, "Weights colour", () -> pushPanel(colourPanel("Weights colour", e.color, false, c -> e.color = c)));
+                    button(list, "Middle colour", () -> pushPanel(colourPanel("Middle colour", e.stroke, false, c -> e.stroke = c)));
+                    break;
+                case WidgetDesign.DICE:
+                    button(list, "Roll it", () -> playHere(e, 0));
+                    button(list, "Spots colour", () -> pushPanel(colourPanel("Spots colour", e.color, false, c -> e.color = c)));
+                    button(list, "The one spot's colour", () -> pushPanel(colourPanel("The one spot's colour", e.stroke, false, c -> e.stroke = c)));
+                    break;
+                case WidgetDesign.COIN:
+                    button(list, "Flip it", () -> playHere(e, 0));
+                    note(list, e.state == 0 ? "It shows heads (the star)." : "It shows tails (the number).");
+                    break;
+                case WidgetDesign.COUNTER: {
+                    heading(list, "What you count");
+                    EditText what = field(list, e.text, "Glasses of water", "What you count");
+                    what.addTextChangedListener(after(t -> {
+                        e.text = t;
+                        handler.removeCallbacks(commitSoon);
+                        handler.postDelayed(commitSoon, 500);
+                    }));
+                    heading(list, "Count: " + e.state + (e.days > 0 ? " of " + e.days : ""));
+                    pairs(list, new String[] {"－ One less", "＋ One more"}, new Runnable[] {() -> playHere(e, 0), () -> playHere(e, 1)});
+                    button(list, "Back to 0", () -> playHere(e, 2));
+                    heading(list, "Goal");
+                    String[] goals = {"None", "3", "5", "8", "10", "20", "30"};
+                    int[] values = {0, 3, 5, 8, 10, 20, 30};
+                    int on = -1;
+                    for (int i = 0; i < values.length; i++) if (values[i] == e.days) on = i;
+                    choose(list, goals, on, k -> set(() -> e.days = values[k]));
+                    note(list, design.widget ? "On the home screen, tap the right side to add one and the left to take one away; the middle starts again." : "");
+                    break;
+                }
+                case WidgetDesign.BUBBLES: {
+                    heading(list, "How many");
+                    choose(list, Toys.BUBBLE_SIZES, e.format, k -> set(() -> {
+                        e.format = k;
+                        e.state = 0;
+                    }));
+                    button(list, "Fresh bubbles", () -> set(() -> e.state = 0));
+                    note(list, "Pop every one and the next tap brings them all back.");
+                    break;
+                }
                 default:
                     break;
             }
             if (e.type != WidgetDesign.ANALOG) {
-                button(list, e.type == WidgetDesign.BADGE ? "Band colour" : e.type == WidgetDesign.BUTTON ? "Button colour" : "Highlight colour",
+                button(list, e.type == WidgetDesign.BADGE ? "Band colour" : e.type == WidgetDesign.BUTTON ? "Button colour"
+                        : e.type == WidgetDesign.SPINNER || e.type == WidgetDesign.DICE || e.type == WidgetDesign.BUBBLES ? "Colour"
+                        : e.type == WidgetDesign.COIN ? "Metal colour" : "Highlight colour",
                         () -> pushPanel(colourPanel("Highlight colour", e.fill, true, c -> e.fill = c)));
             } else {
                 button(list, "Face colour", () -> pushPanel(colourPanel("Face colour", e.fill, true, c -> e.fill = c)));
@@ -2697,6 +2781,15 @@ public class DesignEditorActivity extends GlassActivity {
         });
     }
 
+    /** Plays with a toy on the page: it moves for a moment, and what it shows is kept. */
+    void playHere(WidgetDesign.Element e, int part) {
+        if (!Toys.play(e, part)) return;
+        if (Toys.moves(e.type)) e.playedAt = android.os.SystemClock.uptimeMillis();
+        commit();
+        refreshPanel();
+        board.postInvalidateOnAnimation();
+    }
+
     /** Whether a part's colour can fade into a second one, and which colour fades: its main one or its fill. */
     static boolean takesGradient(WidgetDesign.Element e) {
         switch (e.type) {
@@ -2706,6 +2799,9 @@ public class DesignEditorActivity extends GlassActivity {
             case WidgetDesign.BUTTON:
             case WidgetDesign.BADGE:
             case WidgetDesign.COUNTDOWN:
+            case WidgetDesign.SPINNER:
+            case WidgetDesign.DICE:
+            case WidgetDesign.COUNTER:
             case WidgetDesign.MONTH:
                 return true;
             default:
@@ -2714,7 +2810,8 @@ public class DesignEditorActivity extends GlassActivity {
     }
 
     static boolean gradientOnFill(WidgetDesign.Element e) {
-        return e.type == WidgetDesign.ANALOG || e.type == WidgetDesign.BUTTON || (e.type == WidgetDesign.BADGE && e.look != 2);
+        return e.type == WidgetDesign.ANALOG || e.type == WidgetDesign.BUTTON || (e.type == WidgetDesign.BADGE && e.look != 2)
+                || e.type == WidgetDesign.SPINNER || e.type == WidgetDesign.DICE || e.type == WidgetDesign.COUNTER;
     }
 
     /** Buttons two to a row, the one that is on ticked; -1 for none on. */
@@ -4173,6 +4270,10 @@ public class DesignEditorActivity extends GlassActivity {
             if (presenting) c.drawColor(0xFF000000);
             Context ctx = getContext();
             // Clocks and calendars on the page stay right: drawn again at the turn of each minute.
+            for (WidgetDesign.Element e : design.elements) if (Toys.playing(e)) {
+                postInvalidateOnAnimation();
+                break;
+            }
             for (WidgetDesign.Element e : design.elements) if (e.live() || e.ticks()) {
                 long now = System.currentTimeMillis();
                 postInvalidateDelayed(60_000 - now % 60_000 + 50);

@@ -67,4 +67,32 @@
       android:visibility="gone"/>
   <FrameLayout android:id="@+id/zone_9" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
       android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_10" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_11" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_12" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_13" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_14" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_15" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_16" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_17" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_18" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_19" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_20" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_21" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_22" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
+  <FrameLayout android:id="@+id/zone_23" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start"
+      android:visibility="gone"/>
 </FrameLayout>

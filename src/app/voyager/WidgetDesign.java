@@ -36,16 +36,18 @@ import java.util.UUID;
  * Positions are shares of the design's width and height, so it fits any widget size.
  */
 final class WidgetDesign {
-    static final String[] SIZES = {"Square", "Wide", "Banner", "Tall"};
+    static final String[] SIZES = {"Square", "Wide", "Slim (one row)", "Tall"};
     /** Height for a width of 1. */
     static final float[] ASPECTS = {1f, 0.5f, 0.25f, 2f};
 
     static final int TEXT = 0, CLOCK = 1, DATE = 2, STICKER = 3, PHOTO = 4, SHAPE = 5, EVENT = 6, NOTE = 7, GREETING = 8,
             DRAWING = 9, STICKY = 10, TABLE = 11, CHART = 12,
-            MONTH = 13, AGENDA = 14, WEEK = 15, COUNTDOWN = 16, BADGE = 17, ANALOG = 18, CHECKLIST = 19, STARRED = 20, BUTTON = 21;
+            MONTH = 13, AGENDA = 14, WEEK = 15, COUNTDOWN = 16, BADGE = 17, ANALOG = 18, CHECKLIST = 19, STARRED = 20, BUTTON = 21,
+            SPINNER = 22, DICE = 23, COIN = 24, COUNTER = 25, BUBBLES = 26;
     static final String[] KINDS = {"Text", "Clock", "Date", "Sticker", "Photo", "Shape", "Next event", "Note", "Greeting",
             "Drawing", "Sticky note", "Table", "Chart",
-            "Month", "Agenda", "Week", "Countdown", "Date badge", "Analog clock", "Checklist", "Starred files", "Quick button"};
+            "Month", "Agenda", "Week", "Countdown", "Date badge", "Analog clock", "Checklist", "Starred files", "Quick button",
+            "Fidget spinner", "Dice", "Coin", "Counter", "Bubble wrap"};
     static final String[] WEEK_STARTS = {"As this phone does", "Monday", "Sunday"};
     static final String[] AGENDAS = {"Coming up", "Today only"};
     static final String[] DIALS = ClockFaces.NAMES;
@@ -191,6 +193,10 @@ final class WidgetDesign {
         float zoom = 1, panX, panY;
         int frame;
         ArrayList<String> more = new ArrayList<>();
+        // Toys: where the spinner stopped, the die's face, the coin's side, the count, the bubbles popped.
+        int state;
+        /** When it was last played with (uptime), to move for a moment; not kept. */
+        transient long playedAt;
 
         Element(int type) { this.type = type; }
 
@@ -198,7 +204,7 @@ final class WidgetDesign {
         boolean boxed() { return type == STICKY || type == TABLE || type == CHART || live(); }
 
         /** Calendar, clock, list and button parts that show what is true now. */
-        boolean live() { return type >= MONTH && type <= BUTTON; }
+        boolean live() { return type >= MONTH && type <= BUBBLES; }
 
         boolean isText() { return type == TEXT || type == CLOCK || type == DATE || type == EVENT || type == NOTE || type == GREETING; }
 
@@ -226,6 +232,7 @@ final class WidgetDesign {
             if (panX != 0) o.put("panX", panX);
             if (panY != 0) o.put("panY", panY);
             if (frame != 0) o.put("frame", frame);
+            if (state != 0) o.put("state", state);
             if (!more.isEmpty()) {
                 JSONArray mo = new JSONArray();
                 for (String r : more) mo.put(r);
@@ -315,6 +322,7 @@ final class WidgetDesign {
             e.zoom = Math.max(1, Math.min(6, (float) o.optDouble("zoom", 1)));
             e.panX = Math.max(-1, Math.min(1, (float) o.optDouble("panX", 0)));
             e.panY = Math.max(-1, Math.min(1, (float) o.optDouble("panY", 0)));
+            e.state = o.optInt("state", 0);
             e.frame = Math.max(0, Math.min(PhotoFrames.FRAMES.length - 1, o.optInt("frame", 0)));
             JSONArray more = o.optJSONArray("more");
             if (more != null) for (int i = 0; i < more.length(); i++) if (!more.optString(i, "").isEmpty()) e.more.add(more.optString(i));
@@ -1472,7 +1480,8 @@ final class WidgetDesign {
             o.remove("x");
             o.remove("y");
             key = o.toString() + "|" + Math.round(width) + "x" + Math.round(height) + "|" + px + "|" + (e.type == PHOTO ? e.ref : "")
-                    + (e.live() || e.type == EVENT || e.type == NOTE || e.type == GREETING ? "|" + System.currentTimeMillis() / 60_000 + "|" + liveStamp : "");
+                    + (e.live() || e.type == EVENT || e.type == NOTE || e.type == GREETING ? "|" + System.currentTimeMillis() / 60_000 + "|" + liveStamp : "")
+                    + (Toys.playing(e) ? "|" + android.os.SystemClock.uptimeMillis() : "");
         } catch (Exception ex) {
             key = null;
         }
@@ -1781,6 +1790,12 @@ final class WidgetDesign {
             case STARRED: drawStarred(c, cv, e, b, width);
                 break;
             case BUTTON: drawButton(c, cv, e, b, width);
+                break;
+            case SPINNER:
+            case DICE:
+            case COIN:
+            case COUNTER:
+            case BUBBLES: Toys.draw(cv, e, b, width);
                 break;
             default: {
                 StaticLayout l = layout(c, e, width);
@@ -2691,7 +2706,8 @@ final class WidgetDesign {
     // ---------------------------------------------------------------- ready-made starts
 
     static final String[] TEMPLATES = {"Blank", "Clock and date", "Today", "Photo frame", "Quote", "Sticker board",
-            "Month calendar", "Week ahead", "Analog clock", "Countdown", "Quick buttons"};
+            "Month calendar", "Week ahead", "Analog clock", "Countdown", "Quick buttons",
+            "Slim clock", "Slim counter", "Slim next event", "Fidget spinner", "Bubble wrap", "Dice and coin"};
 
     static WidgetDesign template(Context c, int which) {
         WidgetDesign d = new WidgetDesign();
@@ -2855,6 +2871,75 @@ final class WidgetDesign {
                     b.x = 0.14f + i * 0.24f; b.y = 0.5f; b.w = 0.2f; b.h = 0.4f; b.size = 0.05f;
                     d.elements.add(b);
                 }
+                break;
+            }
+            case 11: {
+                // One row: the time, then the date.
+                d.sizeKind = 2;
+                d.style.color = 0xFF101010;
+                d.style.opacity = 70;
+                d.style.texture = WidgetStyle.FROSTED;
+                Element clock = new Element(CLOCK);
+                clock.x = 0.24f; clock.y = 0.5f; clock.w = 0.4f; clock.size = 0.11f; clock.font = 1; clock.action = 1;
+                Element date = new Element(DATE);
+                date.x = 0.7f; date.y = 0.5f; date.w = 0.52f; date.size = 0.045f; date.format = 1; date.align = 0; date.color = Theme.accent; date.action = 2;
+                d.elements.add(clock);
+                d.elements.add(date);
+                break;
+            }
+            case 12: {
+                d.sizeKind = 2;
+                d.style.color = 0xFF1D2A44;
+                d.style.opacity = 85;
+                Element n = new Element(COUNTER);
+                n.x = 0.5f; n.y = 0.5f; n.w = 0.9f; n.h = 0.2f; n.size = 0.05f; n.fill = 0xFF5AA8E8; n.color = 0xFFFFFFFF;
+                n.text = "Glasses of water"; n.days = 8;
+                d.elements.add(n);
+                break;
+            }
+            case 13: {
+                d.sizeKind = 2;
+                d.style.color = 0xFF2B2118;
+                d.style.opacity = 80;
+                d.style.texture = WidgetStyle.FROSTED;
+                Element bar = new Element(SHAPE);
+                bar.shape = 2; bar.x = 0.05f; bar.y = 0.5f; bar.w = 0.012f; bar.h = 0.14f; bar.color = Theme.accent;
+                Element ev = new Element(EVENT);
+                ev.x = 0.52f; ev.y = 0.5f; ev.w = 0.86f; ev.size = 0.05f; ev.align = 0; ev.action = 2;
+                d.elements.add(bar);
+                d.elements.add(ev);
+                break;
+            }
+            case 14: {
+                d.sizeKind = 0;
+                d.style.color = 0xFF101010;
+                d.style.opacity = 0;
+                Element sp = new Element(SPINNER);
+                sp.x = 0.5f; sp.y = 0.5f; sp.w = 0.9f; sp.h = 0.9f; sp.fill = Theme.accent; sp.color = 0xFFD9D4CC; sp.stroke = 0xFF2B2118;
+                d.elements.add(sp);
+                break;
+            }
+            case 15: {
+                d.sizeKind = 1;
+                d.style.color = 0xFF101010;
+                d.style.opacity = 40;
+                d.style.texture = WidgetStyle.FROSTED;
+                Element bw = new Element(BUBBLES);
+                bw.x = 0.5f; bw.y = 0.5f; bw.w = 0.92f; bw.h = 0.44f; bw.format = 1; bw.fill = 0xFFBFE3F7;
+                d.elements.add(bw);
+                break;
+            }
+            case 16: {
+                d.sizeKind = 1;
+                d.style.color = 0xFF2E5E3A;
+                d.style.opacity = 90;
+                d.style.texture = WidgetStyle.FROSTED;
+                Element die = new Element(DICE);
+                die.x = 0.28f; die.y = 0.5f; die.w = 0.38f; die.h = 0.38f; die.fill = 0xFFFFFDF8; die.color = 0xFF2B2118; die.stroke = 0xFFE8534A; die.state = 5;
+                Element coin = new Element(COIN);
+                coin.x = 0.72f; coin.y = 0.5f; coin.w = 0.36f; coin.h = 0.36f; coin.fill = 0xFFE3A857;
+                d.elements.add(die);
+                d.elements.add(coin);
                 break;
             }
             default:

@@ -20,7 +20,7 @@ import android.widget.RemoteViews;
  * you gave a tap opens what you chose (on Android 12 and newer; before that, the whole widget does).
  */
 public class CustomWidget extends Widgets.Provider {
-    static final int ZONES = 10, FONTS_SLOTS = 2;
+    static final int ZONES = 24, FONTS_SLOTS = 2;
 
     static String designOf(Context c, int widgetId) {
         return c.getSharedPreferences("widgets", Context.MODE_PRIVATE).getString("design" + widgetId, null);
@@ -38,8 +38,10 @@ public class CustomWidget extends Widgets.Provider {
         try {
             AppWidgetManager m = AppWidgetManager.getInstance(app);
             if (m == null) return;
-            int[] ids = m.getAppWidgetIds(new ComponentName(app, CustomWidget.class));
-            if (ids != null && ids.length > 0) new CustomWidget().onUpdate(app, m, ids);
+            for (Class<?> k : new Class<?>[] {CustomWidget.class, SlimWidget.class}) {
+                int[] ids = m.getAppWidgetIds(new ComponentName(app, k));
+                if (ids != null && ids.length > 0) new CustomWidget().onUpdate(app, m, ids);
+            }
         } catch (RuntimeException e) {
             Ui.warn("Custom widgets not refreshed", e);
         }
@@ -52,6 +54,10 @@ public class CustomWidget extends Widgets.Provider {
             int id = i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
             String design = i.getStringExtra(WidgetMakerActivity.DESIGN);
             if (id != AppWidgetManager.INVALID_APPWIDGET_ID && design != null) assign(c, id, design);
+            return;
+        }
+        if (PLAY.equals(i.getAction())) {
+            play(c, i.getStringExtra(WidgetMakerActivity.DESIGN), i.getIntExtra(PART, -1), i.getIntExtra(SPOT, 0));
             return;
         }
         if (TICK.equals(i.getAction())) {
@@ -92,6 +98,10 @@ public class CustomWidget extends Widgets.Provider {
         int[] px = Widgets.pixels(c, m, id, 250, 125);
         int W = px[0], H = px[1];
         WidgetDesign d = WidgetDesign.load(c, designOf(c, id));
+        if (d != null) for (int k = 0; k < d.elements.size(); k++) {
+            Long at = Toys.started.get(d.id + ":" + k);
+            if (at != null) d.elements.get(k).playedAt = at;
+        }
         Bitmap pic = Bitmap.createBitmap(Math.max(1, W), Math.max(1, H), Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(pic);
         if (d == null) {
@@ -156,8 +166,25 @@ public class CustomWidget extends Widgets.Provider {
         if (d.action > 0) v.setOnClickPendingIntent(android.R.id.background, Widgets.activity(c, 5000 + id, intentFor(c, d.action)));
         if (Build.VERSION.SDK_INT >= 31) {
             int zone = 0;
-            for (WidgetDesign.Element e : d.elements) {
-                if (e.action <= 0 || e.hidden || zone >= ZONES) continue;
+            for (int index = 0; index < d.elements.size(); index++) {
+                WidgetDesign.Element e = d.elements.get(index);
+                if (e.hidden || zone >= ZONES) continue;
+                if (plays(e)) {
+                    RectF b = WidgetDesign.box(c, e, dw, dh);
+                    for (float[] z : Toys.zones(c, e, b, dw)) {
+                        if (zone >= ZONES) break;
+                        int zid = zoneId(c, zone);
+                        v.setViewVisibility(zid, View.VISIBLE);
+                        v.setViewLayoutMargin(zid, RemoteViews.MARGIN_LEFT, (z[0] + ox) * f, TypedValue.COMPLEX_UNIT_PX);
+                        v.setViewLayoutMargin(zid, RemoteViews.MARGIN_TOP, (z[1] + oy) * f, TypedValue.COMPLEX_UNIT_PX);
+                        v.setViewLayoutWidth(zid, (z[2] - z[0]) * f, TypedValue.COMPLEX_UNIT_PX);
+                        v.setViewLayoutHeight(zid, (z[3] - z[1]) * f, TypedValue.COMPLEX_UNIT_PX);
+                        v.setOnClickPendingIntent(zid, playIntent(c, id, zone, d.id, index, (int) z[4]));
+                        zone++;
+                    }
+                    continue;
+                }
+                if (e.action <= 0) continue;
                 RectF b = WidgetDesign.box(c, e, dw, dh);
                 if (!e.ticks() && e.angle != 0) {
                     Matrix m2 = new Matrix();
@@ -175,8 +202,15 @@ public class CustomWidget extends Widgets.Provider {
                 zone++;
             }
         } else if (d.action <= 0) {
-            // No places to tap here: the first part with a tap answers for the whole widget.
-            for (WidgetDesign.Element e : d.elements) if (e.action > 0) {
+            // No places to tap here: the first toy, or the first part with a tap, answers for the whole widget.
+            boolean toy = false;
+            for (int index = 0; index < d.elements.size() && !toy; index++) {
+                WidgetDesign.Element e = d.elements.get(index);
+                if (!plays(e) || e.type == WidgetDesign.CHECKLIST || e.type == WidgetDesign.BUBBLES || e.type == WidgetDesign.COUNTER) continue;
+                v.setOnClickPendingIntent(android.R.id.background, playIntent(c, id, 0, d.id, index, 0));
+                toy = true;
+            }
+            if (!toy) for (WidgetDesign.Element e : d.elements) if (e.action > 0) {
                 v.setOnClickPendingIntent(android.R.id.background, Widgets.activity(c, 5000 + id, intentFor(c, e.action)));
                 break;
             }
@@ -185,6 +219,39 @@ public class CustomWidget extends Widgets.Provider {
     }
 
     static final String TICK = "app.voyager.CLOCK_TICK";
+    static final String PLAY = "app.voyager.PLAY", PART = "part", SPOT = "spot";
+
+    /**
+     * A tap on a toy or a checklist line: it changes and is kept. A spinner, die or coin then moves
+     * for a moment, the widget drawn again several times a second until it settles.
+     */
+    void play(Context c, String design, int index, int spot) {
+        if (design == null || !Toys.playSaved(c, design, index, spot)) return;
+        WidgetDesign d = WidgetDesign.load(c, design);
+        boolean moves = d != null && index < d.elements.size() && Toys.moves(d.elements.get(index).type);
+        if (!moves) {
+            refresh(c);
+            return;
+        }
+        String key = design + ":" + index;
+        long start = android.os.SystemClock.uptimeMillis();
+        Toys.started.put(key, start);
+        final PendingResult pending = goAsync();
+        new Thread(() -> {
+            try {
+                for (long k = 0; k < Toys.WIDGET_MS / 160; k++) {
+                    refresh(c);
+                    Thread.sleep(160);
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                Toys.started.remove(key);
+                refresh(c);
+                if (pending != null) pending.finish();
+            }
+        }, "toy").start();
+    }
 
     /**
      * Asks to be woken at the start of the next minute to move the hands. Not a wake-up alarm:
@@ -213,9 +280,22 @@ public class CustomWidget extends Widgets.Provider {
             {R.id.clock_4_0, R.id.clock_4_1},
             {R.id.clock_5_0, R.id.clock_5_1},
             {R.id.clock_6_0, R.id.clock_6_1}};
-    private static final int[] ZONE_IDS = {R.id.zone_0, R.id.zone_1, R.id.zone_2, R.id.zone_3, R.id.zone_4, R.id.zone_5, R.id.zone_6, R.id.zone_7, R.id.zone_8, R.id.zone_9};
+    private static final int[] ZONE_IDS = {R.id.zone_0, R.id.zone_1, R.id.zone_2, R.id.zone_3, R.id.zone_4, R.id.zone_5, R.id.zone_6, R.id.zone_7, R.id.zone_8, R.id.zone_9,
+            R.id.zone_10, R.id.zone_11, R.id.zone_12, R.id.zone_13, R.id.zone_14, R.id.zone_15, R.id.zone_16, R.id.zone_17, R.id.zone_18, R.id.zone_19, R.id.zone_20, R.id.zone_21, R.id.zone_22, R.id.zone_23};
 
     static int clockId(Context c, int font, int slot) { return CLOCKS[font][slot]; }
+
+    /** Parts played with on the home screen: toys, and checklists with no other tap. */
+    static boolean plays(WidgetDesign.Element e) {
+        return Toys.isToy(e.type) || (e.type == WidgetDesign.CHECKLIST && e.action <= 0);
+    }
+
+    static android.app.PendingIntent playIntent(Context c, int widget, int zone, String design, int index, int spot) {
+        Intent i = new Intent(c, CustomWidget.class).setAction(PLAY).putExtra(WidgetMakerActivity.DESIGN, design)
+                .putExtra(PART, index).putExtra(SPOT, spot);
+        return android.app.PendingIntent.getBroadcast(c, 700_000 + (widget % 2000) * ZONES + zone, i,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+    }
 
     static int zoneId(Context c, int zone) { return ZONE_IDS[zone]; }
 }

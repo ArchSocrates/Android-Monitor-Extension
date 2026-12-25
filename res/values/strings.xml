@@ -6,6 +6,8 @@
   <string name="widget_month_about">This month at a glance, with dots for events</string>
   <string name="widget_notes">Voyager notes</string>
   <string name="widget_custom">Voyager: your design</string>
+  <string name="widget_slim">Voyager: slim design</string>
+  <string name="widget_slim_about">One of your own designs, one row high</string>
   <string name="widget_custom_about">A widget you make yourself in the widget maker</string>
   <string name="widget_notes_about">Pinned and recent notes and checklists</string>
   <string name="widget_files">Voyager files</string>

@@ -1791,6 +1791,174 @@ public class WidgetMakerTest {
         ctl.stop().destroy();
     }
 
+    @Test
+    public void toysAndSlimWidgets() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        // Each toy drawn, still and part way through moving.
+        int[] kinds = {WidgetDesign.SPINNER, WidgetDesign.SPINNER, WidgetDesign.SPINNER, WidgetDesign.DICE, WidgetDesign.COIN, WidgetDesign.COUNTER, WidgetDesign.BUBBLES};
+        Bitmap sheet = Bitmap.createBitmap(kinds.length * 220, 220, Bitmap.Config.ARGB_8888);
+        Canvas sc = new Canvas(sheet);
+        sc.drawColor(0xFF2B2118);
+        for (int i = 0; i < kinds.length; i++) {
+            WidgetDesign.Element e = new WidgetDesign.Element(kinds[i]);
+            e.fill = kinds[i] == WidgetDesign.DICE ? 0xFFFFFDF8 : kinds[i] == WidgetDesign.COIN ? 0xFFE3A857 : kinds[i] == WidgetDesign.BUBBLES ? 0xFFBFE3F7 : Theme.accent;
+            e.color = kinds[i] == WidgetDesign.SPINNER ? 0xFFD9D4CC : kinds[i] == WidgetDesign.COUNTER ? 0xFFFFFFFF : 0xFF2B2118;
+            e.stroke = kinds[i] == WidgetDesign.DICE ? 0xFFE8534A : 0xFF2B2118;
+            e.format = kinds[i] == WidgetDesign.SPINNER ? i : 1;
+            e.size = 0.03f;
+            if (kinds[i] == WidgetDesign.DICE) e.state = 5;
+            if (kinds[i] == WidgetDesign.COUNTER) {
+                e.text = "Glasses of water";
+                e.days = 8;
+                e.state = 3;
+            }
+            if (kinds[i] == WidgetDesign.BUBBLES) e.state = 0b100101;
+            RectF b = kinds[i] == WidgetDesign.COUNTER ? new RectF(i * 220 + 10, 70, i * 220 + 210, 150) : new RectF(i * 220 + 20, 20, i * 220 + 200, 200);
+            Toys.draw(sc, e, b, 1000);
+        }
+        save(sheet, "craft-toys");
+        int mid = sheet.getPixel(3 * 220 + 110, 110);
+        assertTrue("the die's middle spot shows on five", (mid & 0xFF) < 0x80);
+
+        // Playing: the die lands on a face, the counter counts, bubbles pop and come back, a checklist ticks.
+        WidgetDesign.Element die = new WidgetDesign.Element(WidgetDesign.DICE);
+        for (int k = 0; k < 20; k++) {
+            assertTrue(Toys.play(die, 0));
+            assertTrue(die.state >= 1 && die.state <= 6);
+        }
+        WidgetDesign.Element n = new WidgetDesign.Element(WidgetDesign.COUNTER);
+        Toys.play(n, 1);
+        Toys.play(n, 1);
+        Toys.play(n, 0);
+        assertEquals(1, n.state);
+        Toys.play(n, 2);
+        assertEquals(0, n.state);
+        Toys.play(n, 0);
+        assertEquals("never below nothing", 0, n.state);
+        WidgetDesign.Element bw = new WidgetDesign.Element(WidgetDesign.BUBBLES);
+        bw.format = 0;
+        for (int k = 0; k < 6; k++) Toys.play(bw, k);
+        assertEquals(0b111111, bw.state);
+        Toys.play(bw, 2);
+        assertEquals("all popped: fresh ones", 0, bw.state);
+        WidgetDesign.Element list = new WidgetDesign.Element(WidgetDesign.CHECKLIST);
+        list.text = "[ ] Milk\n\n[x] Bread\nEggs";
+        Toys.play(list, 2);
+        Toys.play(list, 1);
+        assertEquals("[ ] Milk\n\n[ ] Bread\n[x] Eggs", list.text);
+        assertEquals(1, WidgetDesign.Element.fromJson(n.toJson()).state + 1);
+
+        // On the home screen: each bubble is its own place to tap; a tap pops it and is kept.
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        int id = shadowOf(m).createWidget(CustomWidget.class, R.layout.widget_custom);
+        WidgetDesign d = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Bubble wrap"));
+        d.save(c);
+        CustomWidget.assign(c, id, d.id);
+        AppWidgetHostView host = new AppWidgetHostView(c);
+        View v = Widgets.last.get(id).apply(c, host);
+        for (int z = 0; z < 12; z++) assertEquals("bubble " + z, View.VISIBLE, v.findViewById(CustomWidget.zoneId(c, z)).getVisibility());
+        Intent tap = shadowOf(CustomWidget.playIntent(c, id, 4, d.id, 0, 4)).getSavedIntent();
+        new CustomWidget().onReceive(c, tap);
+        assertEquals(1 << 4, WidgetDesign.load(c, d.id).elements.get(0).state);
+        float dens = c.getResources().getDisplayMetrics().density;
+        int w = Math.round(250 * dens), hh = Math.round(125 * dens);
+        v = Widgets.last.get(id).apply(c, host);
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(hh, View.MeasureSpec.EXACTLY));
+        v.layout(0, 0, w, hh);
+        Bitmap shot = Bitmap.createBitmap(w, hh, Bitmap.Config.ARGB_8888);
+        v.draw(new Canvas(shot));
+        save(shot, "widget-bubbles");
+        d.delete(c);
+        new CustomWidget().onDeleted(c, new int[] {id});
+
+        // A die rolls on the home screen: drawn again for a moment, then still.
+        int id2 = shadowOf(m).createWidget(CustomWidget.class, R.layout.widget_custom);
+        WidgetDesign dc = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Dice and coin"));
+        dc.save(c);
+        CustomWidget.assign(c, id2, dc.id);
+        new CustomWidget().onReceive(c, shadowOf(CustomWidget.playIntent(c, id2, 0, dc.id, 0, 0)).getSavedIntent());
+        assertTrue("it moves", Toys.started.containsKey(dc.id + ":0"));
+        long until = System.currentTimeMillis() + 5000;
+        while (Toys.started.containsKey(dc.id + ":0") && System.currentTimeMillis() < until) Thread.sleep(50);
+        assertTrue("then it is still", !Toys.started.containsKey(dc.id + ":0"));
+        int face = WidgetDesign.load(c, dc.id).elements.get(0).state;
+        assertTrue(face >= 1 && face <= 6);
+        dc.delete(c);
+        new CustomWidget().onDeleted(c, new int[] {id2});
+
+        // One row high: slim designs, in their own widget, drawn as the others are.
+        int slim = shadowOf(m).createWidget(SlimWidget.class, R.layout.widget_custom);
+        WidgetDesign sd = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Slim counter"));
+        assertEquals("Slim (one row)", WidgetDesign.SIZES[sd.sizeKind]);
+        sd.save(c);
+        CustomWidget.assign(c, slim, sd.id);
+        Widgets.last.remove(slim);
+        CustomWidget.refresh(c);
+        assertNotNull("a slim widget is drawn again with the rest", Widgets.last.get(slim));
+        // Slim templates, side by side.
+        String[] names = {"Slim clock", "Slim counter", "Slim next event", "Fidget spinner", "Bubble wrap", "Dice and coin"};
+        Bitmap row = Bitmap.createBitmap(1400, 560, Bitmap.Config.ARGB_8888);
+        Canvas rc = new Canvas(row);
+        rc.drawColor(0xFF3A2C22);
+        for (int i = 0; i < names.length; i++) {
+            WidgetDesign t = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf(names[i]));
+            float tw = i < 3 ? 620 : 300, th = tw * t.aspect();
+            float x = i < 3 ? 20 : 660 + (i - 3) * 240, y = i < 3 ? 20 + i * 180 : 40;
+            if (i >= 3) {
+                tw = 220;
+                th = tw * t.aspect();
+            }
+            rc.save();
+            rc.translate(x, y);
+            t.draw(c, rc, tw, th, true);
+            rc.restore();
+        }
+        save(row, "craft-slim-and-toys");
+        sd.delete(c);
+        new CustomWidget().onDeleted(c, new int[] {slim});
+    }
+
+    @Test
+    @Config(qualifiers = "w1504dp-h1000dp-land-xhdpi")
+    public void craftToysInTheEditor() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        WidgetDesign start = WidgetDesign.template(c, 0);
+        start.sizeKind = 1;
+        start.save(c);
+        ActivityController<DesignEditorActivity> ctl = Robolectric.buildActivity(DesignEditorActivity.class,
+                new Intent(c, DesignEditorActivity.class).putExtra(DesignEditorActivity.DESIGN, start.id)).setup();
+        DesignEditorActivity a = ctl.get();
+        idle();
+        View root = a.getWindow().getDecorView();
+        HomeLayoutTestShim.find(root, "Live").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Fidget spinner").performClick();
+        idle();
+        assertEquals(WidgetDesign.SPINNER, a.chosen().type);
+        HomeLayoutTestShim.find(root, "Spin").performClick();
+        idle();
+        assertTrue("it spins for a moment", Toys.playing(a.chosen()));
+        a.chosen().x = 0.25f;
+        HomeLayoutTestShim.find(root, "Live").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "Counter").performClick();
+        idle();
+        assertEquals(WidgetDesign.COUNTER, a.chosen().type);
+        a.chosen().x = 0.68f;
+        HomeLayoutTestShim.find(root, "Edit counter").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "＋ One more").performClick();
+        idle();
+        HomeLayoutTestShim.find(root, "＋ One more").performClick();
+        idle();
+        assertEquals(2, a.chosen().state);
+        assertEquals("kept", 2, WidgetDesign.load(c, start.id).elements.get(1).state);
+        HomeLayoutTest.shot(a, "pad8-craft-toys");
+        ctl.stop().destroy();
+    }
+
     static final class HomeLayoutTestShim {
         static View find(View v, String said) {
             CharSequence d = v.getContentDescription();
