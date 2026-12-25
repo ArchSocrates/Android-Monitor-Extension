@@ -21,9 +21,10 @@ final class GlyphIcon extends View {
             TABLE = 35, PAGE_BREAK = 36, ROTATE = 37, CROP = 38, ADD = 39, FILTER = 40, PAGES = 41, DOTS = 42,
             CALENDAR = 43, NOTE = 44, BRUSH = 45, ERASER = 46, SHAPES = 47, SEARCH = 48, PIN = 49,
             LAYERS = 50, FILL = 51, PICKER = 52, EYE = 53, FOLDER = 54, STAR = 55, GRID = 56, LIST = 57,
-            SHARE = 58, FILES = 59, AUDIO = 60, ARCHIVE = 61, CLOCK = 62, HOME = 63, MORE = 64;
+            SHARE = 58, FILES = 59, AUDIO = 60, ARCHIVE = 61, CLOCK = 62, HOME = 63, MORE = 64,
+            LOCK = 65, UNLOCK = 66, COPY = 67, DELETE = 68, FULLSCREEN = 69, ADD_PAGE = 70, HIDDEN = 71;
     /** How many icons there are, for tests that draw them all. */
-    static final int COUNT = 65;
+    static final int COUNT = 72;
     static final int DECO_NONE = 0, DECO_UNDERLINE = 1, DECO_STRIKE = 2, DECO_BAR = 3;
     private String text = "";
     private int deco;
@@ -535,6 +536,50 @@ final class GlyphIcon extends View {
                 rect(c, -0.36f, -0.38f, 0.36f, 0.38f, 0.08f, line);
                 for (int i = 0; i < 4; i++) acc(c, i % 2 == 0 ? -0.06f : 0.06f, -0.34f + i * 0.1f, i % 2 == 0 ? 0.06f : -0.06f, -0.3f + i * 0.1f);
                 rect(c, -0.1f, 0.06f, 0.1f, 0.24f, 0.03f, accent);
+                break;
+            case LOCK:
+            case UNLOCK:
+                // A padlock: shut, or with its loop lifted.
+                rect(c, -0.3f, -0.04f, 0.3f, 0.4f, 0.08f, line);
+                if (type == LOCK) arc(c, 0, -0.14f, 0.19f, 180, 180, line);
+                else arc(c, 0.1f, -0.26f, 0.19f, 180, 160, line);
+                if (type == LOCK) {
+                    ln(c, -0.19f, -0.14f, -0.19f, -0.04f);
+                    ln(c, 0.19f, -0.14f, 0.19f, -0.04f);
+                } else {
+                    ln(c, -0.09f, -0.26f, -0.09f, -0.04f);
+                }
+                acc(c, 0, 0.12f, 0, 0.24f);
+                break;
+            case COPY:
+                rect(c, -0.4f, -0.4f, 0.14f, 0.14f, 0.07f, line);
+                rect(c, -0.14f, -0.14f, 0.4f, 0.4f, 0.07f, accent);
+                break;
+            case DELETE:
+                ln(c, -0.38f, -0.26f, 0.38f, -0.26f);
+                poly(c, line, false, -0.12f, -0.26f, -0.12f, -0.38f, 0.12f, -0.38f, 0.12f, -0.26f);
+                poly(c, line, false, -0.28f, -0.26f, -0.22f, 0.4f, 0.22f, 0.4f, 0.28f, -0.26f);
+                acc(c, -0.07f, -0.1f, -0.06f, 0.24f);
+                acc(c, 0.07f, -0.1f, 0.06f, 0.24f);
+                break;
+            case FULLSCREEN:
+                poly(c, line, false, -0.4f, -0.12f, -0.4f, -0.4f, -0.12f, -0.4f);
+                poly(c, line, false, 0.12f, -0.4f, 0.4f, -0.4f, 0.4f, -0.12f);
+                poly(c, line, false, 0.4f, 0.12f, 0.4f, 0.4f, 0.12f, 0.4f);
+                poly(c, accent, false, -0.12f, 0.4f, -0.4f, 0.4f, -0.4f, 0.12f);
+                break;
+            case ADD_PAGE:
+                poly(c, line, false, 0.1f, -0.4f, -0.34f, -0.4f, -0.34f, 0.4f, 0.34f, 0.4f, 0.34f, -0.16f);
+                acc(c, 0.26f, -0.46f, 0.26f, -0.18f);
+                acc(c, 0.12f, -0.32f, 0.4f, -0.32f);
+                break;
+            case HIDDEN:
+                path.reset();
+                path.moveTo(X(-0.46f), Y(0));
+                path.quadTo(X(0), Y(-0.5f), X(0.46f), Y(0));
+                path.quadTo(X(0), Y(0.5f), X(-0.46f), Y(0));
+                c.drawPath(path, line);
+                acc(c, -0.38f, 0.38f, 0.38f, -0.38f);
                 break;
             default: break;
         }

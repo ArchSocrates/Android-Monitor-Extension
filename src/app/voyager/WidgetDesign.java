@@ -29,6 +29,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
+ * A design: a widget, or a page (or several) of any size, like a poster, card or A4 sheet.
  * A widget you design yourself: a background (any {@link WidgetStyle}) and things placed on it:
  * text, a clock, the date, stickers, photos, shapes, and live lines such as your next event.
  * Positions are shares of the design's width and height, so it fits any widget size.
@@ -47,6 +48,17 @@ final class WidgetDesign {
     static final String[] SHAPES = {"Rounded", "Circle", "Pill", "Line", "Star", "Heart"};
 
     static final String[] DATE_FORMATS = {"EEEE", "EEE d MMM", "d MMMM yyyy", "MMMM", "EEEE d MMMM"};
+
+    /** Units for sizes: a design pixel is 1/96 inch, as on the web. */
+    static final String[] UNITS = {"px", "in", "mm", "cm"};
+    static final float[] PER_PX = {1f, 1f / 96, 25.4f / 96, 2.54f / 96};
+
+    /** Popular sizes, in pixels, upright. */
+    static final String[] PAPERS = {"US Letter", "A4", "A3", "A5", "Legal", "Presentation", "Square post", "Story", "Poster", "Card 5 × 7 in"};
+    static final float[][] PAPER_PX = {{816, 1056}, {793.7008f, 1122.5197f}, {1122.5197f, 1587.4016f}, {559.3701f, 793.7008f}, {816, 1344}, {1920, 1080},
+            {1080, 1080}, {1080, 1920}, {1728, 2304}, {480, 672}};
+    /** The unit each size is usually given in. */
+    static final int[] PAPER_UNIT = {1, 2, 2, 2, 1, 0, 0, 0, 1, 1};
 
     static final String[] ACTIONS = {"Nothing", "Open Voyager", "Calendar", "New event", "Notes", "New note", "Files", "Write", "Photos",
             "Draw", "Videos", "Make PDF"};
@@ -69,6 +81,7 @@ final class WidgetDesign {
         int action;
         String text = "";
         String ref;                 // the sticker's id, or the photo's file
+        boolean locked, hidden;
 
         Element(int type) { this.type = type; }
 
@@ -82,6 +95,8 @@ final class WidgetDesign {
                     .put("angle", angle).put("color", color).put("opacity", opacity).put("font", font).put("align", align)
                     .put("shape", shape).put("format", format).put("shadow", shadow).put("action", action).put("text", text);
             if (ref != null) o.put("ref", ref);
+            if (locked) o.put("locked", true);
+            if (hidden) o.put("hidden", true);
             return o;
         }
 
@@ -103,6 +118,8 @@ final class WidgetDesign {
             e.action = Math.max(0, Math.min(ACTIONS.length - 1, o.optInt("action", 0)));
             e.text = o.optString("text", "");
             e.ref = o.has("ref") ? o.optString("ref", null) : null;
+            e.locked = o.optBoolean("locked", false);
+            e.hidden = o.optBoolean("hidden", false);
             return e;
         }
 
@@ -115,25 +132,143 @@ final class WidgetDesign {
         }
     }
 
+    /** One page: its background, what is on it, and notes to go with it. */
+    static final class Page {
+        WidgetStyle style;
+        final ArrayList<Element> elements = new ArrayList<>();
+        String notes = "";
+
+        Page(WidgetStyle style) { this.style = style; }
+
+        JSONObject toJson() throws Exception {
+            JSONArray els = new JSONArray();
+            for (Element e : elements) els.put(e.toJson());
+            JSONObject o = new JSONObject().put("style", new JSONObject(style.toJson())).put("elements", els);
+            if (!notes.isEmpty()) o.put("notes", notes);
+            return o;
+        }
+
+        static Page fromJson(JSONObject o) throws Exception {
+            WidgetStyle s = null;
+            JSONObject st = o.optJSONObject("style");
+            if (st != null) s = WidgetStyle.fromJson(st.toString());
+            Page p = new Page(s == null ? new WidgetStyle() : s);
+            JSONArray els = o.optJSONArray("elements");
+            if (els != null) for (int i = 0; i < els.length(); i++) p.elements.add(Element.fromJson(els.getJSONObject(i)));
+            p.notes = o.optString("notes", "");
+            return p;
+        }
+    }
+
     String id = UUID.randomUUID().toString();
     String name = "My widget";
+    /** A widget keeps one of the widget shapes; anything else is a page of any size. */
+    boolean widget = true;
     int sizeKind;
+    /** A page's size in design pixels (1/96 inch), and the unit it is shown in. */
+    float pageW = 400, pageH = 400;
+    int unit;
     /** A tap anywhere else on the widget. */
     int action = 1;
-    WidgetStyle style = new WidgetStyle();
-    final ArrayList<Element> elements = new ArrayList<>();
+    final ArrayList<Page> pages = new ArrayList<>();
+    /** The page being shown: its background and what is on it. */
+    int current;
+    WidgetStyle style;
+    ArrayList<Element> elements;
     long modified = System.currentTimeMillis();
 
-    float aspect() { return ASPECTS[Math.max(0, Math.min(ASPECTS.length - 1, sizeKind))]; }
+    WidgetDesign() {
+        pages.add(new Page(new WidgetStyle()));
+        showPage(0);
+    }
+
+    /** A blank page design, w by h design pixels: white, square cornered. */
+    static WidgetDesign page(float w, float h, int unit) {
+        WidgetDesign d = new WidgetDesign();
+        d.widget = false;
+        d.name = "Untitled design";
+        d.pageW = Math.max(16, w);
+        d.pageH = Math.max(16, h);
+        d.unit = unit;
+        d.action = 0;
+        plainPage(d.style);
+        return d;
+    }
+
+    static void plainPage(WidgetStyle s) {
+        s.color = 0xFFFFFFFF;
+        s.opacity = 100;
+        s.texture = WidgetStyle.SMOOTH;
+        s.effects = 0;
+    }
+
+    void showPage(int i) {
+        current = Math.max(0, Math.min(pages.size() - 1, i));
+        style = pages.get(current).style;
+        elements = pages.get(current).elements;
+    }
+
+    /** A new page after the current one: blank in the same colour, or a copy. */
+    void addPage(boolean copy) {
+        Page now = pages.get(current), p;
+        if (copy) {
+            try {
+                p = Page.fromJson(now.toJson());
+            } catch (Exception e) {
+                p = new Page(new WidgetStyle());
+            }
+        } else {
+            WidgetStyle s = WidgetStyle.fromJson(now.style.toJson());
+            if (s == null) s = new WidgetStyle();
+            if (s.texture == WidgetStyle.PHOTO) s.texture = WidgetStyle.SMOOTH;
+            p = new Page(s);
+        }
+        pages.add(current + 1, p);
+        showPage(current + 1);
+    }
+
+    void deletePage(int i) {
+        if (pages.size() <= 1) return;
+        pages.remove(i);
+        showPage(Math.min(current >= i && current > 0 ? current - 1 : current, pages.size() - 1));
+    }
+
+    void movePage(int from, int to) {
+        if (from < 0 || to < 0 || from >= pages.size() || to >= pages.size()) return;
+        pages.add(to, pages.remove(from));
+        showPage(to);
+    }
+
+    /** Height for a width of 1. */
+    float aspect() {
+        if (!widget) return pageH / Math.max(1f, pageW);
+        return ASPECTS[Math.max(0, Math.min(ASPECTS.length - 1, sizeKind))];
+    }
+
+    /** The design's width in design pixels, for sizes shown in units. */
+    float widthPx() { return widget ? 400 : pageW; }
+
+    float heightPx() { return widthPx() * aspect(); }
+
+    /** Design pixels in the design's unit, as people write them. */
+    String inUnit(float px) {
+        float v = px * PER_PX[unit];
+        String s = unit == 0 ? String.valueOf(Math.round(v)) : String.format(Locale.US, "%.2f", v).replaceAll("0+$", "").replaceAll("\\.$", "");
+        return s + " " + UNITS[unit];
+    }
+
+    /** Corners: a widget's are round, a page's square. */
+    float radius(float width, float height) { return widget ? Math.min(width, height) * 0.09f : 0; }
 
     // ---------------------------------------------------------------- saving
 
     String toJson() {
         try {
-            JSONArray els = new JSONArray();
-            for (Element e : elements) els.put(e.toJson());
-            return new JSONObject().put("id", id).put("name", name).put("size", sizeKind).put("action", action)
-                    .put("style", new JSONObject(style.toJson())).put("elements", els).put("modified", modified).toString();
+            JSONArray ps = new JSONArray();
+            for (Page p : pages) ps.put(p.toJson());
+            JSONObject o = new JSONObject().put("id", id).put("name", name).put("size", sizeKind).put("action", action);
+            if (!widget) o.put("widget", false).put("pageW", pageW).put("pageH", pageH).put("unit", unit);
+            return o.put("pages", ps).put("modified", modified).toString();
         } catch (Exception e) {
             return "{}";
         }
@@ -147,13 +282,19 @@ final class WidgetDesign {
             d.name = o.optString("name", d.name);
             d.sizeKind = Math.max(0, Math.min(SIZES.length - 1, o.optInt("size", 0)));
             d.action = Math.max(0, Math.min(ACTIONS.length - 1, o.optInt("action", 1)));
-            JSONObject st = o.optJSONObject("style");
-            if (st != null) {
-                WidgetStyle s = WidgetStyle.fromJson(st.toString());
-                if (s != null) d.style = s;
+            d.widget = o.optBoolean("widget", true);
+            d.pageW = Math.max(16, (float) o.optDouble("pageW", 400));
+            d.pageH = Math.max(16, (float) o.optDouble("pageH", 400));
+            d.unit = Math.max(0, Math.min(UNITS.length - 1, o.optInt("unit", 0)));
+            JSONArray ps = o.optJSONArray("pages");
+            if (ps != null && ps.length() > 0) {
+                d.pages.clear();
+                for (int i = 0; i < ps.length(); i++) d.pages.add(Page.fromJson(ps.getJSONObject(i)));
+            } else {
+                // Kept before there were pages: one page, at the top.
+                d.pages.set(0, Page.fromJson(o));
             }
-            JSONArray els = o.optJSONArray("elements");
-            if (els != null) for (int i = 0; i < els.length(); i++) d.elements.add(Element.fromJson(els.getJSONObject(i)));
+            d.showPage(0);
             d.modified = o.optLong("modified", d.modified);
             return d;
         } catch (Exception e) {
@@ -211,7 +352,7 @@ final class WidgetDesign {
 
     void delete(Context c) {
         new File(dir(c), id + ".json").delete();
-        for (Element e : elements) if (e.type == PHOTO && e.ref != null && e.ref.startsWith(photoDir(c).getPath())) new File(e.ref).delete();
+        for (Page p : pages) for (Element e : p.elements) if (e.type == PHOTO && e.ref != null && e.ref.startsWith(photoDir(c).getPath())) new File(e.ref).delete();
         CustomWidget.refresh(c);
     }
 
@@ -341,12 +482,12 @@ final class WidgetDesign {
 
     /** The design, width by height pixels. Clocks are left out when the home screen draws them itself. */
     void draw(Context c, Canvas cv, float width, float height, boolean withTickers) {
-        float radius = Math.min(width, height) * 0.09f;
+        float radius = radius(width, height);
         if (style.opacity > 0 || style.texture == WidgetStyle.PHOTO) {
             cv.drawBitmap(style.background(c, Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), radius), 0, 0, null);
         }
         for (Element e : elements) {
-            if (!withTickers && e.ticks()) continue;
+            if (e.hidden || (!withTickers && e.ticks())) continue;
             drawElement(c, cv, e, width, height);
         }
     }
@@ -477,6 +618,15 @@ final class WidgetDesign {
         int h = Math.max(1, Math.round(widthPx * aspect()));
         Bitmap b = Bitmap.createBitmap(widthPx, h, Bitmap.Config.ARGB_8888);
         draw(c, new Canvas(b), widthPx, h, true);
+        return b;
+    }
+
+    /** A picture of one page, for the page grid. */
+    Bitmap pageThumbnail(Context c, int page, int widthPx) {
+        int was = current;
+        showPage(page);
+        Bitmap b = thumbnail(c, widthPx);
+        showPage(was);
         return b;
     }
 

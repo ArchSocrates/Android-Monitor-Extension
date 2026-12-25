@@ -18,6 +18,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -802,13 +803,23 @@ public class WidgetStyleActivity extends GlassActivity {
             this.gap = gap;
         }
 
+        /** A child's own width or height when its layout gives one, else as much as it needs. */
+        private static int spec(int want, int room) {
+            if (want > 0) return MeasureSpec.makeMeasureSpec(want, MeasureSpec.EXACTLY);
+            if (want == ViewGroup.LayoutParams.MATCH_PARENT && room > 0) return MeasureSpec.makeMeasureSpec(room, MeasureSpec.EXACTLY);
+            return room > 0 ? MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST) : MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+        }
+
         @Override
         protected void onMeasure(int ws, int hs) {
-            int max = MeasureSpec.getSize(ws);
+            int full = MeasureSpec.getSize(ws);
+            int max = Math.max(0, full - getPaddingLeft() - getPaddingRight());
             int x = 0, y = 0, line = 0;
             for (int i = 0; i < getChildCount(); i++) {
                 View v = getChildAt(i);
-                v.measure(MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                ViewGroup.LayoutParams lp = v.getLayoutParams();
+                int w = lp == null ? ViewGroup.LayoutParams.WRAP_CONTENT : lp.width, h = lp == null ? ViewGroup.LayoutParams.WRAP_CONTENT : lp.height;
+                v.measure(spec(w, max), spec(h, 0));
                 if (x > 0 && x + v.getMeasuredWidth() > max) {
                     x = 0;
                     y += line + gap;
@@ -817,13 +828,13 @@ public class WidgetStyleActivity extends GlassActivity {
                 x += v.getMeasuredWidth() + gap;
                 line = Math.max(line, v.getMeasuredHeight());
             }
-            setMeasuredDimension(max, y + line);
+            setMeasuredDimension(full, y + line + getPaddingTop() + getPaddingBottom());
         }
 
         @Override
         protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int max = r - l;
-            int x = 0, y = 0, line = 0;
+            int max = r - l - getPaddingLeft() - getPaddingRight();
+            int x = 0, y = 0, line = 0, px = getPaddingLeft(), py = getPaddingTop();
             for (int i = 0; i < getChildCount(); i++) {
                 View v = getChildAt(i);
                 if (x > 0 && x + v.getMeasuredWidth() > max) {
@@ -831,7 +842,7 @@ public class WidgetStyleActivity extends GlassActivity {
                     y += line + gap;
                     line = 0;
                 }
-                v.layout(x, y, x + v.getMeasuredWidth(), y + v.getMeasuredHeight());
+                v.layout(px + x, py + y, px + x + v.getMeasuredWidth(), py + y + v.getMeasuredHeight());
                 x += v.getMeasuredWidth() + gap;
                 line = Math.max(line, v.getMeasuredHeight());
             }

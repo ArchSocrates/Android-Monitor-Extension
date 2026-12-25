@@ -18,16 +18,22 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * The widget maker: start from a ready-made design or your own, open it to change it, and put it
+ * Craft: make a design of any size (a poster, a card, an A4 page, a story) or a widget.
+ * Opened for widgets only (from Personalise), it is the widget maker: start from a ready-made design or your own, open it to change it, and put it
  * on the home screen. When the home screen adds a "your design" widget, this is where you choose
  * which design it shows.
  */
 public class WidgetMakerActivity extends GlassActivity {
     static final int EDIT = 1;
     static final String PINNED = "app.voyager.widgets.PINNED", DESIGN = "design";
+    /** Shows only widgets: the widget maker. */
+    static final String WIDGETS = "widgets";
 
     private int widgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private LinearLayout column;
+    private boolean widgetsOnly;
+    private boolean sideways;
+    private int unit = 2;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -38,9 +44,15 @@ public class WidgetMakerActivity extends GlassActivity {
             boolean has = CustomWidget.designOf(this, widgetId) != null;
             setResult(has ? RESULT_OK : RESULT_CANCELED, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId));
         }
-        topBar(circle(GlyphIcon.BACK, 0.5f, this::finish), circle(GlyphIcon.ADD, 0.5f, () -> start(WidgetDesign.template(this, 0))), null);
-        title.setText("Widget maker");
-        subtitle.setText(choosing() ? "Choose a design for this widget" : "Design your own widgets");
+        widgetsOnly = choosing() || getIntent().getBooleanExtra(WIDGETS, false);
+        GlyphIcon add = circle(GlyphIcon.ADD, 0.5f, () -> {
+            if (widgetsOnly) start(WidgetDesign.template(this, 0));
+            else openSheet(createPage());
+        });
+        add.setContentDescription(widgetsOnly ? "New widget" : "Create a design");
+        topBar(circle(GlyphIcon.BACK, 0.5f, this::finish), add, null);
+        title.setText(widgetsOnly ? "Craft · widgets" : "Craft");
+        subtitle.setText(choosing() ? "Choose a design for this widget" : widgetsOnly ? "Design your own widgets" : "Posters, cards, pages and widgets");
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -62,7 +74,25 @@ public class WidgetMakerActivity extends GlassActivity {
 
     private void build() {
         column.removeAllViews();
-        heading("Start from");
+        if (!widgetsOnly) {
+            heading("Create a design");
+            HorizontalScrollView cs = new HorizontalScrollView(this);
+            cs.setHorizontalScrollBarEnabled(false);
+            LinearLayout sizes = new LinearLayout(this);
+            View custom = sizeCard("Custom size", "Any width and height", 1f);
+            Ui.pressable(custom, 0.95f, () -> openSheet(createPage()));
+            sizes.addView(custom);
+            int[] popular = {1, 0, 5, 6, 7, 8};
+            for (int k : popular) {
+                float[] px = WidgetDesign.PAPER_PX[k];
+                View card = sizeCard(WidgetDesign.PAPERS[k], dims(k), px[1] / px[0]);
+                Ui.pressable(card, 0.95f, () -> create(k));
+                sizes.addView(card);
+            }
+            cs.addView(sizes);
+            column.addView(cs, new LinearLayout.LayoutParams(-1, -2));
+        }
+        heading(widgetsOnly ? "Start from" : "Widgets");
         HorizontalScrollView ts = new HorizontalScrollView(this);
         ts.setHorizontalScrollBarEnabled(false);
         ts.setClipToPadding(false);
@@ -80,12 +110,14 @@ public class WidgetMakerActivity extends GlassActivity {
         column.addView(ts, new LinearLayout.LayoutParams(-1, -2));
 
         List<WidgetDesign> mine = WidgetDesign.all(this);
+        if (widgetsOnly) mine.removeIf(d -> !d.widget);
         heading("Your designs");
         if (mine.isEmpty()) {
             TextView none = text(15, 0x99FFF1E0, false);
             none.setSingleLine(false);
             none.setGravity(Gravity.START);
-            none.setText("Nothing yet. Start from one above: add text, clocks, stickers and photos, and move them where you like.");
+            none.setText(widgetsOnly ? "Nothing yet. Start from one above: add text, clocks, stickers and photos, and move them where you like."
+                    : "Nothing yet. Choose a size above, or start a widget from a ready-made one.");
             column.addView(none, new LinearLayout.LayoutParams(-1, -2));
             return;
         }
@@ -111,6 +143,157 @@ public class WidgetMakerActivity extends GlassActivity {
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
         tp.topMargin = Ui.dp(14);
         column.addView(tip, tp);
+    }
+
+    /** A size to start from: an empty page of its shape. */
+    private View sizeCard(String name, String about, float aspect) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(Ui.dp(10), Ui.dp(12), Ui.dp(10), Ui.dp(10));
+        card.setBackground(new Ui.Glass(Ui.dp(22), Ui.GLASS));
+        int box = Ui.dp(Ui.compact(this) ? 84 : 104);
+        FrameLayout holder = new FrameLayout(this);
+        View page = new View(this);
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setColor(0xFFF6F1EA);
+        d.setCornerRadius(Ui.dp(3));
+        page.setBackground(d);
+        int ph = aspect >= 1 ? box : Math.round(box * aspect), pw = aspect >= 1 ? Math.round(box / aspect) : box;
+        holder.addView(page, at(pw, ph, Gravity.CENTER));
+        if (name.equals("Custom size")) {
+            GlyphIcon plus = new GlyphIcon(this, GlyphIcon.ADD, false, 0.5f);
+            plus.setColor(0xFF22170F);
+            holder.addView(plus, at(Ui.dp(36), Ui.dp(36), Gravity.CENTER));
+        }
+        card.addView(holder, new LinearLayout.LayoutParams(box, box));
+        TextView t = text(14, Ui.WHITE, true);
+        t.setText(name);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+        tp.topMargin = Ui.dp(8);
+        card.addView(t, tp);
+        TextView a = text(11, 0x99FFF1E0, false);
+        a.setText(about);
+        card.addView(a, new LinearLayout.LayoutParams(-2, -2));
+        card.setContentDescription(name);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(box + Ui.dp(64), -2);
+        p.rightMargin = Ui.dp(12);
+        card.setLayoutParams(p);
+        return card;
+    }
+
+    private static String dims(int paper) {
+        float[] px = WidgetDesign.PAPER_PX[paper];
+        int u = WidgetDesign.PAPER_UNIT[paper];
+        float per = WidgetDesign.PER_PX[u];
+        return DesignEditorActivity.fmt(px[0] * per) + " × " + DesignEditorActivity.fmt(px[1] * per) + " " + WidgetDesign.UNITS[u];
+    }
+
+    /** A new page design in a popular size, upright or sideways. */
+    void create(int paper) {
+        float[] px = WidgetDesign.PAPER_PX[paper];
+        boolean turn = sideways;
+        WidgetDesign d = WidgetDesign.page(turn ? px[1] : px[0], turn ? px[0] : px[1], WidgetDesign.PAPER_UNIT[paper]);
+        d.name = WidgetDesign.PAPERS[paper];
+        start(d);
+    }
+
+    /** Create a design: a size of your own, a popular one, or a widget. */
+    Page createPage() {
+        return new Page("Create a design", list -> {
+            TextView l = label("Custom size", Ui.OCHRE);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.leftMargin = Ui.dp(24);
+            lp.topMargin = Ui.dp(4);
+            list.addView(l, lp);
+            LinearLayout row = new LinearLayout(this);
+            row.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(6));
+            android.widget.EditText w = number(row, "Width", unit == 0 ? "1080" : unit == 1 ? "8" : unit == 2 ? "210" : "21");
+            android.widget.EditText h = number(row, "Height", unit == 0 ? "1350" : unit == 1 ? "10" : unit == 2 ? "297" : "29.7");
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            row(list, "Unit", WidgetDesign.UNITS[unit], () -> push(new Page("Unit", l2 -> {
+                String[] names = {"Pixels (px)", "Inches (in)", "Millimetres (mm)", "Centimetres (cm)"};
+                for (int i = 0; i < names.length; i++) {
+                    final int u = i;
+                    choice(l2, names[i], unit == i, () -> {
+                        unit = u;
+                        refreshSheet();
+                    });
+                }
+            })));
+            action(list, "Create a design of this size", () -> {
+                float fw = num(w), fh = num(h);
+                if (fw <= 0 || fh <= 0) {
+                    show("Type a width and a height.");
+                    return;
+                }
+                float per = WidgetDesign.PER_PX[unit];
+                WidgetDesign d = WidgetDesign.page(fw / per, fh / per, unit);
+                closeSheet();
+                start(d);
+            });
+            TextView pop = label("Popular sizes", Ui.OCHRE);
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
+            pp.leftMargin = Ui.dp(24);
+            pp.topMargin = Ui.dp(16);
+            list.addView(pop, pp);
+            toggle(list, "Sideways (landscape)", sideways, on -> {
+                sideways = on;
+                refreshSheet();
+            });
+            for (int i = 0; i < WidgetDesign.PAPERS.length; i++) {
+                final int k = i;
+                row(list, WidgetDesign.PAPERS[i], dims(i), () -> {
+                    closeSheet();
+                    create(k);
+                });
+            }
+            TextView wl = label("Widgets", Ui.OCHRE);
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-1, -2);
+            wp.leftMargin = Ui.dp(24);
+            wp.topMargin = Ui.dp(16);
+            list.addView(wl, wp);
+            for (int i = 0; i < WidgetDesign.SIZES.length; i++) {
+                final int k = i;
+                row(list, WidgetDesign.SIZES[i] + " widget", "", () -> {
+                    WidgetDesign d = WidgetDesign.template(this, 0);
+                    d.sizeKind = k;
+                    closeSheet();
+                    start(d);
+                });
+            }
+        });
+    }
+
+    private android.widget.EditText number(LinearLayout row, String name, String value) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView l = text(12, 0x99FFF1E0, false);
+        l.setGravity(Gravity.START);
+        l.setText(name);
+        col.addView(l);
+        android.widget.EditText t = new android.widget.EditText(this);
+        t.setText(value);
+        t.setSelectAllOnFocus(true);
+        t.setSingleLine(true);
+        t.setTextColor(Ui.WHITE);
+        t.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        t.setBackground(new Ui.Glass(Ui.dp(12), Ui.GLASS));
+        t.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
+        t.setContentDescription(name);
+        col.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.leftMargin = p.rightMargin = Ui.dp(4);
+        row.addView(col, p);
+        return t;
+    }
+
+    private static float num(android.widget.EditText t) {
+        try {
+            return Float.parseFloat(t.getText().toString().trim().replace(',', '.'));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     private void heading(String s) {
@@ -159,7 +342,7 @@ public class WidgetMakerActivity extends GlassActivity {
                 edit(d);
             });
             AppWidgetManager m = AppWidgetManager.getInstance(this);
-            if (!choosing() && m != null && m.isRequestPinAppWidgetSupported()) action(list, "Put it on the home screen", () -> {
+            if (!choosing() && d.widget && m != null && m.isRequestPinAppWidgetSupported()) action(list, "Put it on the home screen", () -> {
                 closeSheet();
                 pin(d);
             });

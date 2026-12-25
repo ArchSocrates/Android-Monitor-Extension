@@ -115,7 +115,7 @@ public class CustomWidget extends Widgets.Provider {
 
         int[] used = new int[WidgetDesign.FONTS.length];
         for (WidgetDesign.Element e : d.elements) {
-            if (!e.ticks()) continue;
+            if (!e.ticks() || e.hidden) continue;
             int slot = used[e.font]++;
             if (slot >= FONTS_SLOTS) {
                 // More clocks in one font than there are places: drawn, and kept fresh by updates.
@@ -147,7 +147,7 @@ public class CustomWidget extends Widgets.Provider {
         if (Build.VERSION.SDK_INT >= 31) {
             int zone = 0;
             for (WidgetDesign.Element e : d.elements) {
-                if (e.action <= 0 || zone >= ZONES) continue;
+                if (e.action <= 0 || e.hidden || zone >= ZONES) continue;
                 RectF b = WidgetDesign.box(c, e, dw, dh);
                 if (!e.ticks() && e.angle != 0) {
                     Matrix m2 = new Matrix();

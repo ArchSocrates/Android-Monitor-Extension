@@ -7,18 +7,26 @@ import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -26,26 +34,60 @@ import java.io.FileOutputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
- * Makes a widget the way design apps do: add text, clocks, dates, stickers, photos, shapes and
- * live lines, then drag them, pinch or use the round handle to resize and turn them, and the side
- * handle to make them wider. Things snap to the middle, the edges and each other. Undo and Redo
- * go back and forth; every change is kept as you go.
+ * The design editor, for widgets and for pages of any size. A rail of panels on the side (or
+ * along the bottom on a phone) adds things; a bar along the top changes the chosen one. A chosen
+ * thing has handles: corners make it bigger or smaller, sides make it wider or taller, the round
+ * button under it turns it, and a small bar over it locks, copies or deletes it. Position lines
+ * things up and sets exact sizes; Layers shows what is on top. Pages, zoom and full screen are
+ * along the bottom. Every change is kept as you go, and Undo goes back.
  */
 public class DesignEditorActivity extends GlassActivity {
     static final String DESIGN = "design";
     static final int PICK_STICKER = 1, PICK_PHOTO = 2;
     static final int[] SWATCHES = {0xFFFFFFFF, 0xFFF6ECDF, 0xFF22170F, 0xFF101010, 0xFFE3A857, 0xFFD0603F, 0xFFF4A3B5, 0xFF9BD1E5,
             0xFF6FA0D0, 0xFFB8E0B5, 0xFF3B2A5C, 0xFF1D2A44};
+    static final int[] FONT_SIZES = {8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120, 144};
 
     WidgetDesign design;
     private String last;
     private final ArrayDeque<String> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
     DesignCanvas board;
-    private LinearLayout tools;
-    private TextView undoChip, redoChip, sizeChip;
+    private boolean wide;
+
+    private TextView nameChip;
+    private GlyphIcon undoBtn, redoBtn;
+    private LinearLayout topRow;
+    private HorizontalScrollView contextScroll;
+    private LinearLayout context;
+    private View rail;
+    private LinearLayout bottomBar;
+    private LineSeekBar zoomBar;
+    private TextView zoomLabel, pagesChip;
+    private LinearLayout floatBar;
+    private GlyphIcon lockBtn;
+    private GlyphIcon exitPresent;
+
+    // The side panel: a stack of pages, like the settings sheet, but beside the design.
+    private FrameLayout panel;
+    private LinearLayout panelBody;
+    private TextView panelTitle;
+    private GlyphIcon panelBack;
+    private final ArrayList<Page> panelPages = new ArrayList<>();
+
+    // The page grid.
+    private FrameLayout grid;
+    private WidgetStyleActivity.FlowRow gridCards;
+
+    boolean presenting;
+    private boolean ratioLocked = true;
+    private int layersFilter;
+    private int positionTab;
+
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
@@ -64,60 +106,29 @@ public class DesignEditorActivity extends GlassActivity {
         }
         last = design.toJson();
         setResult(RESULT_OK, new Intent().putExtra(DESIGN, design.id));
+        wide = !Ui.compact(this);
 
-        topBar(circle(GlyphIcon.BACK, 0.5f, this::finish), circle(GlyphIcon.CHECK, 0.5f, this::finish), null);
-        title.setText(design.name);
-        subtitle.setText("Tap the name to rename it");
-        ((View) title.getParent()).setOnClickListener(x -> openSheet(namePage()));
-
-        int width = getResources().getDisplayMetrics().widthPixels;
-        int pad = Ui.dp(Ui.compact(this) ? 12 : 32);
-
-        // Undo, redo, the shape of the widget, layers and the background.
-        LinearLayout top = new LinearLayout(this);
-        top.setGravity(Gravity.CENTER);
-        undoChip = chip("Undo", false);
-        Ui.pressable(undoChip, 0.94f, this::undo);
-        redoChip = chip("Redo", false);
-        Ui.pressable(redoChip, 0.94f, this::redo);
-        sizeChip = chip(WidgetDesign.SIZES[design.sizeKind], false);
-        Ui.pressable(sizeChip, 0.94f, () -> openSheet(sizePage()));
-        TextView layers = chip("Layers", false);
-        Ui.pressable(layers, 0.94f, () -> openSheet(layersPage()));
-        TextView bg = chip("Background", false);
-        Ui.pressable(bg, 0.94f, () -> openSheet(backgroundPage()));
-        for (View v : new View[] {undoChip, redoChip, sizeChip, layers, bg}) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
-            p.leftMargin = p.rightMargin = Ui.dp(4);
-            top.addView(v, p);
-        }
-        HorizontalScrollView topScroll = new HorizontalScrollView(this);
-        topScroll.setHorizontalScrollBarEnabled(false);
-        topScroll.addView(top);
-        FrameLayout.LayoutParams tp = at(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        tp.topMargin = Ui.dp(92);
-        tp.leftMargin = tp.rightMargin = pad;
-        root.addView(topScroll, tp);
+        buildTopRow();
+        buildContextBar();
 
         board = new DesignCanvas(this);
-        FrameLayout.LayoutParams bp = at(-1, -1, Gravity.TOP);
-        bp.topMargin = Ui.dp(146);
-        bp.bottomMargin = Ui.dp(118);
-        bp.leftMargin = bp.rightMargin = pad;
-        root.addView(board, bp);
+        root.addView(board, at(-1, -1, Gravity.TOP | Gravity.START));
 
-        // What can be added, or done to the chosen part.
-        HorizontalScrollView bottom = new HorizontalScrollView(this);
-        bottom.setHorizontalScrollBarEnabled(false);
-        bottom.setClipToPadding(false);
-        tools = new LinearLayout(this);
-        tools.setGravity(Gravity.CENTER_VERTICAL);
-        tools.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
-        bottom.addView(tools);
-        FrameLayout.LayoutParams bl = at(Math.min(width, Ui.dp(1100)), Ui.dp(84), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        bl.bottomMargin = Ui.dp(22);
-        root.addView(bottom, bl);
+        buildRail();
+        buildPanel();
+        buildBottomBar();
+        buildFloatBar();
+        buildGrid();
+
+        exitPresent = circle(GlyphIcon.CLEAR, 0.45f, () -> present(false));
+        exitPresent.setContentDescription("Leave full screen");
+        FrameLayout.LayoutParams ep = at(Ui.dp(52), Ui.dp(52), Gravity.TOP | Gravity.END);
+        ep.topMargin = ep.rightMargin = Ui.dp(24);
+        root.addView(exitPresent, ep);
+        exitPresent.setVisibility(View.GONE);
+
         finishLayout();
+        layoutBoard();
         refreshTools();
     }
 
@@ -134,14 +145,261 @@ public class DesignEditorActivity extends GlassActivity {
         design.save(this);
     }
 
+    // ---------------------------------------------------------------- the frame of the screen
+
+    private void buildTopRow() {
+        topRow = new LinearLayout(this);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        int s = Ui.dp(wide ? 52 : 46);
+        GlyphIcon back = circle(GlyphIcon.BACK, 0.5f, this::finish);
+        back.setContentDescription("Back");
+        topRow.addView(back, new LinearLayout.LayoutParams(s, s));
+        nameChip = chip(design.name, false);
+        nameChip.setContentDescription("Name: " + design.name);
+        nameChip.setMaxWidth(Ui.dp(wide ? 420 : 170));
+        Ui.pressable(nameChip, 0.95f, () -> openSheet(namePage()));
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-2, -2);
+        np.leftMargin = Ui.dp(12);
+        topRow.addView(nameChip, np);
+        topRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        undoBtn = icon(GlyphIcon.UNDO, "Undo", this::undo);
+        redoBtn = icon(GlyphIcon.REDO, "Redo", this::redo);
+        topRow.addView(undoBtn, new LinearLayout.LayoutParams(s, s));
+        topRow.addView(redoBtn, new LinearLayout.LayoutParams(s, s));
+        if (!design.widget) {
+            GlyphIcon pages = icon(GlyphIcon.GRID, "All pages", this::showGrid);
+            topRow.addView(pages, new LinearLayout.LayoutParams(s, s));
+        }
+        GlyphIcon done = circle(GlyphIcon.CHECK, 0.5f, this::finish);
+        done.setContentDescription("Done");
+        LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(s, s);
+        dp.leftMargin = Ui.dp(10);
+        topRow.addView(done, dp);
+        FrameLayout.LayoutParams p = at(-1, s, Gravity.TOP);
+        p.topMargin = Ui.dp(wide ? 22 : 14);
+        p.leftMargin = p.rightMargin = Ui.dp(wide ? 24 : 10);
+        root.addView(topRow, p);
+    }
+
+    private void buildContextBar() {
+        contextScroll = new HorizontalScrollView(this);
+        contextScroll.setHorizontalScrollBarEnabled(false);
+        contextScroll.setClipToPadding(false);
+        context = new LinearLayout(this);
+        context.setGravity(Gravity.CENTER_VERTICAL);
+        context.setPadding(Ui.dp(8), Ui.dp(4), Ui.dp(8), Ui.dp(4));
+        context.setBackground(new Ui.Glass(-1, Ui.DARK_GLASS));
+        contextScroll.addView(context, new FrameLayout.LayoutParams(-2, -1));
+        FrameLayout.LayoutParams p = at(-2, Ui.dp(52), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        p.topMargin = Ui.dp(wide ? 86 : 68);
+        p.leftMargin = p.rightMargin = Ui.dp(wide ? 24 : 8);
+        root.addView(contextScroll, p);
+    }
+
+    /** The panels that add things, as a column on a tablet and a row on a phone. */
+    private void buildRail() {
+        LinearLayout items = new LinearLayout(this);
+        items.setOrientation(wide ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        items.setGravity(Gravity.CENTER);
+        items.setPadding(Ui.dp(4), Ui.dp(6), Ui.dp(4), Ui.dp(6));
+        railItem(items, GlyphIcon.SHAPES, "Elements", () -> openPanel(elementsPanel()));
+        railItem(items, GlyphIcon.TEXT, "Text", () -> openPanel(textPanel()));
+        railItem(items, GlyphIcon.PHOTO, "Photos", () -> openPanel(photosPanel()));
+        railItem(items, GlyphIcon.STAR, "Stickers", () -> startActivityForResult(new Intent(this, StickerPickerActivity.class), PICK_STICKER));
+        railItem(items, GlyphIcon.CLOCK, "Live", () -> openPanel(livePanel()));
+        railItem(items, GlyphIcon.FILL, "Background", () -> openPanel(backgroundPanel()));
+        railItem(items, GlyphIcon.LAYERS, "Layers", () -> {
+            positionTab = 1;
+            openPanel(positionPanel());
+        });
+        if (!design.widget) railItem(items, GlyphIcon.NOTE, "Notes", () -> openPanel(notesPanel()));
+        if (wide) {
+            ScrollView s = new ScrollView(this);
+            s.setVerticalScrollBarEnabled(false);
+            s.setBackground(new Ui.Glass(Ui.dp(26), Ui.DARK_GLASS));
+            s.addView(items);
+            rail = s;
+            FrameLayout.LayoutParams p = at(Ui.dp(80), -2, Gravity.TOP | Gravity.START);
+            p.topMargin = Ui.dp(150);
+            p.leftMargin = Ui.dp(16);
+            p.bottomMargin = Ui.dp(24);
+            root.addView(rail, p);
+        } else {
+            HorizontalScrollView s = new HorizontalScrollView(this);
+            s.setHorizontalScrollBarEnabled(false);
+            s.setBackground(new Ui.Glass(Ui.dp(24), Ui.DARK_GLASS));
+            s.addView(items);
+            rail = s;
+            FrameLayout.LayoutParams p = at(-1, Ui.dp(70), Gravity.BOTTOM);
+            p.bottomMargin = Ui.dp(10);
+            p.leftMargin = p.rightMargin = Ui.dp(8);
+            root.addView(rail, p);
+        }
+    }
+
+    private void railItem(LinearLayout items, int glyph, String name, Runnable action) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        GlyphIcon g = glyph == GlyphIcon.TEXT ? GlyphIcon.label(this, "T", GlyphIcon.DECO_NONE) : new GlyphIcon(this, glyph, false, 0.5f);
+        item.addView(g, new LinearLayout.LayoutParams(Ui.dp(30), Ui.dp(30)));
+        TextView t = text(11, 0xCCFFFFFF, false);
+        t.setText(name);
+        item.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        item.setContentDescription(name);
+        Ui.pressable(item, 0.92f, action);
+        LinearLayout.LayoutParams p = wide ? new LinearLayout.LayoutParams(Ui.dp(72), Ui.dp(64)) : new LinearLayout.LayoutParams(Ui.dp(70), -1);
+        items.addView(item, p);
+    }
+
+    private void buildPanel() {
+        panel = new FrameLayout(this);
+        panel.setBackground(new Ui.Glass(Ui.dp(24), Ui.DARK_GLASS));
+        panel.setClickable(true);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout head = new FrameLayout(this);
+        panelBack = new GlyphIcon(this, GlyphIcon.BACK, false, 0.5f);
+        panelBack.setContentDescription("Back");
+        Ui.pressable(panelBack, 0.85f, this::popPanel);
+        FrameLayout.LayoutParams bp = at(Ui.dp(40), Ui.dp(40), Gravity.START | Gravity.CENTER_VERTICAL);
+        bp.leftMargin = Ui.dp(8);
+        head.addView(panelBack, bp);
+        panelTitle = text(16, Ui.WHITE, true);
+        FrameLayout.LayoutParams tp = at(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
+        tp.leftMargin = Ui.dp(52);
+        head.addView(panelTitle, tp);
+        GlyphIcon close = new GlyphIcon(this, GlyphIcon.CLEAR, false, 0.42f);
+        close.setContentDescription("Close panel");
+        Ui.pressable(close, 0.85f, this::closePanel);
+        FrameLayout.LayoutParams cp = at(Ui.dp(40), Ui.dp(40), Gravity.END | Gravity.CENTER_VERTICAL);
+        cp.rightMargin = Ui.dp(8);
+        head.addView(close, cp);
+        col.addView(head, new LinearLayout.LayoutParams(-1, Ui.dp(56)));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        panelBody = new LinearLayout(this);
+        panelBody.setOrientation(LinearLayout.VERTICAL);
+        panelBody.setPadding(0, 0, 0, Ui.dp(16));
+        scroll.addView(panelBody);
+        col.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        panel.addView(col, match());
+        FrameLayout.LayoutParams p;
+        if (wide) {
+            p = at(Ui.dp(360), -1, Gravity.TOP | Gravity.START);
+            p.topMargin = Ui.dp(150);
+            p.leftMargin = Ui.dp(104);
+            p.bottomMargin = Ui.dp(24);
+        } else {
+            p = at(-1, Math.round(getResources().getDisplayMetrics().heightPixels * 0.42f), Gravity.BOTTOM);
+            p.bottomMargin = Ui.dp(86);
+            p.leftMargin = p.rightMargin = Ui.dp(8);
+        }
+        root.addView(panel, p);
+        panel.setVisibility(View.GONE);
+    }
+
+    private void buildBottomBar() {
+        bottomBar = new LinearLayout(this);
+        bottomBar.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        bottomBar.setPadding(Ui.dp(10), 0, Ui.dp(6), 0);
+        bottomBar.setBackground(new Ui.Glass(-1, Ui.DARK_GLASS));
+        if (!design.widget) {
+            TextView add = chip("＋ Add page", false);
+            Ui.pressable(add, 0.94f, () -> addPage(false));
+            bottomBar.addView(add, gap(new LinearLayout.LayoutParams(-2, -2)));
+        }
+        zoomBar = new LineSeekBar(this);
+        zoomBar.setContentDescription("Zoom");
+        zoomBar.setListener(new LineSeekBar.Listener() {
+            public void onScrub(float f) { setZoom(zoomOf(f)); }
+            public void onSeek(float f) { setZoom(zoomOf(f)); }
+        });
+        bottomBar.addView(zoomBar, new LinearLayout.LayoutParams(Ui.dp(wide ? 200 : 120), Ui.dp(40)));
+        zoomLabel = text(13, Ui.WHITE, false);
+        zoomLabel.setContentDescription("Fit to screen");
+        Ui.pressable(zoomLabel, 0.94f, () -> setZoom(1));
+        bottomBar.addView(zoomLabel, gap(new LinearLayout.LayoutParams(Ui.dp(52), -2)));
+        if (!design.widget) {
+            bottomBar.addView(icon(GlyphIcon.PREV_PAGE, "Previous page", () -> goToPage(design.current - 1)), new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+            pagesChip = text(13, Ui.WHITE, false);
+            Ui.pressable(pagesChip, 0.94f, this::showGrid);
+            bottomBar.addView(pagesChip, gap(new LinearLayout.LayoutParams(-2, -2)));
+            bottomBar.addView(icon(GlyphIcon.NEXT_PAGE, "Next page", () -> goToPage(design.current + 1)), new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        }
+        bottomBar.addView(icon(GlyphIcon.FULLSCREEN, "Full screen", () -> present(true)), new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
+        HorizontalScrollView s = new HorizontalScrollView(this);
+        s.setHorizontalScrollBarEnabled(false);
+        s.addView(bottomBar, new FrameLayout.LayoutParams(-2, -1));
+        FrameLayout.LayoutParams p = at(-2, Ui.dp(50), Gravity.BOTTOM | (wide ? Gravity.END : Gravity.CENTER_HORIZONTAL));
+        p.bottomMargin = wide ? Ui.dp(20) : Ui.dp(88);
+        p.rightMargin = Ui.dp(wide ? 24 : 8);
+        p.leftMargin = Ui.dp(8);
+        root.addView(s, p);
+        bottomBar.setTag(s);
+    }
+
+    private static LinearLayout.LayoutParams gap(LinearLayout.LayoutParams p) {
+        p.leftMargin = p.rightMargin = Ui.dp(4);
+        return p;
+    }
+
+    /** The bar over the chosen thing: lock, copy, delete, and more. */
+    private void buildFloatBar() {
+        floatBar = new LinearLayout(this);
+        floatBar.setGravity(Gravity.CENTER);
+        floatBar.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
+        floatBar.setBackground(new Ui.Glass(-1, 0xF0181210));
+        lockBtn = icon(GlyphIcon.UNLOCK, "Lock", this::toggleLock);
+        floatBar.addView(lockBtn, new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));
+        floatBar.addView(icon(GlyphIcon.COPY, "Duplicate", this::duplicate), new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));
+        floatBar.addView(icon(GlyphIcon.DELETE, "Delete", this::deleteChosen), new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));
+        floatBar.addView(icon(GlyphIcon.MORE, "More", () -> {
+            positionTab = 0;
+            openPanel(positionPanel());
+        }), new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));
+        root.addView(floatBar, at(Ui.dp(FLOAT_W), Ui.dp(48), Gravity.TOP | Gravity.START));
+        floatBar.setVisibility(View.GONE);
+    }
+
+    private static final int FLOAT_W = 196;
+
+    private GlyphIcon icon(int glyph, String desc, Runnable action) {
+        GlyphIcon g = new GlyphIcon(this, glyph, false, 0.46f);
+        g.setContentDescription(desc);
+        Ui.pressable(g, 0.86f, action);
+        return g;
+    }
+
+    /** Where the design goes: beside the rail and any open panel, between the bars. */
+    void layoutBoard() {
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) board.getLayoutParams();
+        if (presenting) {
+            p.leftMargin = p.topMargin = p.rightMargin = p.bottomMargin = 0;
+        } else if (wide) {
+            p.topMargin = Ui.dp(150);
+            p.leftMargin = Ui.dp(104) + (panel.getVisibility() == View.VISIBLE ? Ui.dp(372) : 0);
+            p.rightMargin = Ui.dp(20);
+            p.bottomMargin = Ui.dp(84);
+        } else {
+            p.topMargin = Ui.dp(126);
+            p.leftMargin = p.rightMargin = Ui.dp(6);
+            p.bottomMargin = Ui.dp(146);
+        }
+        board.setLayoutParams(p);
+    }
+
     // ---------------------------------------------------------------- changes, undo and redo
 
     /** After each change: kept, and one step for Undo. */
     void commit() {
         String now = design.toJson();
-        if (now.equals(last)) return;
+        if (now.equals(last)) {
+            board.invalidate();
+            return;
+        }
         undo.push(last);
-        while (undo.size() > 60) undo.removeLast();
+        while (undo.size() > 80) undo.removeLast();
         redo.clear();
         last = now;
         design.save(this);
@@ -164,13 +422,15 @@ public class DesignEditorActivity extends GlassActivity {
     private void restore(String json) {
         WidgetDesign d = WidgetDesign.fromJson(json);
         if (d == null) return;
+        int page = design.current;
         design = d;
+        design.showPage(page);
         last = json;
         board.selected = Math.min(board.selected, design.elements.size() - 1);
         design.save(this);
-        title.setText(design.name);
         board.invalidate();
         refreshTools();
+        refreshPanel();
     }
 
     WidgetDesign.Element chosen() {
@@ -178,76 +438,146 @@ public class DesignEditorActivity extends GlassActivity {
         return s >= 0 && s < design.elements.size() ? design.elements.get(s) : null;
     }
 
-    // ---------------------------------------------------------------- the tool rows
+    void select(int i) {
+        board.selected = i;
+        board.invalidate();
+        refreshTools();
+        refreshPanel();
+    }
+
+    // ---------------------------------------------------------------- the bar for the chosen thing
 
     void refreshTools() {
-        undoChip.setAlpha(undo.isEmpty() ? 0.4f : 1f);
-        redoChip.setAlpha(redo.isEmpty() ? 0.4f : 1f);
-        sizeChip.setText(WidgetDesign.SIZES[design.sizeKind]);
-        tools.removeAllViews();
+        undoBtn.setAlpha(undo.isEmpty() ? 0.35f : 1f);
+        redoBtn.setAlpha(redo.isEmpty() ? 0.35f : 1f);
+        nameChip.setText(design.name);
+        nameChip.setContentDescription("Name: " + design.name);
+        if (pagesChip != null) pagesChip.setText("Page " + (design.current + 1) + " / " + design.pages.size());
+        updateZoomLabel();
+        context.removeAllViews();
         WidgetDesign.Element e = chosen();
         if (e == null) {
-            for (int k = 0; k < WidgetDesign.KINDS.length; k++) {
-                final int kind = k;
-                tool("＋ " + WidgetDesign.KINDS[k], () -> add(kind));
-            }
+            tool("Background", () -> openPanel(backgroundPanel()));
+            tool(design.widget ? "Shape: " + WidgetDesign.SIZES[design.sizeKind] : "Size: " + design.inUnit(design.pageW) + " × " + design.inUnit(design.pageH),
+                    () -> openPanel(sizePanel()));
+            if (design.widget) tool("Tap elsewhere: " + WidgetDesign.ACTIONS[design.action], () -> openPanel(tapPanel(null)));
+            tool("＋ Text", () -> openPanel(textPanel()));
+            tool("＋ Elements", () -> openPanel(elementsPanel()));
+            board.invalidate();
             return;
         }
-        tool("✓ Done", () -> select(-1));
-        if (e.type == WidgetDesign.TEXT) tool("Edit text", () -> openSheet(textPage(e)));
-        if (e.isText()) {
-            tool("Font", () -> openSheet(fontPage(e)));
-            tool("Align", () -> openSheet(alignPage(e)));
+        if (e.locked) {
+            tool("Locked", null);
+            tool("Unlock", this::toggleLock);
+            tool("Position", () -> {
+                positionTab = 0;
+                openPanel(positionPanel());
+            });
+            return;
         }
-        if (e.type == WidgetDesign.DATE) tool("Format", () -> openSheet(formatPage(e)));
-        if (e.type != WidgetDesign.STICKER && e.type != WidgetDesign.PHOTO) tool("Colour", () -> openSheet(colourPage(e)));
-        if (e.type == WidgetDesign.SHAPE) tool("Shape", () -> openSheet(shapePage(e)));
+        if (e.type == WidgetDesign.TEXT) tool("Edit", () -> openSheet(textPage(e)));
+        if (e.type != WidgetDesign.STICKER && e.type != WidgetDesign.PHOTO) colourDot(e);
+        if (e.isText()) {
+            TextView font = chip(WidgetDesign.FONTS[e.font], false);
+            font.setTypeface(Typeface.create(WidgetDesign.FAMILIES[e.font], Typeface.NORMAL));
+            font.setContentDescription("Font");
+            Ui.pressable(font, 0.94f, () -> openPanel(fontPanel(e)));
+            addTool(font);
+            tool("−", () -> nudgeSize(e, -1));
+            TextView size = chip(String.valueOf(fontSize(e)), false);
+            size.setContentDescription("Font size");
+            Ui.pressable(size, 0.94f, () -> openPanel(sizeListPanel(e)));
+            addTool(size);
+            tool("+", () -> nudgeSize(e, 1));
+            int[] aligns = {GlyphIcon.ALIGN_LEFT, GlyphIcon.ALIGN_CENTER, GlyphIcon.ALIGN_RIGHT};
+            GlyphIcon al = icon(aligns[e.align], "Align", () -> {
+                e.align = (e.align + 1) % 3;
+                commit();
+            });
+            context.addView(al, gap(new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40))));
+        }
+        if (e.type == WidgetDesign.DATE) tool("Format", () -> openPanel(formatPanel(e)));
+        if (e.type == WidgetDesign.SHAPE) tool("Shape", () -> openPanel(shapePanel(e)));
         if (e.type == WidgetDesign.PHOTO) {
-            tool("Photo", () -> pickPhoto());
+            tool("Replace", this::pickPhoto);
             tool(e.shape == 1 ? "Rounded" : "Round", () -> {
                 e.shape = e.shape == 1 ? 0 : 1;
                 commit();
             });
         }
         if (e.type == WidgetDesign.STICKER) tool("Swap", () -> startActivityForResult(new Intent(this, StickerPickerActivity.class), PICK_STICKER));
-        tool("See-through", () -> openSheet(opacityPage(e)));
-        if (e.type != WidgetDesign.STICKER) tool(e.shadow ? "Shadow: on" : "Shadow: off", () -> {
+        tool("See-through", () -> openPanel(opacityPanel(e)));
+        TextView sh = chip("Shadow", e.shadow);
+        Ui.pressable(sh, 0.94f, () -> {
             e.shadow = !e.shadow;
             commit();
         });
-        tool("Tap: " + WidgetDesign.ACTIONS[e.action], () -> openSheet(tapPage(e)));
-        tool("Forward", () -> move(1));
-        tool("Backward", () -> move(-1));
-        tool("Duplicate", this::duplicate);
-        tool("Delete", this::deleteChosen);
+        addTool(sh);
+        if (design.widget) tool("Tap: " + WidgetDesign.ACTIONS[e.action], () -> openPanel(tapPanel(e)));
+        tool("Position", () -> {
+            positionTab = 0;
+            openPanel(positionPanel());
+        });
     }
 
     private void tool(String name, Runnable action) {
-        TextView t = chip(name, name.startsWith("✓"));
-        Ui.pressable(t, 0.94f, action);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
-        p.rightMargin = Ui.dp(8);
-        tools.addView(t, p);
+        TextView t = chip(name, false);
+        if (action != null) Ui.pressable(t, 0.94f, action);
+        else t.setAlpha(0.6f);
+        addTool(t);
+    }
+
+    private void addTool(View v) {
+        context.addView(v, gap(new LinearLayout.LayoutParams(-2, -2)));
+    }
+
+    private void colourDot(WidgetDesign.Element e) {
+        View dot = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(e.color);
+        d.setStroke(Ui.dp(2), 0x80FFFFFF);
+        dot.setBackground(d);
+        dot.setContentDescription("Colour");
+        Ui.pressable(dot, 0.9f, () -> openPanel(colourPanel(e)));
+        context.addView(dot, gap(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32))));
     }
 
     private TextView chip(String s, boolean on) {
         TextView t = text(14, on ? 0xFF22170F : Ui.WHITE, on);
         t.setText(s);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(Ui.dp(16), Ui.dp(11), Ui.dp(16), Ui.dp(11));
+        t.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
         t.setBackground(new Ui.Glass(-1, on ? Ui.OCHRE : Ui.GLASS));
         return t;
     }
 
-    void select(int i) {
-        board.selected = i;
-        board.invalidate();
-        refreshTools();
+    /** Text size as people know it: design pixels. */
+    int fontSize(WidgetDesign.Element e) { return Math.max(1, Math.round(e.size * design.widthPx())); }
+
+    private void setFontSize(WidgetDesign.Element e, int px) {
+        e.size = Math.max(1, px) / design.widthPx();
+        commit();
     }
+
+    private void nudgeSize(WidgetDesign.Element e, int dir) {
+        int now = fontSize(e);
+        int step = now < 24 ? 1 : now < 72 ? 2 : 4;
+        setFontSize(e, Math.max(1, now + dir * step));
+    }
+
+    // ---------------------------------------------------------------- adding things
 
     /** A colour that shows on the background. */
     private int ink() {
         return design.style.darkInk() && design.style.opacity > 30 ? 0xFF22170F : 0xFFFFFFFF;
+    }
+
+    /** Spreads new things a little, so they do not land on each other. */
+    private void spread(WidgetDesign.Element e, float x, float y) {
+        float s = (design.elements.size() % 4) * 0.04f;
+        e.x = x + s;
+        e.y = y + s / Math.max(0.5f, design.aspect());
     }
 
     void add(int kind) {
@@ -256,32 +586,30 @@ public class DesignEditorActivity extends GlassActivity {
             return;
         }
         WidgetDesign.Element e = new WidgetDesign.Element(kind);
-        float spread = (design.elements.size() % 4) * 0.04f;
-        e.x = 0.5f + spread;
-        e.y = 0.5f + spread;
+        spread(e, 0.5f, 0.5f);
         e.color = ink();
         switch (kind) {
             case WidgetDesign.TEXT:
                 e.text = "Your text";
-                e.size = 0.09f;
+                e.size = design.widget ? 0.09f : 0.05f;
                 e.w = 0.7f;
                 break;
             case WidgetDesign.CLOCK:
                 e.size = Math.min(0.2f, 0.42f * design.aspect());
                 e.w = 0.8f;
                 e.font = 1;
-                e.action = 1;
+                e.action = design.widget ? 1 : 0;
                 break;
             case WidgetDesign.DATE:
                 e.size = 0.06f;
                 e.w = 0.8f;
                 e.format = 1;
-                e.action = 2;
+                e.action = design.widget ? 2 : 0;
                 break;
             case WidgetDesign.PHOTO:
                 e.w = 0.5f;
                 e.h = Math.min(0.5f, design.aspect() * 0.8f);
-                e.action = 8;
+                e.action = design.widget ? 8 : 0;
                 break;
             case WidgetDesign.SHAPE:
                 e.w = 0.4f;
@@ -289,11 +617,11 @@ public class DesignEditorActivity extends GlassActivity {
                 e.color = Theme.accent;
                 break;
             default:
-                e.size = 0.05f;
+                e.size = design.widget ? 0.05f : 0.03f;
                 e.w = 0.8f;
                 e.align = 0;
-                if (kind == WidgetDesign.EVENT) e.action = 2;
-                if (kind == WidgetDesign.NOTE) e.action = 4;
+                if (design.widget && kind == WidgetDesign.EVENT) e.action = 2;
+                if (design.widget && kind == WidgetDesign.NOTE) e.action = 4;
                 break;
         }
         design.elements.add(e);
@@ -301,6 +629,33 @@ public class DesignEditorActivity extends GlassActivity {
         commit();
         if (kind == WidgetDesign.PHOTO) pickPhoto();
         else if (kind == WidgetDesign.TEXT) openSheet(textPage(e));
+    }
+
+    /** Text in one of three sizes, like a heading, a subheading and body text. */
+    void addText(String words, float size, int font) {
+        WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.TEXT);
+        spread(e, 0.5f, 0.4f);
+        e.text = words;
+        e.size = size;
+        e.font = font;
+        e.w = 0.8f;
+        e.color = ink();
+        design.elements.add(e);
+        board.selected = design.elements.size() - 1;
+        commit();
+    }
+
+    void addShape(int shape) {
+        WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.SHAPE);
+        spread(e, 0.5f, 0.5f);
+        e.shape = shape;
+        e.color = Theme.accent;
+        float side = Math.min(0.32f, design.aspect() * 0.5f);
+        e.w = shape == 3 ? 0.5f : shape == 2 ? side * 1.6f : side;
+        e.h = shape == 3 ? 0.008f : side;
+        design.elements.add(e);
+        board.selected = design.elements.size() - 1;
+        commit();
     }
 
     void addSticker(String id) {
@@ -311,32 +666,39 @@ public class DesignEditorActivity extends GlassActivity {
             e = new WidgetDesign.Element(WidgetDesign.STICKER);
             e.ref = id;
             e.w = Math.min(0.3f, design.aspect() * 0.6f);
-            float spread = (design.elements.size() % 4) * 0.05f;
-            e.x = 0.62f + spread;
-            e.y = 0.42f + spread;
+            spread(e, 0.62f, 0.42f);
             design.elements.add(e);
             board.selected = design.elements.size() - 1;
         }
         commit();
     }
 
-    private void move(int by) {
-        int i = board.selected, j = i + by;
-        if (i < 0 || j < 0 || j >= design.elements.size()) return;
+    // ---------------------------------------------------------------- arranging
+
+    /** Moves the chosen thing up (towards the front) or down the stack; to the very end with all. */
+    void arrange(int by, boolean all) {
+        int i = board.selected;
+        int n = design.elements.size();
+        if (i < 0 || i >= n) return;
+        int j = all ? (by > 0 ? n - 1 : 0) : i + by;
+        if (j < 0 || j >= n || j == i) return;
         design.elements.add(j, design.elements.remove(i));
         board.selected = j;
         commit();
+        refreshPanel();
     }
 
     private void duplicate() {
         WidgetDesign.Element e = chosen();
         if (e == null) return;
         WidgetDesign.Element c = e.copy();
-        c.x = Math.min(1, c.x + 0.05f);
-        c.y = Math.min(1, c.y + 0.05f);
-        design.elements.add(c);
-        board.selected = design.elements.size() - 1;
+        c.locked = false;
+        c.x = Math.min(1, c.x + 0.04f);
+        c.y = Math.min(1, c.y + 0.04f / Math.max(0.5f, design.aspect()));
+        design.elements.add(board.selected + 1, c);
+        board.selected = board.selected + 1;
         commit();
+        refreshPanel();
     }
 
     void deleteChosen() {
@@ -344,17 +706,1222 @@ public class DesignEditorActivity extends GlassActivity {
         design.elements.remove(board.selected);
         board.selected = -1;
         commit();
+        refreshPanel();
+    }
+
+    void toggleLock() {
+        WidgetDesign.Element e = chosen();
+        if (e == null) return;
+        e.locked = !e.locked;
+        commit();
+        refreshPanel();
+        show(e.locked ? "Locked: it stays where it is." : "Unlocked.");
+    }
+
+    /** The chosen thing's bounds as it is turned, in design pixels. */
+    RectF turnedBox(WidgetDesign.Element e, float w, float h) {
+        RectF b = WidgetDesign.box(this, e, w, h);
+        if (!e.ticks() && e.angle != 0) {
+            Matrix m = new Matrix();
+            m.setRotate(e.angle, b.centerX(), b.centerY());
+            m.mapRect(b);
+        }
+        return b;
+    }
+
+    /** Lines the chosen thing up with the page: 0 top, 1 middle, 2 bottom, 3 left, 4 centre, 5 right. */
+    void alignToPage(int where) {
+        WidgetDesign.Element e = chosen();
+        if (e == null || e.locked) return;
+        float w = design.widthPx(), h = design.heightPx();
+        RectF b = turnedBox(e, w, h);
+        float dx = 0, dy = 0;
+        switch (where) {
+            case 0: dy = -b.top; break;
+            case 1: dy = h / 2 - b.centerY(); break;
+            case 2: dy = h - b.bottom; break;
+            case 3: dx = -b.left; break;
+            case 4: dx = w / 2 - b.centerX(); break;
+            default: dx = w - b.right; break;
+        }
+        e.x += dx / w;
+        e.y += dy / h;
+        commit();
     }
 
     // ---------------------------------------------------------------- pages
+
+    void addPage(boolean copy) {
+        design.addPage(copy);
+        board.selected = -1;
+        commit();
+        refreshGrid();
+        show("Page " + (design.current + 1) + " of " + design.pages.size());
+    }
+
+    void goToPage(int i) {
+        if (i < 0 || i >= design.pages.size() || i == design.current) return;
+        design.showPage(i);
+        board.selected = -1;
+        board.invalidate();
+        refreshTools();
+        refreshPanel();
+    }
+
+    void deletePage(int i) {
+        if (design.pages.size() <= 1) {
+            show("A design keeps at least one page.");
+            return;
+        }
+        design.deletePage(i);
+        board.selected = -1;
+        commit();
+        refreshGrid();
+    }
+
+    void movePage(int from, int to) {
+        if (to < 0 || to >= design.pages.size()) return;
+        design.movePage(from, to);
+        commit();
+        refreshGrid();
+    }
+
+    private void buildGrid() {
+        grid = new FrameLayout(this);
+        grid.setBackgroundColor(0xFF100C0A);
+        grid.setClickable(true);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER);
+        TextView add = chip("＋ Add page", false);
+        Ui.pressable(add, 0.94f, () -> addPage(false));
+        bar.addView(add, gap(new LinearLayout.LayoutParams(-2, -2)));
+        TextView dup = chip("Duplicate page", false);
+        Ui.pressable(dup, 0.94f, () -> addPage(true));
+        bar.addView(dup, gap(new LinearLayout.LayoutParams(-2, -2)));
+        TextView del = chip("Delete page", false);
+        Ui.pressable(del, 0.94f, () -> deletePage(design.current));
+        bar.addView(del, gap(new LinearLayout.LayoutParams(-2, -2)));
+        TextView done = chip("Done", true);
+        Ui.pressable(done, 0.94f, this::hideGrid);
+        bar.addView(done, gap(new LinearLayout.LayoutParams(-2, -2)));
+        HorizontalScrollView bs = new HorizontalScrollView(this);
+        bs.setHorizontalScrollBarEnabled(false);
+        bs.addView(bar);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
+        bp.gravity = Gravity.CENTER_HORIZONTAL;
+        bp.topMargin = Ui.dp(28);
+        bp.bottomMargin = Ui.dp(20);
+        col.addView(bs, bp);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        gridCards = new WidgetStyleActivity.FlowRow(this, Ui.dp(18));
+        gridCards.setPadding(Ui.dp(wide ? 48 : 16), 0, Ui.dp(wide ? 48 : 16), Ui.dp(40));
+        scroll.addView(gridCards);
+        col.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        grid.addView(col, match());
+        root.addView(grid, match());
+        grid.setVisibility(View.GONE);
+    }
+
+    void showGrid() {
+        if (design.widget) return;
+        closePanel();
+        grid.setVisibility(View.VISIBLE);
+        refreshGrid();
+    }
+
+    void hideGrid() {
+        grid.setVisibility(View.GONE);
+        board.invalidate();
+        refreshTools();
+    }
+
+    boolean gridShown() { return grid.getVisibility() == View.VISIBLE; }
+
+    private void refreshGrid() {
+        if (!gridShown()) {
+            refreshTools();
+            return;
+        }
+        gridCards.removeAllViews();
+        int cardW = Ui.dp(wide ? 240 : 150);
+        for (int i = 0; i < design.pages.size(); i++) {
+            final int page = i;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            FrameLayout pic = new FrameLayout(this);
+            int ph = Math.round(Math.min(cardW * design.aspect(), cardW * 1.5f));
+            int pw = Math.round(ph / design.aspect());
+            ImageView img = new ImageView(this);
+            img.setImageBitmap(design.pageThumbnail(this, i, Math.max(1, pw)));
+            pic.addView(img, at(pw, ph, Gravity.CENTER));
+            GradientDrawable frame = new GradientDrawable();
+            frame.setCornerRadius(Ui.dp(10));
+            frame.setStroke(Ui.dp(i == design.current ? 3 : 1), i == design.current ? Theme.accent : 0x40FFFFFF);
+            pic.setForeground(frame);
+            GlyphIcon more = new GlyphIcon(this, GlyphIcon.MORE, false, 0.42f);
+            more.setBackground(new Ui.Glass(-1, 0xE6181210));
+            more.setContentDescription("Page " + (i + 1) + " options");
+            Ui.pressable(more, 0.9f, () -> openSheet(pageMenu(page)));
+            FrameLayout.LayoutParams mp = at(Ui.dp(34), Ui.dp(34), Gravity.TOP | Gravity.END);
+            mp.topMargin = mp.rightMargin = Ui.dp(6);
+            pic.addView(more, mp);
+            card.addView(pic, new LinearLayout.LayoutParams(cardW, Math.round(Math.min(cardW * design.aspect(), cardW * 1.5f))));
+            TextView n = text(13, 0xCCFFFFFF, false);
+            n.setText(String.valueOf(i + 1));
+            n.setGravity(Gravity.START);
+            card.addView(n, new LinearLayout.LayoutParams(-1, Ui.dp(26)));
+            card.setContentDescription("Page " + (i + 1));
+            Ui.pressable(card, 0.96f, () -> {
+                goToPage(page);
+                hideGrid();
+            });
+            card.setLayoutParams(new LinearLayout.LayoutParams(cardW, -2));
+            gridCards.addView(card);
+        }
+        FrameLayout plus = new FrameLayout(this);
+        plus.setBackground(new Ui.Glass(Ui.dp(12), Ui.GLASS));
+        plus.addView(new GlyphIcon(this, GlyphIcon.ADD, false, 0.5f), at(Ui.dp(40), Ui.dp(40), Gravity.CENTER));
+        plus.setContentDescription("Add a page at the end");
+        Ui.pressable(plus, 0.95f, () -> {
+            design.showPage(design.pages.size() - 1);
+            addPage(false);
+        });
+        plus.setLayoutParams(new LinearLayout.LayoutParams(cardW, Math.round(Math.min(cardW * design.aspect(), cardW * 1.5f))));
+        gridCards.addView(plus);
+        refreshTools();
+    }
+
+    private Page pageMenu(int page) {
+        return new Page("Page " + (page + 1), list -> {
+            action(list, "Duplicate", () -> {
+                closeSheet();
+                design.showPage(page);
+                addPage(true);
+            });
+            action(list, "Add a blank page after", () -> {
+                closeSheet();
+                design.showPage(page);
+                addPage(false);
+            });
+            if (page > 0) action(list, "Move earlier", () -> {
+                closeSheet();
+                movePage(page, page - 1);
+            });
+            if (page < design.pages.size() - 1) action(list, "Move later", () -> {
+                closeSheet();
+                movePage(page, page + 1);
+            });
+            if (design.pages.size() > 1) danger(list, "Delete page", () -> {
+                closeSheet();
+                deletePage(page);
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- zoom and full screen
+
+    static float zoomOf(float fraction) { return (float) (0.25 * Math.pow(16, fraction)); }
+
+    static float fractionOf(float zoom) { return (float) (Math.log(zoom / 0.25) / Math.log(16)); }
+
+    void setZoom(float z) {
+        board.zoom = Math.max(0.25f, Math.min(4f, z));
+        if (board.zoom <= 1.001f) board.panX = board.panY = 0;
+        board.invalidate();
+        updateZoomLabel();
+    }
+
+    private void updateZoomLabel() {
+        if (zoomBar == null || board == null) return;
+        zoomBar.setFraction(fractionOf(board.zoom));
+        board.place();
+        float perDp = Ui.dp(100) / 100f;
+        int pct = board.dw <= 0 ? 100 : Math.round(board.dw / (design.widthPx() * perDp) * 100);
+        zoomLabel.setText(pct + "%");
+    }
+
+    /** Full screen: the design alone. Tap the right half for the next page, the left for the one before. */
+    void present(boolean on) {
+        presenting = on;
+        if (on) {
+            closePanel();
+            board.selected = -1;
+        }
+        int v = on ? View.GONE : View.VISIBLE;
+        topRow.setVisibility(v);
+        contextScroll.setVisibility(v);
+        rail.setVisibility(v);
+        ((View) bottomBar.getTag()).setVisibility(v);
+        floatBar.setVisibility(View.GONE);
+        exitPresent.setVisibility(on ? View.VISIBLE : View.GONE);
+        exitPresent.bringToFront();
+        board.zoom = 1;
+        board.panX = board.panY = 0;
+        layoutBoard();
+        refreshTools();
+    }
+
+    @Override
+    protected void onBack() {
+        if (presenting) present(false);
+        else if (gridShown()) hideGrid();
+        else if (!pages.isEmpty()) pop();
+        else if (panel.getVisibility() == View.VISIBLE) popPanel();
+        else super.onBack();
+    }
+
+    @Override
+    protected boolean onKey(KeyEvent e) {
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        int k = e.getKeyCode();
+        if (e.isCtrlPressed() && k == KeyEvent.KEYCODE_Z) {
+            if (down) {
+                if (e.isShiftPressed()) redo();
+                else undo();
+            }
+            return true;
+        }
+        if (e.isCtrlPressed() && k == KeyEvent.KEYCODE_Y) {
+            if (down) redo();
+            return true;
+        }
+        if ((k == KeyEvent.KEYCODE_DEL || k == KeyEvent.KEYCODE_FORWARD_DEL) && chosen() != null && !(getCurrentFocus() instanceof EditText)) {
+            if (down && !chosen().locked) deleteChosen();
+            return true;
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- the side panel
+
+    void openPanel(Page p) {
+        panelPages.clear();
+        panelPages.add(p);
+        boolean was = panel.getVisibility() == View.VISIBLE;
+        panel.setVisibility(View.VISIBLE);
+        panel.bringToFront();
+        renderPanel();
+        if (!was) {
+            panel.setAlpha(0f);
+            panel.setTranslationX(wide ? -Ui.dp(24) : 0);
+            panel.setTranslationY(wide ? 0 : Ui.dp(40));
+            panel.animate().alpha(1).translationX(0).translationY(0).setDuration(260).setInterpolator(Ui.EASE).start();
+            layoutBoard();
+        }
+    }
+
+    void pushPanel(Page p) {
+        panelPages.add(p);
+        renderPanel();
+    }
+
+    void popPanel() {
+        if (panelPages.size() > 1) {
+            panelPages.remove(panelPages.size() - 1);
+            renderPanel();
+        } else {
+            closePanel();
+        }
+    }
+
+    void closePanel() {
+        if (panel.getVisibility() != View.VISIBLE) return;
+        panelPages.clear();
+        panel.setVisibility(View.GONE);
+        layoutBoard();
+    }
+
+    boolean panelOpen() { return panel.getVisibility() == View.VISIBLE; }
+
+    String panelShowing() { return panelPages.isEmpty() ? null : panelPages.get(panelPages.size() - 1).title; }
+
+    void refreshPanel() {
+        if (panelOpen() && !panelPages.isEmpty()) renderPanel();
+    }
+
+    private void renderPanel() {
+        Page p = panelPages.get(panelPages.size() - 1);
+        panelTitle.setText(p.title);
+        panelBack.setVisibility(panelPages.size() > 1 ? View.VISIBLE : View.GONE);
+        ((FrameLayout.LayoutParams) panelTitle.getLayoutParams()).leftMargin = Ui.dp(panelPages.size() > 1 ? 52 : 20);
+        panelTitle.requestLayout();
+        panelBody.removeAllViews();
+        p.build.accept(panelBody);
+    }
+
+    private void heading(LinearLayout list, String s) {
+        TextView h = text(13, Ui.OCHRE, true);
+        h.setGravity(Gravity.START);
+        h.setText(s);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.leftMargin = p.rightMargin = Ui.dp(20);
+        p.topMargin = Ui.dp(list.getChildCount() == 0 ? 4 : 18);
+        p.bottomMargin = Ui.dp(8);
+        list.addView(h, p);
+    }
+
+    private void note(LinearLayout list, String s) {
+        TextView t = text(13, 0x99FFF1E0, false);
+        t.setSingleLine(false);
+        t.setGravity(Gravity.START);
+        t.setText(s);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.leftMargin = p.rightMargin = Ui.dp(20);
+        p.topMargin = Ui.dp(6);
+        list.addView(t, p);
+    }
+
+    /** A wide button in a panel. */
+    private TextView button(LinearLayout list, String name, Runnable action) {
+        TextView t = chip(name, false);
+        t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        t.setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+        t.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+        Ui.pressable(t, 0.97f, action);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.leftMargin = p.rightMargin = Ui.dp(16);
+        p.topMargin = Ui.dp(6);
+        list.addView(t, p);
+        return t;
+    }
+
+    /** Buttons two to a row. A null action shows a button that cannot be used now. */
+    private void pairs(LinearLayout list, String[] names, Runnable[] actions) {
+        for (int i = 0; i < names.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            for (int k = i; k < Math.min(names.length, i + 2); k++) {
+                TextView t = chip(names[k], false);
+                t.setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+                t.setContentDescription(names[k]);
+                if (actions[k] != null) Ui.pressable(t, 0.96f, actions[k]);
+                else t.setAlpha(0.35f);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, Ui.dp(46), 1);
+                p.leftMargin = p.rightMargin = Ui.dp(4);
+                row.addView(t, p);
+            }
+            if (names.length - i == 1) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+            rp.leftMargin = rp.rightMargin = Ui.dp(12);
+            rp.topMargin = Ui.dp(6);
+            list.addView(row, rp);
+        }
+    }
+
+    /** A choice in a panel: picking it keeps the panel open, so the next can be tried. */
+    private void pick(LinearLayout list, String name, boolean on, Runnable action) {
+        LinearLayout r = rowShell(list);
+        r.addView(label(name, on ? Ui.WHITE : 0xCCFFFFFF), new LinearLayout.LayoutParams(0, -2, 1));
+        GlyphIcon check = new GlyphIcon(this, GlyphIcon.CHECK, false, 0.6f);
+        check.setColor(Ui.RED);
+        check.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+        r.addView(check, new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
+        r.setContentDescription(name);
+        Ui.pressable(r, 0.97f, () -> {
+            action.run();
+            refreshPanel();
+        });
+    }
+
+    /** Two or more tabs across the top of a panel. */
+    private void tabs(LinearLayout list, String[] names, int on, java.util.function.IntConsumer chose) {
+        LinearLayout row = new LinearLayout(this);
+        row.setBackground(new Ui.Glass(-1, Ui.GLASS));
+        row.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            TextView t = text(14, i == on ? 0xFF22170F : Ui.WHITE, i == on);
+            t.setText(names[i]);
+            t.setContentDescription(names[i]);
+            if (i == on) t.setBackground(new Ui.Glass(-1, Ui.OCHRE));
+            Ui.pressable(t, 0.96f, () -> {
+                chose.accept(k);
+                refreshPanel();
+            });
+            row.addView(t, new LinearLayout.LayoutParams(0, Ui.dp(38), 1));
+        }
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.leftMargin = p.rightMargin = Ui.dp(16);
+        p.bottomMargin = Ui.dp(6);
+        list.addView(row, p);
+    }
+
+    private void slider(LinearLayout list, float fraction, String desc, LineSeekBar.Listener l) {
+        LineSeekBar bar = new LineSeekBar(this);
+        bar.setFraction(fraction);
+        bar.setContentDescription(desc);
+        bar.setListener(l);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, Ui.dp(52));
+        p.leftMargin = p.rightMargin = Ui.dp(22);
+        list.addView(bar, p);
+    }
+
+    // ---------------------------------------------------------------- the panels
+
+    private Page elementsPanel() {
+        return new Page("Elements", list -> {
+            heading(list, "Shapes");
+            WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+            row.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
+            for (int i = 0; i < WidgetDesign.SHAPES.length; i++) {
+                final int k = i;
+                ShapeTile t = new ShapeTile(this, k);
+                t.setContentDescription("Add a " + WidgetDesign.SHAPES[i].toLowerCase(Locale.ROOT));
+                t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(72), Ui.dp(72)));
+                Ui.pressable(t, 0.92f, () -> addShape(k));
+                row.addView(t);
+            }
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            heading(list, "Photos and stickers");
+            button(list, "Photo frame", () -> add(WidgetDesign.PHOTO));
+            button(list, "Sticker", () -> add(WidgetDesign.STICKER));
+            heading(list, "Live");
+            button(list, "Clock, date and more", () -> pushPanel(livePanel()));
+            note(list, "More shapes, lines, arrows, frames, charts and tables are on the way.");
+        });
+    }
+
+    private Page textPanel() {
+        return new Page("Text", list -> {
+            float k = design.widget ? 1.6f : 1f;
+            TextView box = button(list, "Add a text box", () -> add(WidgetDesign.TEXT));
+            box.setTextColor(0xFF22170F);
+            box.setBackground(new Ui.Glass(Ui.dp(14), Ui.OCHRE));
+            heading(list, "Default text styles");
+            TextView h = button(list, "Add a heading", () -> addText("Add a heading", 0.075f * k, 2));
+            h.setTextSize(24);
+            h.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+            TextView sub = button(list, "Add a subheading", () -> addText("Add a subheading", 0.045f * k, 0));
+            sub.setTextSize(18);
+            sub.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            TextView body = button(list, "Add a little bit of body text", () -> addText("Add a little bit of body text", 0.026f * k, 0));
+            body.setTextSize(13);
+            heading(list, "Live text");
+            button(list, "Greeting", () -> add(WidgetDesign.GREETING));
+            button(list, "Today's date", () -> add(WidgetDesign.DATE));
+        });
+    }
+
+    private Page photosPanel() {
+        return new Page("Photos", list -> {
+            button(list, "Add a photo from this device", () -> {
+                board.selected = -1;
+                pickPhoto();
+            });
+            button(list, "Add an empty photo frame", () -> {
+                board.selected = -1;
+                WidgetDesign.Element e = new WidgetDesign.Element(WidgetDesign.PHOTO);
+                spread(e, 0.5f, 0.5f);
+                e.w = 0.5f;
+                e.h = Math.min(0.5f, design.aspect() * 0.8f);
+                design.elements.add(e);
+                board.selected = design.elements.size() - 1;
+                commit();
+            });
+            note(list, "Photos are copied into the design, so it keeps them if the original is moved.");
+        });
+    }
+
+    private Page livePanel() {
+        return new Page("Live", list -> {
+            note(list, design.widget ? "These keep themselves up to date on the home screen." : "These show what is true when you look at them.");
+            int[] kinds = {WidgetDesign.CLOCK, WidgetDesign.DATE, WidgetDesign.GREETING, WidgetDesign.EVENT, WidgetDesign.NOTE};
+            String[] names = {"Clock", "Date", "Greeting", "Next event", "Latest note"};
+            for (int i = 0; i < kinds.length; i++) {
+                final int k = kinds[i];
+                button(list, names[i], () -> add(k));
+            }
+        });
+    }
+
+    private Page notesPanel() {
+        return new Page("Notes for page " + (design.current + 1), list -> {
+            EditText t = new EditText(this);
+            t.setText(design.pages.get(design.current).notes);
+            t.setHint("Notes for you, not shown on the page");
+            t.setHintTextColor(0x66FFFFFF);
+            t.setTextColor(Ui.WHITE);
+            t.setTextSize(15);
+            t.setMinLines(4);
+            t.setGravity(Gravity.TOP | Gravity.START);
+            t.setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+            t.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
+            final int page = design.current;
+            t.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                public void afterTextChanged(android.text.Editable s) {
+                    if (page < design.pages.size()) design.pages.get(page).notes = s.toString();
+                    handler.removeCallbacks(commitSoon);
+                    handler.postDelayed(commitSoon, 600);
+                }
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+            p.leftMargin = p.rightMargin = Ui.dp(16);
+            list.addView(t, p);
+        });
+    }
+
+    private Page fontPanel(WidgetDesign.Element e) {
+        return new Page("Font", list -> {
+            for (int i = 0; i < WidgetDesign.FONTS.length; i++) {
+                final int f = i;
+                pick(list, WidgetDesign.FONTS[i], e.font == i, () -> {
+                    e.font = f;
+                    commit();
+                });
+                styleChoice(list.getChildAt(list.getChildCount() - 1), Typeface.create(WidgetDesign.FAMILIES[i], Typeface.NORMAL));
+            }
+        });
+    }
+
+    private Page sizeListPanel(WidgetDesign.Element e) {
+        return new Page("Font size", list -> {
+            for (int s : FONT_SIZES) pick(list, String.valueOf(s), fontSize(e) == s, () -> setFontSize(e, s));
+        });
+    }
+
+    /** Shows a font's name in that font. */
+    private static void styleChoice(View row, Typeface face) {
+        if (row instanceof TextView) {
+            ((TextView) row).setTypeface(face);
+        } else if (row instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) row;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                if (g.getChildAt(i) instanceof TextView) {
+                    ((TextView) g.getChildAt(i)).setTypeface(face);
+                    return;
+                }
+            }
+        }
+    }
+
+    private Page formatPanel(WidgetDesign.Element e) {
+        return new Page("Date", list -> {
+            for (int i = 0; i < WidgetDesign.DATE_FORMATS.length; i++) {
+                final int f = i;
+                String sample = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern(WidgetDesign.DATE_FORMATS[i]));
+                pick(list, sample, e.format == i, () -> {
+                    e.format = f;
+                    commit();
+                });
+            }
+        });
+    }
+
+    private Page shapePanel(WidgetDesign.Element e) {
+        return new Page("Shape", list -> {
+            for (int i = 0; i < WidgetDesign.SHAPES.length; i++) {
+                final int k = i;
+                pick(list, WidgetDesign.SHAPES[i], e.shape == i, () -> {
+                    e.shape = k;
+                    if (k == 3) e.h = 0.008f;
+                    else if (e.h < 0.05f) e.h = 0.2f;
+                    commit();
+                });
+            }
+        });
+    }
+
+    private Page colourPanel(WidgetDesign.Element e) {
+        return new Page("Colour", list -> {
+            heading(list, "Colours in this design");
+            swatches(list, designColours(), e.color, c -> {
+                e.color = c;
+                commit();
+                refreshPanel();
+            });
+            heading(list, "Default colours");
+            swatches(list, SWATCHES, e.color, c -> {
+                e.color = c;
+                commit();
+                refreshPanel();
+            });
+            heading(list, "Any colour");
+            ColorPicker picker = new ColorPicker(this, e.color, false);
+            picker.setListener(c -> {
+                e.color = c;
+                board.invalidate();
+                handler.removeCallbacks(commitSoon);
+                handler.postDelayed(commitSoon, 300);
+            });
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
+            pp.leftMargin = pp.rightMargin = Ui.dp(16);
+            pp.bottomMargin = Ui.dp(12);
+            list.addView(picker, pp);
+        });
+    }
+
+    /** Every colour already used on any page, most used first. */
+    int[] designColours() {
+        java.util.LinkedHashMap<Integer, Integer> count = new java.util.LinkedHashMap<>();
+        for (WidgetDesign.Page p : design.pages) {
+            count.merge(p.style.color | 0xFF000000, 1, Integer::sum);
+            for (WidgetDesign.Element e : p.elements) {
+                if (e.type == WidgetDesign.STICKER || e.type == WidgetDesign.PHOTO) continue;
+                count.merge(e.color | 0xFF000000, 1, Integer::sum);
+            }
+        }
+        List<java.util.Map.Entry<Integer, Integer>> all = new ArrayList<>(count.entrySet());
+        all.sort((a, b) -> b.getValue() - a.getValue());
+        int[] out = new int[Math.min(12, all.size())];
+        for (int i = 0; i < out.length; i++) out[i] = all.get(i).getKey();
+        return out;
+    }
+
+    private final Runnable commitSoon = this::commit;
+
+    private void swatches(LinearLayout list, int[] colours, int current, java.util.function.IntConsumer pick) {
+        WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
+        row.setPadding(Ui.dp(18), Ui.dp(4), Ui.dp(18), Ui.dp(4));
+        for (int c : colours) {
+            View sw = new View(this);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(c);
+            boolean on = (c & 0xFFFFFF) == (current & 0xFFFFFF);
+            d.setStroke(on ? Ui.dp(3) : Ui.dp(1), on ? Ui.OCHRE : 0x40FFFFFF);
+            sw.setBackground(d);
+            sw.setContentDescription(String.format("Colour #%06X", c & 0xFFFFFF));
+            sw.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(38)));
+            Ui.pressable(sw, 0.9f, () -> pick.accept(c));
+            row.addView(sw);
+        }
+        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private Page opacityPanel(WidgetDesign.Element e) {
+        return new Page("See-through", list -> {
+            note(list, "Slide left to see more of what is behind.");
+            slider(list, e.opacity / 100f, "How solid it is", new LineSeekBar.Listener() {
+                public void onScrub(float f) {
+                    e.opacity = Math.max(5, Math.round(f * 100));
+                    board.invalidate();
+                }
+                public void onSeek(float f) {
+                    e.opacity = Math.max(5, Math.round(f * 100));
+                    commit();
+                }
+            });
+        });
+    }
+
+    /** What a tap does: on a part (e), or anywhere else on the widget (null). */
+    private Page tapPanel(WidgetDesign.Element e) {
+        return new Page(e == null ? "Tapped elsewhere" : "When tapped", list -> {
+            for (int i = 0; i < WidgetDesign.ACTIONS.length; i++) {
+                final int a = i;
+                pick(list, WidgetDesign.ACTIONS[i], (e == null ? design.action : e.action) == i, () -> {
+                    if (e == null) design.action = a;
+                    else e.action = a;
+                    commit();
+                });
+            }
+        });
+    }
+
+    private Page sizePanel() {
+        if (design.widget) return new Page("Widget shape", list -> {
+            String[] about = {"2 × 2, or any square", "4 × 2", "4 × 1, a strip", "2 × 4"};
+            for (int i = 0; i < WidgetDesign.SIZES.length; i++) {
+                final int k = i;
+                pick(list, WidgetDesign.SIZES[i] + "  ·  " + about[i], design.sizeKind == i, () -> {
+                    design.sizeKind = k;
+                    commit();
+                });
+            }
+        });
+        return new Page("Resize", list -> {
+            heading(list, "Custom size");
+            final float per = WidgetDesign.PER_PX[design.unit];
+            LinearLayout row = new LinearLayout(this);
+            EditText w = numberField(row, "Width", fmt(design.pageW * per));
+            EditText h = numberField(row, "Height", fmt(design.pageH * per));
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+            rp.leftMargin = rp.rightMargin = Ui.dp(12);
+            list.addView(row, rp);
+            String[] units = WidgetDesign.UNITS;
+            Runnable[] picks = new Runnable[units.length];
+            for (int i = 0; i < units.length; i++) {
+                final int u = i;
+                picks[i] = () -> {
+                    design.unit = u;
+                    commit();
+                    refreshPanel();
+                };
+            }
+            pairs(list, unitNames(), picks);
+            button(list, "Resize", () -> {
+                float nw = parse(w, -1), nh = parse(h, -1);
+                if (nw <= 0 || nh <= 0) {
+                    show("Type a width and a height.");
+                    return;
+                }
+                resize(nw / per, nh / per);
+            });
+            heading(list, "Popular sizes");
+            for (int i = 0; i < WidgetDesign.PAPERS.length; i++) {
+                final int k = i;
+                float[] s = WidgetDesign.PAPER_PX[i];
+                int u = WidgetDesign.PAPER_UNIT[i];
+                String dims = fmt(s[0] * WidgetDesign.PER_PX[u]) + " × " + fmt(s[1] * WidgetDesign.PER_PX[u]) + " " + WidgetDesign.UNITS[u];
+                row(list, WidgetDesign.PAPERS[i], dims, () -> {
+                    design.unit = WidgetDesign.PAPER_UNIT[k];
+                    resize(s[0], s[1]);
+                });
+            }
+            action(list, "Turn sideways", () -> resize(design.pageH, design.pageW));
+        });
+    }
+
+    private String[] unitNames() {
+        String[] out = new String[WidgetDesign.UNITS.length];
+        for (int i = 0; i < out.length; i++) out[i] = (design.unit == i ? "✓ " : "") + WidgetDesign.UNITS[i];
+        return out;
+    }
+
+    void resize(float w, float h) {
+        design.pageW = Math.max(16, Math.min(20000, w));
+        design.pageH = Math.max(16, Math.min(20000, h));
+        commit();
+        refreshPanel();
+    }
+
+    static String fmt(float v) {
+        if (Math.abs(v - Math.round(v)) < 0.005f) return String.valueOf(Math.round(v));
+        return String.format(Locale.US, "%.2f", v).replaceAll("0+$", "").replaceAll("\\.$", "");
+    }
+
+    private static float parse(EditText t, float otherwise) {
+        try {
+            return Float.parseFloat(t.getText().toString().trim().replace(',', '.'));
+        } catch (NumberFormatException e) {
+            return otherwise;
+        }
+    }
+
+    /** A number box with its name over it, sharing a row with others. */
+    private EditText numberField(LinearLayout row, String name, String value) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView l = text(12, 0x99FFF1E0, false);
+        l.setGravity(Gravity.START);
+        l.setText(name);
+        col.addView(l, new LinearLayout.LayoutParams(-1, -2));
+        EditText t = new EditText(this);
+        t.setText(value);
+        t.setSelectAllOnFocus(true);
+        t.setSingleLine(true);
+        t.setTextColor(Ui.WHITE);
+        t.setTextSize(15);
+        t.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
+        t.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        t.setBackground(new Ui.Glass(Ui.dp(12), Ui.GLASS));
+        t.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
+        t.setContentDescription(name);
+        col.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.leftMargin = p.rightMargin = Ui.dp(4);
+        row.addView(col, p);
+        return t;
+    }
+
+    /** Runs when a number box is finished with: Done on the keyboard, or moving on. */
+    private void onNumber(EditText t, Consumer<Float> use) {
+        t.setOnEditorActionListener((v, id, ev) -> {
+            float f = parse(t, Float.NaN);
+            if (!Float.isNaN(f)) use.accept(f);
+            hideKeyboard(t);
+            return true;
+        });
+        t.setOnFocusChangeListener((v, has) -> {
+            if (has) return;
+            float f = parse(t, Float.NaN);
+            if (!Float.isNaN(f)) use.accept(f);
+        });
+    }
+
+    /** Position: Arrange (stack order, lining up, exact size and place) and Layers. */
+    Page positionPanel() {
+        return new Page("Position", list -> {
+            tabs(list, new String[] {"Arrange", "Layers"}, positionTab, k -> positionTab = k);
+            if (positionTab == 1) {
+                layers(list);
+                return;
+            }
+            WidgetDesign.Element e = chosen();
+            if (e == null) {
+                note(list, "Choose something on the page to arrange it.");
+                return;
+            }
+            int i = board.selected, n = design.elements.size();
+            boolean up = i < n - 1 && !e.locked, down = i > 0 && !e.locked;
+            pairs(list, new String[] {"Forward", "Backward", "To front", "To back"}, new Runnable[] {
+                    up ? () -> arrange(1, false) : null, down ? () -> arrange(-1, false) : null,
+                    up ? () -> arrange(1, true) : null, down ? () -> arrange(-1, true) : null});
+            heading(list, "Align to page");
+            Runnable[] al = new Runnable[6];
+            int[] order = {0, 3, 1, 4, 2, 5};
+            for (int k = 0; k < 6; k++) {
+                final int w = order[k];
+                al[k] = e.locked ? null : () -> alignToPage(w);
+            }
+            pairs(list, new String[] {"Top", "Left", "Middle", "Centre", "Bottom", "Right"}, al);
+            heading(list, "Size and place (" + WidgetDesign.UNITS[design.unit] + ")");
+            float W = design.widthPx(), H = design.heightPx(), per = WidgetDesign.PER_PX[design.unit];
+            RectF b = WidgetDesign.box(this, e, W, H);
+            LinearLayout r1 = new LinearLayout(this);
+            EditText fw = numberField(r1, "Width", fmt(b.width() * per));
+            EditText fh = numberField(r1, "Height", fmt(b.height() * per));
+            boolean fixedRatio = e.type == WidgetDesign.STICKER || e.isText();
+            TextView lock = chip(fixedRatio || ratioLocked ? "Ratio: kept" : "Ratio: free", fixedRatio || ratioLocked);
+            lock.setContentDescription("Keep the ratio");
+            if (!fixedRatio) Ui.pressable(lock, 0.95f, () -> {
+                ratioLocked = !ratioLocked;
+                refreshPanel();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            lp.leftMargin = lp.rightMargin = Ui.dp(4);
+            lp.gravity = Gravity.BOTTOM;
+            r1.addView(lock, lp);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+            rp.leftMargin = rp.rightMargin = Ui.dp(12);
+            list.addView(r1, rp);
+            LinearLayout r2 = new LinearLayout(this);
+            EditText fx = numberField(r2, "X", fmt(b.left * per));
+            EditText fy = numberField(r2, "Y", fmt(b.top * per));
+            EditText fr = numberField(r2, "Turn (°)", fmt(e.angle > 180 ? e.angle - 360 : e.angle));
+            LinearLayout.LayoutParams rp2 = new LinearLayout.LayoutParams(-1, -2);
+            rp2.leftMargin = rp2.rightMargin = Ui.dp(12);
+            rp2.topMargin = Ui.dp(8);
+            list.addView(r2, rp2);
+            boolean free = !e.locked;
+            for (EditText t : new EditText[] {fw, fh, fx, fy, fr}) t.setEnabled(free);
+            if (e.isText()) fh.setEnabled(false);
+            onNumber(fw, v -> setWidth(e, v / per));
+            onNumber(fh, v -> setHeight(e, v / per));
+            onNumber(fx, v -> setPlace(e, v / per, Float.NaN));
+            onNumber(fy, v -> setPlace(e, Float.NaN, v / per));
+            onNumber(fr, v -> {
+                if (e.ticks()) return;
+                e.angle = ((v % 360) + 360) % 360;
+                commit();
+                refreshPanel();
+            });
+            if (e.isText()) note(list, "Text is as tall as its lines; change the width or the font size instead.");
+        });
+    }
+
+    /** Width in design pixels. Text wraps to it; with the ratio kept, the height follows. */
+    void setWidth(WidgetDesign.Element e, float px) {
+        float W = design.widthPx();
+        if (px <= 0) return;
+        RectF b = WidgetDesign.box(this, e, W, design.heightPx());
+        float k = px / Math.max(1, b.width());
+        e.w = px / W;
+        if (e.type == WidgetDesign.SHAPE || e.type == WidgetDesign.PHOTO) {
+            if (ratioLocked) e.h *= k;
+        }
+        commit();
+        refreshPanel();
+    }
+
+    void setHeight(WidgetDesign.Element e, float px) {
+        if (px <= 0 || e.isText()) return;
+        float W = design.widthPx();
+        RectF b = WidgetDesign.box(this, e, W, design.heightPx());
+        float k = px / Math.max(1, b.height());
+        if (e.type == WidgetDesign.STICKER) e.w *= k;
+        else {
+            e.h = px / W;
+            if (ratioLocked) e.w *= k;
+        }
+        commit();
+        refreshPanel();
+    }
+
+    /** The top left corner, before turning, in design pixels; NaN keeps that one. */
+    void setPlace(WidgetDesign.Element e, float x, float y) {
+        float W = design.widthPx(), H = design.heightPx();
+        RectF b = WidgetDesign.box(this, e, W, H);
+        if (!Float.isNaN(x)) e.x = (x + b.width() / 2) / W;
+        if (!Float.isNaN(y)) e.y = (y + b.height() / 2) / H;
+        commit();
+        refreshPanel();
+    }
+
+    private static String nameOf(WidgetDesign.Element e) {
+        switch (e.type) {
+            case WidgetDesign.TEXT: return "Text: " + first(e.text);
+            case WidgetDesign.SHAPE: return WidgetDesign.SHAPES[e.shape];
+            default: return WidgetDesign.KINDS[e.type];
+        }
+    }
+
+    private static String first(String s) {
+        String t = s.trim().split("\n", 2)[0];
+        return t.length() > 22 ? t.substring(0, 22) + "…" : t;
+    }
+
+    /** Overlapping: those whose bounds touch the chosen thing's. */
+    private boolean overlaps(WidgetDesign.Element a, WidgetDesign.Element b) {
+        float W = design.widthPx(), H = design.heightPx();
+        return RectF.intersects(turnedBox(a, W, H), turnedBox(b, W, H));
+    }
+
+    /** Layers, the top first: drag the handle to move one up or down; the eye hides it. */
+    private void layers(LinearLayout list) {
+        tabs(list, new String[] {"All", "Overlapping"}, layersFilter, k -> layersFilter = k);
+        WidgetDesign.Element sel = chosen();
+        LinearLayout stack = new LinearLayout(this);
+        stack.setOrientation(LinearLayout.VERTICAL);
+        int shown = 0;
+        for (int i = design.elements.size() - 1; i >= 0; i--) {
+            WidgetDesign.Element e = design.elements.get(i);
+            if (layersFilter == 1 && sel != null && e != sel && !overlaps(e, sel)) continue;
+            stack.addView(layerRow(stack, i, e));
+            shown++;
+        }
+        list.addView(stack, new LinearLayout.LayoutParams(-1, -2));
+        if (shown == 0) note(list, design.elements.isEmpty() ? "Nothing on this page yet." : "Nothing overlaps it.");
+        // The background, always at the bottom.
+        LinearLayout bg = new LinearLayout(this);
+        bg.setGravity(Gravity.CENTER_VERTICAL);
+        bg.setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+        bg.setPadding(Ui.dp(40), Ui.dp(6), Ui.dp(10), Ui.dp(6));
+        ImageView pic = new ImageView(this);
+        int tw = Ui.dp(76), th = Ui.dp(44);
+        Bitmap b = design.style.background(this, tw, th, 0);
+        pic.setImageBitmap(b);
+        bg.addView(pic, new LinearLayout.LayoutParams(tw, th));
+        TextView name = text(14, Ui.WHITE, false);
+        name.setText("Background");
+        name.setGravity(Gravity.START);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, -2, 1);
+        np.leftMargin = Ui.dp(12);
+        bg.addView(name, np);
+        bg.setContentDescription("Background layer");
+        Ui.pressable(bg, 0.97f, () -> pushPanel(backgroundPanel()));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        bp.leftMargin = bp.rightMargin = Ui.dp(16);
+        bp.topMargin = Ui.dp(6);
+        list.addView(bg, bp);
+    }
+
+    private View layerRow(LinearLayout stack, int index, WidgetDesign.Element e) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        boolean on = index == board.selected;
+        r.setBackground(new Ui.Glass(Ui.dp(14), on ? 0x55E3A857 : Ui.GLASS));
+        r.setPadding(Ui.dp(4), Ui.dp(6), Ui.dp(4), Ui.dp(6));
+        Grip grip = new Grip(this);
+        grip.setContentDescription("Drag to move " + nameOf(e));
+        r.addView(grip, new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(44)));
+        ImageView pic = new ImageView(this);
+        pic.setImageBitmap(layerPicture(e, Ui.dp(76), Ui.dp(44)));
+        pic.setAlpha(e.hidden ? 0.35f : 1f);
+        r.addView(pic, new LinearLayout.LayoutParams(Ui.dp(76), Ui.dp(44)));
+        TextView name = text(14, e.hidden ? 0x80FFFFFF : Ui.WHITE, false);
+        name.setText(nameOf(e));
+        name.setGravity(Gravity.START);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, -2, 1);
+        np.leftMargin = Ui.dp(10);
+        r.addView(name, np);
+        if (e.locked) {
+            GlyphIcon l = icon(GlyphIcon.LOCK, "Unlock " + nameOf(e), () -> {
+                e.locked = false;
+                commit();
+                refreshPanel();
+            });
+            r.addView(l, new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+        }
+        GlyphIcon eye = icon(e.hidden ? GlyphIcon.HIDDEN : GlyphIcon.EYE, (e.hidden ? "Show " : "Hide ") + nameOf(e), () -> {
+            e.hidden = !e.hidden;
+            if (e.hidden && board.selected == index) board.selected = -1;
+            commit();
+            refreshPanel();
+        });
+        r.addView(eye, new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+        GlyphIcon more = icon(GlyphIcon.MORE, "More for " + nameOf(e), () -> {
+            select(index);
+            pushPanel(layerMenu(index));
+        });
+        r.addView(more, new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
+        r.setContentDescription(nameOf(e));
+        Ui.pressable(r, 0.98f, () -> {
+            if (!e.hidden) select(index);
+        });
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.leftMargin = p.rightMargin = Ui.dp(16);
+        p.topMargin = Ui.dp(6);
+        r.setLayoutParams(p);
+        grip.setOnTouchListener(new View.OnTouchListener() {
+            float startY;
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startY = ev.getRawY();
+                        r.getParent().requestDisallowInterceptTouchEvent(true);
+                        r.setAlpha(0.8f);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        r.setTranslationY(ev.getRawY() - startY);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        float dy = ev.getRawY() - startY;
+                        r.setTranslationY(0);
+                        r.setAlpha(1);
+                        int rows = Math.round(dy / Math.max(1, r.getHeight() + Ui.dp(6)));
+                        moveLayer(index, -rows);
+                        return true;
+                    }
+                    default:
+                        return true;
+                }
+            }
+        });
+        return r;
+    }
+
+    /** Moves a layer by some places in the stack: up is towards the front. */
+    void moveLayer(int index, int by) {
+        int n = design.elements.size();
+        int to = Math.max(0, Math.min(n - 1, index + by));
+        if (to == index || index < 0 || index >= n) return;
+        WidgetDesign.Element sel = chosen();
+        design.elements.add(to, design.elements.remove(index));
+        board.selected = sel == null ? -1 : design.elements.indexOf(sel);
+        commit();
+        refreshPanel();
+    }
+
+    private Page layerMenu(int index) {
+        return new Page("Layer", list -> {
+            if (index >= design.elements.size()) return;
+            WidgetDesign.Element e = design.elements.get(index);
+            action(list, e.locked ? "Unlock" : "Lock", () -> {
+                e.locked = !e.locked;
+                commit();
+                popPanel();
+            });
+            action(list, e.hidden ? "Show" : "Hide", () -> {
+                e.hidden = !e.hidden;
+                if (e.hidden) board.selected = -1;
+                commit();
+                popPanel();
+            });
+            action(list, "Duplicate", () -> {
+                select(index);
+                duplicate();
+                popPanel();
+            });
+            danger(list, "Delete", () -> {
+                select(index);
+                deleteChosen();
+                popPanel();
+            });
+        });
+    }
+
+    /** One thing alone, fitted into a small picture. */
+    private Bitmap layerPicture(WidgetDesign.Element e, int w, int h) {
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        float W = 400, H = 400 * design.aspect();
+        RectF b = turnedBox(e, W, H);
+        float k = Math.min((w - 6) / Math.max(1, b.width()), (h - 6) / Math.max(1, b.height()));
+        c.translate(w / 2f, h / 2f);
+        c.scale(k, k);
+        c.translate(-b.centerX(), -b.centerY());
+        WidgetDesign.Element shown = e.copy();
+        shown.hidden = false;
+        shown.opacity = Math.max(40, shown.opacity);
+        WidgetDesign.drawElement(this, c, shown, W, H);
+        return out;
+    }
+
+    private Page backgroundPanel() {
+        return new Page("Background", list -> {
+            WidgetStyle st = design.style;
+            heading(list, "Colour");
+            swatches(list, SWATCHES, st.color, c -> {
+                st.color = c;
+                if (st.texture == WidgetStyle.PHOTO) st.texture = WidgetStyle.SMOOTH;
+                if (st.opacity < 20) st.opacity = 90;
+                commit();
+                refreshPanel();
+            });
+            ColorPicker picker = new ColorPicker(this, st.color, false);
+            picker.setListener(c -> {
+                st.color = c;
+                board.invalidate();
+                handler.removeCallbacks(commitSoon);
+                handler.postDelayed(commitSoon, 300);
+            });
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
+            pp.leftMargin = pp.rightMargin = Ui.dp(16);
+            pp.topMargin = Ui.dp(8);
+            list.addView(picker, pp);
+            heading(list, "See-through");
+            slider(list, st.opacity / 100f, "How solid the background is", new LineSeekBar.Listener() {
+                public void onScrub(float f) {
+                    st.opacity = Math.round(f * 100);
+                    board.invalidate();
+                }
+                public void onSeek(float f) {
+                    st.opacity = Math.round(f * 100);
+                    commit();
+                }
+            });
+            heading(list, "Texture");
+            for (int i = 0; i < WidgetStyle.TEXTURES.length; i++) {
+                final int t = i;
+                pick(list, WidgetStyle.TEXTURES[i], st.texture == i, () -> {
+                    if (t == WidgetStyle.PHOTO) {
+                        photoForBackground = true;
+                        pickPhoto();
+                        return;
+                    }
+                    st.texture = t;
+                    commit();
+                });
+            }
+            heading(list, "Effects");
+            for (int i = 0; i < WidgetStyle.EFFECTS.length; i++) {
+                final int bit = 1 << i;
+                toggle(list, WidgetStyle.EFFECTS[i], (st.effects & bit) != 0, on -> {
+                    if (on) st.effects |= bit;
+                    else st.effects &= ~bit;
+                    commit();
+                });
+            }
+            if (!design.widget && design.pages.size() > 1) {
+                heading(list, "Pages");
+                button(list, "Use this background on every page", () -> {
+                    for (WidgetDesign.Page p : design.pages) {
+                        WidgetStyle s = WidgetStyle.fromJson(st.toJson());
+                        if (s != null) p.style = s;
+                    }
+                    design.showPage(design.current);
+                    commit();
+                    show("Every page has this background now.");
+                });
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- sheets for typing
 
     private Page namePage() {
         return new Page("Name", list -> {
             EditText name = field(list, design.name, false);
             action(list, "Done", () -> {
                 String n = name.getText().toString().trim();
-                design.name = n.isEmpty() ? "My widget" : n;
-                title.setText(design.name);
+                design.name = n.isEmpty() ? (design.widget ? "My widget" : "Untitled design") : n;
                 commit();
                 hideKeyboard(name);
                 closeSheet();
@@ -402,276 +1969,6 @@ public class DesignEditorActivity extends GlassActivity {
         if (im != null) im.hideSoftInputFromWindow(v.getWindowToken(), 0);
     }
 
-    private Page fontPage(WidgetDesign.Element e) {
-        return new Page("Font", list -> {
-            for (int i = 0; i < WidgetDesign.FONTS.length; i++) {
-                final int f = i;
-                choice(list, WidgetDesign.FONTS[i], e.font == i, () -> {
-                    e.font = f;
-                    commit();
-                    refreshSheet();
-                });
-                View last = list.getChildAt(list.getChildCount() - 1);
-                styleChoice(last, Typeface.create(WidgetDesign.FAMILIES[i], Typeface.NORMAL));
-            }
-        });
-    }
-
-    /** Shows a font's name in that font. */
-    private static void styleChoice(View row, Typeface face) {
-        if (row instanceof TextView) {
-            ((TextView) row).setTypeface(face);
-        } else if (row instanceof android.view.ViewGroup) {
-            android.view.ViewGroup g = (android.view.ViewGroup) row;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                if (g.getChildAt(i) instanceof TextView) {
-                    ((TextView) g.getChildAt(i)).setTypeface(face);
-                    return;
-                }
-            }
-        }
-    }
-
-    private Page alignPage(WidgetDesign.Element e) {
-        return new Page("Align", list -> {
-            String[] names = {"Left", "Centre", "Right"};
-            for (int i = 0; i < 3; i++) {
-                final int a = i;
-                choice(list, names[i], e.align == i, () -> {
-                    e.align = a;
-                    commit();
-                    refreshSheet();
-                });
-            }
-        });
-    }
-
-    private Page formatPage(WidgetDesign.Element e) {
-        return new Page("Date", list -> {
-            for (int i = 0; i < WidgetDesign.DATE_FORMATS.length; i++) {
-                final int f = i;
-                String sample = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern(WidgetDesign.DATE_FORMATS[i]));
-                choice(list, sample, e.format == i, () -> {
-                    e.format = f;
-                    commit();
-                    refreshSheet();
-                });
-            }
-        });
-    }
-
-    private Page shapePage(WidgetDesign.Element e) {
-        return new Page("Shape", list -> {
-            for (int i = 0; i < WidgetDesign.SHAPES.length; i++) {
-                final int k = i;
-                choice(list, WidgetDesign.SHAPES[i], e.shape == i, () -> {
-                    e.shape = k;
-                    if (k == 3) e.h = 0.012f;
-                    else if (e.h < 0.05f) e.h = 0.2f;
-                    commit();
-                    refreshSheet();
-                });
-            }
-        });
-    }
-
-    private Page colourPage(WidgetDesign.Element e) {
-        return new Page("Colour", list -> {
-            swatches(list, e.color, c -> {
-                e.color = c;
-                commit();
-                refreshSheet();
-            });
-            ColorPicker picker = new ColorPicker(this, e.color, false);
-            picker.setListener(c -> {
-                e.color = c;
-                board.invalidate();
-                handler.removeCallbacks(commitSoon);
-                handler.postDelayed(commitSoon, 300);
-            });
-            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
-            pp.leftMargin = pp.rightMargin = Ui.dp(20);
-            pp.topMargin = Ui.dp(8);
-            pp.bottomMargin = Ui.dp(12);
-            list.addView(picker, pp);
-        });
-    }
-
-    private final Runnable commitSoon = this::commit;
-
-    private void swatches(LinearLayout list, int current, java.util.function.IntConsumer pick) {
-        WidgetStyleActivity.FlowRow row = new WidgetStyleActivity.FlowRow(this, Ui.dp(10));
-        row.setPadding(Ui.dp(20), Ui.dp(8), Ui.dp(20), Ui.dp(8));
-        for (int c : SWATCHES) {
-            View sw = new View(this);
-            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-            d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            d.setColor(c);
-            boolean on = (c & 0xFFFFFF) == (current & 0xFFFFFF);
-            d.setStroke(on ? Ui.dp(3) : Ui.dp(1), on ? Ui.OCHRE : 0x40FFFFFF);
-            sw.setBackground(d);
-            sw.setContentDescription(String.format("Colour #%06X", c & 0xFFFFFF));
-            sw.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
-            Ui.pressable(sw, 0.9f, () -> pick.accept(c));
-            row.addView(sw);
-        }
-        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
-    }
-
-    private Page opacityPage(WidgetDesign.Element e) {
-        return new Page("See-through", list -> {
-            LineSeekBar bar = new LineSeekBar(this);
-            bar.setFraction(e.opacity / 100f);
-            bar.setContentDescription("How solid it is");
-            bar.setListener(new LineSeekBar.Listener() {
-                public void onScrub(float f) {
-                    e.opacity = Math.max(5, Math.round(f * 100));
-                    board.invalidate();
-                }
-                public void onSeek(float f) {
-                    e.opacity = Math.max(5, Math.round(f * 100));
-                    commit();
-                }
-            });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, Ui.dp(56));
-            p.leftMargin = p.rightMargin = Ui.dp(24);
-            list.addView(bar, p);
-        });
-    }
-
-    private Page tapPage(WidgetDesign.Element e) {
-        return new Page("When tapped", list -> {
-            for (int i = 0; i < WidgetDesign.ACTIONS.length; i++) {
-                final int a = i;
-                choice(list, WidgetDesign.ACTIONS[i], e.action == i, () -> {
-                    e.action = a;
-                    commit();
-                    refreshSheet();
-                });
-            }
-        });
-    }
-
-    private Page sizePage() {
-        return new Page("Widget shape", list -> {
-            String[] about = {"2 × 2, or any square", "4 × 2", "4 × 1, a strip", "2 × 4"};
-            for (int i = 0; i < WidgetDesign.SIZES.length; i++) {
-                final int k = i;
-                choice(list, WidgetDesign.SIZES[i] + "  ·  " + about[i], design.sizeKind == i, () -> {
-                    design.sizeKind = k;
-                    commit();
-                    board.requestLayout();
-                    refreshSheet();
-                });
-            }
-            action(list, "When tapped elsewhere: " + WidgetDesign.ACTIONS[design.action], () -> push(new Page("Tapped elsewhere", l2 -> {
-                for (int i = 0; i < WidgetDesign.ACTIONS.length; i++) {
-                    final int a = i;
-                    choice(l2, WidgetDesign.ACTIONS[i], design.action == i, () -> {
-                        design.action = a;
-                        commit();
-                        refreshSheet();
-                    });
-                }
-            })));
-        });
-    }
-
-    private Page layersPage() {
-        return new Page("Layers", list -> {
-            if (design.elements.isEmpty()) {
-                TextView none = label("Nothing here yet.", 0x99FFF1E0);
-                list.addView(none);
-                return;
-            }
-            // Top first, as they are stacked.
-            for (int i = design.elements.size() - 1; i >= 0; i--) {
-                final int idx = i;
-                WidgetDesign.Element e = design.elements.get(i);
-                String name = WidgetDesign.KINDS[e.type] + (e.type == WidgetDesign.TEXT ? ": " + first(e.text) : "");
-                choice(list, name, board.selected == i, () -> {
-                    select(idx);
-                    closeSheet();
-                });
-            }
-        });
-    }
-
-    private static String first(String s) {
-        String t = s.trim().split("\n", 2)[0];
-        return t.length() > 24 ? t.substring(0, 24) + "…" : t;
-    }
-
-    private Page backgroundPage() {
-        return new Page("Background", list -> {
-            WidgetStyle st = design.style;
-            swatches(list, st.color, c -> {
-                st.color = c;
-                if (st.texture == WidgetStyle.PHOTO) st.texture = WidgetStyle.SMOOTH;
-                if (st.opacity < 20) st.opacity = 90;
-                commit();
-                refreshSheet();
-            });
-            row(list, "Any colour", "", () -> push(new Page("Background colour", l2 -> {
-                ColorPicker picker = new ColorPicker(this, st.color, false);
-                picker.setListener(c -> {
-                    st.color = c;
-                    board.invalidate();
-                    handler.removeCallbacks(commitSoon);
-                    handler.postDelayed(commitSoon, 300);
-                });
-                LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
-                pp.leftMargin = pp.rightMargin = Ui.dp(20);
-                pp.topMargin = Ui.dp(8);
-                l2.addView(picker, pp);
-            })));
-            TextView see = label("See-through", 0x99FFF1E0);
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
-            sp.leftMargin = Ui.dp(20);
-            sp.topMargin = Ui.dp(10);
-            list.addView(see, sp);
-            LineSeekBar bar = new LineSeekBar(this);
-            bar.setFraction(st.opacity / 100f);
-            bar.setContentDescription("How solid the background is");
-            bar.setListener(new LineSeekBar.Listener() {
-                public void onScrub(float f) {
-                    st.opacity = Math.round(f * 100);
-                    board.invalidate();
-                }
-                public void onSeek(float f) {
-                    st.opacity = Math.round(f * 100);
-                    commit();
-                }
-            });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, Ui.dp(56));
-            p.leftMargin = p.rightMargin = Ui.dp(24);
-            list.addView(bar, p);
-            row(list, "Texture", WidgetStyle.TEXTURES[st.texture], () -> push(new Page("Texture", l2 -> {
-                for (int i = 0; i < WidgetStyle.TEXTURES.length; i++) {
-                    final int t = i;
-                    choice(l2, WidgetStyle.TEXTURES[i], st.texture == i, () -> {
-                        if (t == WidgetStyle.PHOTO) {
-                            photoForBackground = true;
-                            pickPhoto();
-                            return;
-                        }
-                        st.texture = t;
-                        commit();
-                        refreshSheet();
-                    });
-                }
-            })));
-            for (int i = 0; i < WidgetStyle.EFFECTS.length; i++) {
-                final int bit = 1 << i;
-                toggle(list, WidgetStyle.EFFECTS[i], (st.effects & bit) != 0, on -> {
-                    if (on) st.effects |= bit;
-                    else st.effects &= ~bit;
-                    commit();
-                });
-            }
-        });
-    }
-
     // ---------------------------------------------------------------- stickers and photos
 
     private boolean photoForBackground;
@@ -700,12 +1997,13 @@ public class DesignEditorActivity extends GlassActivity {
             design.style.texture = WidgetStyle.PHOTO;
             if (design.style.opacity < 60) design.style.opacity = 100;
             commit();
-            refreshSheet();
+            refreshPanel();
             return;
         }
         WidgetDesign.Element e = chosen();
         if (e == null || e.type != WidgetDesign.PHOTO) {
             e = new WidgetDesign.Element(WidgetDesign.PHOTO);
+            spread(e, 0.5f, 0.5f);
             e.w = 0.5f;
             e.h = Math.min(0.5f, design.aspect() * 0.8f);
             design.elements.add(e);
@@ -733,7 +2031,7 @@ public class DesignEditorActivity extends GlassActivity {
         } else if (request == PICK_PHOTO && data.getData() != null) {
             Uri u = data.getData();
             try {
-                Bitmap pic = Images.decode(this, u, 1000);
+                Bitmap pic = Images.decode(this, u, 1400);
                 if (pic != null) usePhoto(pic);
             } catch (java.io.IOException | RuntimeException e) {
                 show("That photo could not be opened.");
@@ -741,33 +2039,80 @@ public class DesignEditorActivity extends GlassActivity {
         }
     }
 
+    // ---------------------------------------------------------------- small views
+
+    /** A shape to add, drawn in the accent colour. */
+    static final class ShapeTile extends View {
+        private final int shape;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ShapeTile(Context c, int shape) {
+            super(c);
+            this.shape = shape;
+            setBackground(new Ui.Glass(Ui.dp(14), Ui.GLASS));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), m = Math.min(w, h) * 0.22f;
+            RectF b = new RectF(m, m, w - m, h - m);
+            if (shape == 3) b.set(m, h / 2 - Ui.dp(2), w - m, h / 2 + Ui.dp(2));
+            else if (shape == 2) b.set(m * 0.7f, h * 0.34f, w - m * 0.7f, h * 0.66f);
+            p.setColor(Theme.accent);
+            c.drawPath(WidgetDesign.shapePath(shape, b, w), p);
+        }
+    }
+
+    /** Six dots: hold and drag. */
+    static final class Grip extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Grip(Context c) {
+            super(c);
+            p.setColor(0xB3FFFFFF);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, g = Ui.dp(5), r = Ui.dp(1.8f);
+            for (int i = -1; i <= 1; i++) {
+                c.drawCircle(cx - g / 2 - r, cy + i * g * 1.3f, r, p);
+                c.drawCircle(cx + g / 2 + r, cy + i * g * 1.3f, r, p);
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- the board
 
-    /** The design, as large as fits, with everything on it movable. */
+    /**
+     * The design on a dark table, as large as fits times the zoom. One finger moves the chosen
+     * thing or, when zoomed in, the view; two fingers resize and turn the chosen thing, or zoom
+     * the view when nothing is chosen.
+     */
     final class DesignCanvas extends View {
         int selected = -1;
-        private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG), handle = new Paint(Paint.ANTI_ALIAS_FLAG),
+        float zoom = 1, panX, panY;
+        private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG), knob = new Paint(Paint.ANTI_ALIAS_FLAG),
                 guide = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG), shade = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final float handleR = Ui.dp(13);
+        private final float handleR = Ui.dp(9), rotateGap = Ui.dp(34);
         private final List<float[]> guides = new ArrayList<>();
         // Where the design sits on the board.
         float ox, oy, dw, dh;
-        // The background, kept while nothing about it changes.
         private Bitmap bg;
         private String bgKey;
-        // The gesture: 0 none, 1 move, 2 turn and resize, 3 widen, 4 pinch.
-        private int mode;
+        // The gesture: 0 none, 1 move, 2 corner, 3 side, 4 pinch the chosen, 5 turn, 6 pan, 7 pinch the view.
+        private int mode, which;
         private boolean moved;
-        private float grabX, grabY, startSpan, startAngle, startW, startSize, startH, startTurn, downX, downY;
+        private float grabX, grabY, startSpan, startAngle, startW, startSize, startH, startTurn, downX, downY, startCx, startCy;
+        private float startZoom, startPanX, startPanY, startMidX, startMidY;
+        private final float[] anchor = new float[2], startCorner = new float[2];
         private long lastTap;
         private int lastTapOn = -1;
 
         DesignCanvas(Context c) {
             super(c);
             frame.setStyle(Paint.Style.STROKE);
-            frame.setStrokeWidth(Ui.dp(1.5f));
-            frame.setColor(0xFFFFFFFF);
-            frame.setPathEffect(new DashPathEffect(new float[] {Ui.dp(5), Ui.dp(4)}, 0));
+            frame.setStrokeWidth(Ui.dp(2));
             guide.setColor(0xE6F06292);
             guide.setStrokeWidth(Ui.dp(1));
             edge.setStyle(Paint.Style.STROKE);
@@ -775,69 +2120,167 @@ public class DesignEditorActivity extends GlassActivity {
             edge.setColor(0x55FFFFFF);
             edge.setPathEffect(new DashPathEffect(new float[] {Ui.dp(6), Ui.dp(6)}, 0));
             shade.setColor(0x40000000);
-            setContentDescription("Your widget. Touch a part to choose it.");
+            setContentDescription("Your design. Touch something to choose it.");
         }
 
-        private void place() {
+        void place() {
             float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
             float a = design.aspect();
-            dw = Math.min(w * 0.94f, h * 0.94f / a);
+            float fit = Math.min(w * 0.92f, h * 0.92f / a);
+            dw = fit * zoom;
             dh = dw * a;
-            ox = (w - dw) / 2;
-            oy = (h - dh) / 2;
+            ox = (w - dw) / 2 + panX;
+            oy = (h - dh) / 2 + panY;
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            post(DesignEditorActivity.this::updateZoomLabel);
         }
 
         @Override
         protected void onDraw(Canvas c) {
             if (getWidth() <= 0) return;
             place();
+            if (presenting) c.drawColor(0xFF000000);
             Context ctx = getContext();
-            float radius = Math.min(dw, dh) * 0.09f;
+            float radius = design.radius(dw, dh);
             c.drawRoundRect(ox + Ui.dp(2), oy + Ui.dp(6), ox + dw + Ui.dp(2), oy + dh + Ui.dp(6), radius, radius, shade);
-            String key = design.style.toJson() + "|" + Math.round(dw) + "x" + Math.round(dh);
+            String key = design.style.toJson() + "|" + Math.round(dw) + "x" + Math.round(dh) + "|" + design.widget;
             if (bg == null || !key.equals(bgKey)) {
                 bg = design.style.background(ctx, Math.max(1, Math.round(dw)), Math.max(1, Math.round(dh)), radius);
                 bgKey = key;
             }
             c.drawBitmap(bg, ox, oy, null);
-            c.drawRoundRect(ox, oy, ox + dw, oy + dh, radius, radius, edge);
+            if (design.widget) c.drawRoundRect(ox, oy, ox + dw, oy + dh, radius, radius, edge);
             c.save();
             c.translate(ox, oy);
-            for (WidgetDesign.Element e : design.elements) WidgetDesign.drawElement(ctx, c, e, dw, dh);
+            c.clipRect(design.widget ? -dw : 0, design.widget ? -dh : 0, design.widget ? dw * 2 : dw, design.widget ? dh * 2 : dh);
+            for (WidgetDesign.Element e : design.elements) if (!e.hidden) WidgetDesign.drawElement(ctx, c, e, dw, dh);
+            c.restore();
+            c.save();
+            c.translate(ox, oy);
             for (float[] g : guides) c.drawLine(g[0], g[1], g[2], g[3], guide);
-            WidgetDesign.Element e = chosen();
+            WidgetDesign.Element e = presenting ? null : chosen();
             if (e != null) {
                 RectF b = WidgetDesign.box(ctx, e, dw, dh);
-                b.inset(-Ui.dp(4), -Ui.dp(4));
                 c.save();
-                c.rotate(e.ticks() ? 0 : e.angle, b.centerX(), b.centerY());
+                c.rotate(turn(e), b.centerX(), b.centerY());
+                frame.setColor(e.locked ? 0xCCFFFFFF : Theme.accent);
+                if (e.locked) frame.setPathEffect(new DashPathEffect(new float[] {Ui.dp(5), Ui.dp(4)}, 0));
+                else frame.setPathEffect(null);
                 c.drawRect(b, frame);
-                knob(c, b.right, b.bottom, handleR, true);
-                if (widens(e)) knob(c, b.right, b.centerY(), handleR * 0.72f, false);
+                if (!e.locked && mode != 1) {
+                    for (float[] k : corners(b)) dot(c, k[0], k[1]);
+                    for (int s = 0; s < 4; s++) if (side(e, s)) pill(c, b, s);
+                    if (!e.ticks()) turnButton(c, b.centerX(), b.bottom + rotateGap);
+                }
                 c.restore();
             }
             c.restore();
+            placeFloatBar(e);
         }
 
-        private void knob(Canvas c, float x, float y, float r, boolean dot) {
-            handle.setColor(0x66000000);
-            c.drawCircle(x, y, r + Ui.dp(1.5f), handle);
-            handle.setColor(0xFFFFFFFF);
-            c.drawCircle(x, y, r, handle);
-            if (dot) {
-                handle.setColor(Ui.OCHRE);
-                c.drawCircle(x, y, r * 0.42f, handle);
+        private float turn(WidgetDesign.Element e) { return e.ticks() ? 0 : e.angle; }
+
+        private float[][] corners(RectF b) {
+            return new float[][] {{b.left, b.top}, {b.right, b.top}, {b.right, b.bottom}, {b.left, b.bottom}};
+        }
+
+        /** Which sides have a handle: 0 left, 1 top, 2 right, 3 bottom. */
+        private boolean side(WidgetDesign.Element e, int s) {
+            if (e.type == WidgetDesign.STICKER) return false;
+            if (s == 0 || s == 2) return true;
+            return (e.type == WidgetDesign.SHAPE && e.shape != 3) || e.type == WidgetDesign.PHOTO;
+        }
+
+        private void dot(Canvas c, float x, float y) {
+            knob.setColor(0x55000000);
+            c.drawCircle(x, y + Ui.dp(1), handleR + Ui.dp(1.5f), knob);
+            knob.setColor(0xFFFFFFFF);
+            c.drawCircle(x, y, handleR, knob);
+        }
+
+        private void pill(Canvas c, RectF b, int s) {
+            float l = Ui.dp(20), t = Ui.dp(7);
+            float x = s == 0 ? b.left : s == 2 ? b.right : b.centerX();
+            float y = s == 1 ? b.top : s == 3 ? b.bottom : b.centerY();
+            boolean across = s == 1 || s == 3;
+            RectF r = across ? new RectF(x - l / 2, y - t / 2, x + l / 2, y + t / 2) : new RectF(x - t / 2, y - l / 2, x + t / 2, y + l / 2);
+            knob.setColor(0x55000000);
+            c.drawRoundRect(r.left - Ui.dp(1), r.top, r.right + Ui.dp(1), r.bottom + Ui.dp(2), t, t, knob);
+            knob.setColor(0xFFFFFFFF);
+            c.drawRoundRect(r, t / 2, t / 2, knob);
+        }
+
+        private void turnButton(Canvas c, float x, float y) {
+            float r = Ui.dp(15);
+            knob.setColor(0x55000000);
+            c.drawCircle(x, y + Ui.dp(1), r + Ui.dp(1.5f), knob);
+            knob.setColor(0xFFFFFFFF);
+            c.drawCircle(x, y, r, knob);
+            Paint a = new Paint(Paint.ANTI_ALIAS_FLAG);
+            a.setStyle(Paint.Style.STROKE);
+            a.setStrokeWidth(Ui.dp(1.8f));
+            a.setColor(0xFF22170F);
+            float q = r * 0.5f;
+            c.drawArc(x - q, y - q, x + q, y + q, -60, 280, false, a);
+            Path head = new Path();
+            double ang = Math.toRadians(-60);
+            float hx = x + (float) Math.cos(ang) * q, hy = y + (float) Math.sin(ang) * q;
+            head.moveTo(hx - Ui.dp(4), hy - Ui.dp(1));
+            head.lineTo(hx, hy);
+            head.lineTo(hx - Ui.dp(1), hy + Ui.dp(4));
+            c.drawPath(head, a);
+        }
+
+        /** Puts the little bar over the chosen thing, or under it when there is no room above. */
+        private void placeFloatBar(WidgetDesign.Element e) {
+            if (e == null || mode != 0 || presenting || gridShown()) {
+                if (floatBar.getVisibility() != View.GONE) floatBar.setVisibility(View.GONE);
+                return;
+            }
+            RectF b = new RectF(turnedBox(e, dw, dh));
+            b.offset(ox + getLeft(), oy + getTop());
+            float w = Ui.dp(FLOAT_W), h = Ui.dp(48);
+            float x = Math.max(getLeft() + Ui.dp(4), Math.min(getRight() - w - Ui.dp(4), b.centerX() - w / 2));
+            float y = b.top - h - Ui.dp(14);
+            if (y < getTop() + Ui.dp(4)) y = Math.min(getBottom() - h - Ui.dp(4), b.bottom + rotateGap + Ui.dp(24));
+            if (floatBar.getTranslationX() != x) floatBar.setTranslationX(x);
+            if (floatBar.getTranslationY() != y) floatBar.setTranslationY(y);
+            lockBtn.setContentDescription(e.locked ? "Unlock" : "Lock");
+            if (lockBtn.getTag() == null || (boolean) lockBtn.getTag() != e.locked) {
+                lockBtn.setTag(e.locked);
+                floatBar.removeViewAt(0);
+                lockBtn = icon(e.locked ? GlyphIcon.LOCK : GlyphIcon.UNLOCK, e.locked ? "Unlock" : "Lock", DesignEditorActivity.this::toggleLock);
+                lockBtn.setTag(e.locked);
+                floatBar.addView(lockBtn, 0, new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));
+            }
+            if (floatBar.getVisibility() != View.VISIBLE) {
+                floatBar.setVisibility(View.VISIBLE);
+                floatBar.bringToFront();
             }
         }
 
-        private boolean widens(WidgetDesign.Element e) { return e.type != WidgetDesign.STICKER; }
-
-        /** A point on the design, turned into the part's own upright frame. */
+        /** A point on the design, turned into the thing's own upright frame. */
         private float[] local(WidgetDesign.Element e, RectF b, float x, float y) {
             float[] pt = {x, y};
-            if (!e.ticks() && e.angle != 0) {
+            if (turn(e) != 0) {
                 Matrix m = new Matrix();
-                m.setRotate(-e.angle, b.centerX(), b.centerY());
+                m.setRotate(-turn(e), b.centerX(), b.centerY());
+                m.mapPoints(pt);
+            }
+            return pt;
+        }
+
+        /** A point in the thing's upright frame, back on the design. */
+        private float[] world(WidgetDesign.Element e, RectF b, float x, float y) {
+            float[] pt = {x, y};
+            if (turn(e) != 0) {
+                Matrix m = new Matrix();
+                m.setRotate(turn(e), b.centerX(), b.centerY());
                 m.mapPoints(pt);
             }
             return pt;
@@ -846,37 +2289,62 @@ public class DesignEditorActivity extends GlassActivity {
         int hit(float x, float y) {
             for (int i = design.elements.size() - 1; i >= 0; i--) {
                 WidgetDesign.Element e = design.elements.get(i);
+                if (e.hidden) continue;
                 RectF b = WidgetDesign.box(getContext(), e, dw, dh);
                 float[] pt = local(e, b, x, y);
-                b.inset(-Ui.dp(8), -Ui.dp(8));
+                b.inset(-Ui.dp(6), -Ui.dp(6));
                 if (b.contains(pt[0], pt[1])) return i;
             }
             return -1;
         }
 
-        /** Which handle of the chosen part is under a point: 2 the corner, 3 the side, else 0. */
+        /** Which handle of the chosen thing is under a point: 2 corner, 3 side, 5 the turn button; else 0. */
         int handleAt(float x, float y) {
             WidgetDesign.Element e = chosen();
-            if (e == null) return 0;
+            if (e == null || e.locked) return 0;
             RectF b = WidgetDesign.box(getContext(), e, dw, dh);
             float[] pt = local(e, b, x, y);
-            b.inset(-Ui.dp(4), -Ui.dp(4));
-            if (Math.hypot(pt[0] - b.right, pt[1] - b.bottom) < handleR * 1.9f) return 2;
-            if (widens(e) && Math.hypot(pt[0] - b.right, pt[1] - b.centerY()) < handleR * 1.7f) return 3;
+            float reach = Ui.dp(22);
+            if (!e.ticks() && Math.hypot(pt[0] - b.centerX(), pt[1] - (b.bottom + rotateGap)) < reach) return 5;
+            float[][] cs = corners(b);
+            for (int i = 0; i < 4; i++) if (Math.hypot(pt[0] - cs[i][0], pt[1] - cs[i][1]) < reach) {
+                which = i;
+                return 2;
+            }
+            float[][] mids = {{b.left, b.centerY()}, {b.centerX(), b.top}, {b.right, b.centerY()}, {b.centerX(), b.bottom}};
+            for (int s = 0; s < 4; s++) if (side(e, s) && Math.hypot(pt[0] - mids[s][0], pt[1] - mids[s][1]) < reach) {
+                which = s;
+                return 3;
+            }
             return 0;
         }
 
-        /** Corner handle, on screen, for the tests. */
-        float[] cornerOnScreen() {
+        /** The bottom right corner handle, on screen, for the tests. */
+        float[] cornerOnScreen() { return handleOnScreen(2); }
+
+        /** A corner handle (0 top left, clockwise), on screen. */
+        float[] handleOnScreen(int corner) {
             WidgetDesign.Element e = chosen();
             RectF b = WidgetDesign.box(getContext(), e, dw, dh);
-            b.inset(-Ui.dp(4), -Ui.dp(4));
-            float[] pt = {b.right, b.bottom};
-            if (!e.ticks()) {
-                Matrix m = new Matrix();
-                m.setRotate(e.angle, b.centerX(), b.centerY());
-                m.mapPoints(pt);
-            }
+            float[] k = corners(b)[corner];
+            float[] pt = world(e, b, k[0], k[1]);
+            return new float[] {pt[0] + ox, pt[1] + oy};
+        }
+
+        /** The turn button, on screen. */
+        float[] turnOnScreen() {
+            WidgetDesign.Element e = chosen();
+            RectF b = WidgetDesign.box(getContext(), e, dw, dh);
+            float[] pt = world(e, b, b.centerX(), b.bottom + rotateGap);
+            return new float[] {pt[0] + ox, pt[1] + oy};
+        }
+
+        /** A side handle (0 left, 1 top, 2 right, 3 bottom), on screen. */
+        float[] sideOnScreen(int s) {
+            WidgetDesign.Element e = chosen();
+            RectF b = WidgetDesign.box(getContext(), e, dw, dh);
+            float[][] mids = {{b.left, b.centerY()}, {b.centerX(), b.top}, {b.right, b.centerY()}, {b.centerX(), b.bottom}};
+            float[] pt = world(e, b, mids[s][0], mids[s][1]);
             return new float[] {pt[0] + ox, pt[1] + oy};
         }
 
@@ -884,6 +2352,13 @@ public class DesignEditorActivity extends GlassActivity {
         public boolean onTouchEvent(MotionEvent ev) {
             place();
             float x = ev.getX() - ox, y = ev.getY() - oy;
+            if (presenting) {
+                if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                    if (ev.getX() > getWidth() / 2f) goToPage(design.current + 1);
+                    else goToPage(design.current - 1);
+                }
+                return true;
+            }
             WidgetDesign.Element e = chosen();
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
@@ -894,24 +2369,48 @@ public class DesignEditorActivity extends GlassActivity {
                     int h = handleAt(x, y);
                     if (h != 0 && e != null) {
                         mode = h;
+                        RectF b = WidgetDesign.box(getContext(), e, dw, dh);
                         startW = e.w;
                         startSize = e.size;
                         startH = e.h;
                         startTurn = e.angle;
-                        startSpan = (float) Math.hypot(x - e.x * dw, y - e.y * dh);
-                        startAngle = (float) Math.toDegrees(Math.atan2(y - e.y * dh, x - e.x * dw));
+                        startCx = b.centerX();
+                        startCy = b.centerY();
+                        if (h == 2) {
+                            float[][] cs = corners(b);
+                            float[] o = world(e, b, cs[(which + 2) % 4][0], cs[(which + 2) % 4][1]);
+                            float[] s = world(e, b, cs[which][0], cs[which][1]);
+                            anchor[0] = o[0];
+                            anchor[1] = o[1];
+                            startCorner[0] = s[0];
+                            startCorner[1] = s[1];
+                        } else if (h == 3) {
+                            // The opposite side stays where it is.
+                            float[][] mids = {{b.left, b.centerY()}, {b.centerX(), b.top}, {b.right, b.centerY()}, {b.centerX(), b.bottom}};
+                            float[] o = world(e, b, mids[(which + 2) % 4][0], mids[(which + 2) % 4][1]);
+                            anchor[0] = o[0];
+                            anchor[1] = o[1];
+                        } else if (h == 5) {
+                            startAngle = (float) Math.toDegrees(Math.atan2(y - startCy, x - startCx));
+                        }
+                        invalidate();
                         return true;
                     }
                     int i = hit(x, y);
                     if (i != selected) {
                         selected = i;
                         refreshTools();
+                        refreshPanel();
                     }
                     e = chosen();
-                    if (e != null) {
+                    if (e != null && !e.locked) {
                         mode = 1;
                         grabX = e.x * dw - x;
                         grabY = e.y * dh - y;
+                    } else if (e == null && zoom > 1.001f) {
+                        mode = 6;
+                        startPanX = panX;
+                        startPanY = panY;
                     } else {
                         mode = 0;
                     }
@@ -919,41 +2418,69 @@ public class DesignEditorActivity extends GlassActivity {
                     return true;
                 }
                 case MotionEvent.ACTION_POINTER_DOWN: {
-                    if (e == null || ev.getPointerCount() < 2) return true;
-                    mode = 4;
+                    if (ev.getPointerCount() < 2) return true;
                     startSpan = span(ev);
                     startAngle = angle(ev);
-                    startW = e.w;
-                    startSize = e.size;
-                    startH = e.h;
-                    startTurn = e.angle;
+                    if (e != null && !e.locked) {
+                        mode = 4;
+                        startW = e.w;
+                        startSize = e.size;
+                        startH = e.h;
+                        startTurn = e.angle;
+                    } else {
+                        mode = 7;
+                        startZoom = zoom;
+                        startPanX = panX;
+                        startPanY = panY;
+                        startMidX = (ev.getX(0) + ev.getX(1)) / 2;
+                        startMidY = (ev.getY(0) + ev.getY(1)) / 2;
+                    }
                     return true;
                 }
                 case MotionEvent.ACTION_MOVE: {
-                    if (e == null || mode == 0) return true;
+                    if (mode == 0) return true;
                     if (Math.hypot(x - downX, y - downY) > Ui.dp(3)) moved = true;
                     guides.clear();
+                    if (mode == 6) {
+                        panX = startPanX + (x - downX);
+                        panY = startPanY + (y - downY);
+                        invalidate();
+                        return true;
+                    }
+                    if (mode == 7 && ev.getPointerCount() >= 2) {
+                        zoom = clamp(startZoom * span(ev) / Math.max(1, startSpan), 0.25f, 4f);
+                        float mx = (ev.getX(0) + ev.getX(1)) / 2, my = (ev.getY(0) + ev.getY(1)) / 2;
+                        panX = startPanX + mx - startMidX;
+                        panY = startPanY + my - startMidY;
+                        if (zoom <= 1.001f) panX = panY = 0;
+                        invalidate();
+                        updateZoomLabel();
+                        return true;
+                    }
+                    if (e == null) return true;
                     if (mode == 1 && moved) {
                         e.x = (x + grabX) / dw;
                         e.y = (y + grabY) / dh;
                         snap(e);
                     } else if (mode == 2) {
-                        float d = (float) Math.hypot(x - e.x * dw, y - e.y * dh);
-                        float a = (float) Math.toDegrees(Math.atan2(y - e.y * dh, x - e.x * dw));
-                        scale(e, d / Math.max(1, startSpan));
-                        if (!e.ticks()) e.angle = straighten(startTurn + a - startAngle);
+                        // From the opposite corner, which stays put.
+                        float vx = startCorner[0] - anchor[0], vy = startCorner[1] - anchor[1];
+                        float s = ((x - anchor[0]) * vx + (y - anchor[1]) * vy) / Math.max(1, vx * vx + vy * vy);
+                        s = scale(e, s);
+                        e.x = (anchor[0] + (startCx - anchor[0]) * s) / dw;
+                        e.y = (anchor[1] + (startCy - anchor[1]) * s) / dh;
                     } else if (mode == 3) {
-                        // Wider or narrower, from the side: the other side stays put.
-                        RectF b = WidgetDesign.box(getContext(), e, dw, dh);
-                        float[] pt = local(e, b, x, y);
-                        float oldW = e.w * dw;
-                        float left = b.centerX() - oldW / 2;
-                        float nw = Math.min(1.5f * dw, Math.max(Ui.dp(24), pt[0] - left));
-                        float shift = (nw - oldW) / 2;
-                        double rad = Math.toRadians(e.ticks() ? 0 : e.angle);
-                        e.w = nw / dw;
-                        e.x = (b.centerX() + shift * (float) Math.cos(rad)) / dw;
-                        e.y = (b.centerY() + shift * (float) Math.sin(rad)) / dh;
+                        double rad = Math.toRadians(turn(e) + (which == 1 || which == 3 ? 90 : 0));
+                        float ux = (float) Math.cos(rad), uy = (float) Math.sin(rad);
+                        float sign = which >= 2 ? 1 : -1;
+                        float len = Math.max(Ui.dp(12), sign * ((x - anchor[0]) * ux + (y - anchor[1]) * uy));
+                        if (which == 0 || which == 2) e.w = Math.min(3f, len / dw);
+                        else e.h = Math.min(6f, len / dw);
+                        e.x = (anchor[0] + sign * ux * len / 2) / dw;
+                        e.y = (anchor[1] + sign * uy * len / 2) / dh;
+                    } else if (mode == 5) {
+                        float a = (float) Math.toDegrees(Math.atan2(y - startCy, x - startCx));
+                        e.angle = straighten(startTurn + a - startAngle);
                     } else if (mode == 4 && ev.getPointerCount() >= 2) {
                         scale(e, span(ev) / Math.max(1, startSpan));
                         if (!e.ticks()) e.angle = straighten(startTurn + angle(ev) - startAngle);
@@ -963,22 +2490,27 @@ public class DesignEditorActivity extends GlassActivity {
                 }
                 case MotionEvent.ACTION_UP: {
                     guides.clear();
-                    if (moved || mode == 2 || mode == 3 || mode == 4) {
-                        if (moved || mode != 1) commit();
+                    int was = mode;
+                    mode = 0;
+                    if (was == 6 || was == 7) {
+                        invalidate();
+                        return true;
+                    }
+                    if (moved || was >= 2) {
+                        commit();
                     } else if (e != null) {
                         // A second tap on text opens it for writing.
                         long now = android.os.SystemClock.uptimeMillis();
-                        if (lastTapOn == selected && now - lastTap < 400 && e.type == WidgetDesign.TEXT) openSheet(textPage(e));
+                        if (lastTapOn == selected && now - lastTap < 400 && e.type == WidgetDesign.TEXT && !e.locked) openSheet(textPage(e));
                         lastTap = now;
                         lastTapOn = selected;
                     }
-                    mode = 0;
                     invalidate();
                     return true;
                 }
                 case MotionEvent.ACTION_CANCEL:
                     guides.clear();
-                    if (moved) commit();
+                    if (moved && mode >= 1 && mode <= 5) commit();
                     mode = 0;
                     invalidate();
                     return true;
@@ -987,52 +2519,71 @@ public class DesignEditorActivity extends GlassActivity {
             }
         }
 
-        private void scale(WidgetDesign.Element e, float by) {
-            by = Math.max(0.1f, Math.min(10f, by));
-            e.w = clamp(startW * by, 0.04f, 1.6f);
-            e.size = clamp(startSize * by, 0.012f, 0.8f);
-            e.h = clamp(startH * by, 0.004f, 3f);
+        /** Scales from the start of the gesture; returns the share used, after the limits. */
+        private float scale(WidgetDesign.Element e, float by) {
+            by = Math.max(0.05f, Math.min(20f, by));
+            float lo = Ui.dp(12) / Math.max(1, dw);
+            by = Math.max(by, lo / Math.max(0.0001f, startW));
+            by = Math.min(by, 3f / Math.max(0.0001f, startW));
+            e.w = startW * by;
+            e.size = Math.max(0.004f, startSize * by);
+            e.h = Math.max(0.002f, startH * by);
+            return by;
         }
 
-        /** Lines things up with the middle, the edges and the other parts, and shows the line. */
+        /** Lines things up with the page's middle and edges and with the other things, and shows the line. */
         private void snap(WidgetDesign.Element e) {
             float tol = Ui.dp(7);
             RectF b = WidgetDesign.box(getContext(), e, dw, dh);
-            float[] xs = {dw / 2, dw * 0.06f + b.width() / 2, dw * 0.94f - b.width() / 2};
-            float[] ys = {dh / 2, dh * 0.08f + b.height() / 2, dh * 0.92f - b.height() / 2};
+            float hw = b.width() / 2, hh = b.height() / 2;
             float cx = e.x * dw, cy = e.y * dh;
-            float bestX = Float.NaN, bestY = Float.NaN, guideX = 0, guideY = 0;
-            for (int i = 0; i < xs.length; i++) if (Math.abs(cx - xs[i]) < tol) {
-                bestX = xs[i];
-                guideX = i == 0 ? dw / 2 : i == 1 ? dw * 0.06f : dw * 0.94f;
-                break;
-            }
-            for (int i = 0; i < ys.length; i++) if (Math.abs(cy - ys[i]) < tol) {
-                bestY = ys[i];
-                guideY = i == 0 ? dh / 2 : i == 1 ? dh * 0.08f : dh * 0.92f;
-                break;
-            }
+            ArrayList<Float> tx = new ArrayList<>(), ty = new ArrayList<>();
+            tx.add(dw / 2);
+            ty.add(dh / 2);
+            tx.add(0f);
+            tx.add(dw);
+            ty.add(0f);
+            ty.add(dh);
             for (WidgetDesign.Element o : design.elements) {
-                if (o == e) continue;
-                if (Float.isNaN(bestX) && Math.abs(cx - o.x * dw) < tol) {
-                    bestX = o.x * dw;
-                    guideX = bestX;
+                if (o == e || o.hidden) continue;
+                RectF ob = WidgetDesign.box(getContext(), o, dw, dh);
+                tx.add(ob.centerX());
+                tx.add(ob.left);
+                tx.add(ob.right);
+                ty.add(ob.centerY());
+                ty.add(ob.top);
+                ty.add(ob.bottom);
+            }
+            float[] offX = {0, -hw, hw}, offY = {0, -hh, hh};
+            float bestX = Float.NaN, lineX = 0, distX = tol, bestY = Float.NaN, lineY = 0, distY = tol;
+            for (int k = 0; k < 3; k++) {
+                for (float t : tx) {
+                    float d = Math.abs(cx + offX[k] - t);
+                    if (d < distX) {
+                        distX = d;
+                        bestX = t - offX[k];
+                        lineX = t;
+                    }
                 }
-                if (Float.isNaN(bestY) && Math.abs(cy - o.y * dh) < tol) {
-                    bestY = o.y * dh;
-                    guideY = bestY;
+                for (float t : ty) {
+                    float d = Math.abs(cy + offY[k] - t);
+                    if (d < distY) {
+                        distY = d;
+                        bestY = t - offY[k];
+                        lineY = t;
+                    }
                 }
             }
             if (!Float.isNaN(bestX)) {
                 e.x = bestX / dw;
-                guides.add(new float[] {guideX, 0, guideX, dh});
+                guides.add(new float[] {lineX, 0, lineX, dh});
             }
             if (!Float.isNaN(bestY)) {
                 e.y = bestY / dh;
-                guides.add(new float[] {0, guideY, dw, guideY});
+                guides.add(new float[] {0, lineY, dw, lineY});
             }
-            e.x = clamp(e.x, -0.2f, 1.2f);
-            e.y = clamp(e.y, -0.2f, 1.2f);
+            e.x = clamp(e.x, -0.5f, 1.5f);
+            e.y = clamp(e.y, -0.5f, 1.5f);
         }
 
         private float span(MotionEvent e) { return (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)); }

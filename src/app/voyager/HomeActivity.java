@@ -67,7 +67,8 @@ public class HomeActivity extends GlassActivity {
             new Tool(GlyphIcon.WRITE, "Write", "Documents, like Word", WriteActivity.class, DOCUMENTS, 0xF04D6573, 0xF024323B, 0xFFD8E8EF),
             new Tool(GlyphIcon.PLAY, "Videos", "Play here or on a monitor", PlayerActivity.class, VIDEOS, 0xF06A3A50, 0xF0331828, 0xFFF2C9DA),
             new Tool(GlyphIcon.CALENDAR, "Calendar", "Events and reminders", CalendarActivity.class, PLANS, 0xF0A8643A, 0xF0502A14, 0xFFFFD9B5),
-            new Tool(GlyphIcon.NOTE, "Notes", "Notes and checklists", NotesActivity.class, PLANS, 0xF06B7F4A, 0xF0323D20, 0xFFE4EDC9)};
+            new Tool(GlyphIcon.NOTE, "Notes", "Notes and checklists", NotesActivity.class, PLANS, 0xF06B7F4A, 0xF0323D20, 0xFFE4EDC9),
+            new Tool(GlyphIcon.SHAPES, "Craft", "Posters, cards and widgets", WidgetMakerActivity.class, PHOTOS, 0xF08A4E7A, 0xF0402038, 0xFFF6D4EA)};
 
     private static final int OPEN_FILE = 41;
 
@@ -758,7 +759,7 @@ public class HomeActivity extends GlassActivity {
             int placed = placedWidgets().size();
             row(list, "Widgets", placed == 0 ? "None yet" : placed == 1 ? "1 on your home screen" : placed + " on your home screen",
                     () -> push(widgetsPage()));
-            row(list, "Widget maker", "Design your own widget", () -> startActivity(new Intent(this, WidgetMakerActivity.class)));
+            row(list, "Widget maker", "Design your own widget in Craft", () -> startActivity(new Intent(this, WidgetMakerActivity.class).putExtra(WidgetMakerActivity.WIDGETS, true)));
             row(list, "Stickers", "Make your own", () -> startActivity(new Intent(this, StickerPickerActivity.class)));
             action(list, "Back to the original look", () -> {
                 Theme.reset(this);
@@ -802,7 +803,7 @@ public class HomeActivity extends GlassActivity {
                 np.bottomMargin = Ui.dp(8);
                 list.addView(none, np);
             }
-            action(list, "Design your own in the widget maker", () -> startActivity(new Intent(this, WidgetMakerActivity.class)));
+            action(list, "Design your own in Craft", () -> startActivity(new Intent(this, WidgetMakerActivity.class).putExtra(WidgetMakerActivity.WIDGETS, true)));
             android.appwidget.AppWidgetManager m = android.appwidget.AppWidgetManager.getInstance(this);
             if (m != null && m.isRequestPinAppWidgetSupported()) {
                 for (Class<?> k : Widgets.ALL) action(list, "Add " + WidgetStyleActivity.nameOf(k) + " to the home screen", () -> {
