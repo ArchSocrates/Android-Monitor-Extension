@@ -1144,7 +1144,7 @@ public class HomeActivity extends GlassActivity {
         menuRow(GlyphIcon.BRUSH, "Personalise", this::openPersonalise);
         menuRow(GlyphIcon.MONITOR, "Cast to TV", this::castToTv);
         menuRow(GlyphIcon.MONITOR, "Diagnostics", () -> startActivity(new Intent(this, DisplayDiagnosticsActivity.class)));
-        menuRow(GlyphIcon.CHECK, "About Voyager", () -> show("Voyager " + version() + ". Works offline; nothing leaves your phone."));
+        menuRow(GlyphIcon.CHECK, "About Voyager", () -> show("Voyager " + version() + ". Works offline; nothing leaves your phone. Stickers: Fluent Emoji by Microsoft, MIT licence."));
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Ui.dp(260), -2, Gravity.TOP | Gravity.END);
         p.topMargin = Ui.dp(20 + 60);
         p.rightMargin = Ui.dp(Ui.compact(this) ? 20 : 36);
