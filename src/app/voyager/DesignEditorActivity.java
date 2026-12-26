@@ -3810,9 +3810,9 @@ public class DesignEditorActivity extends GlassActivity {
             for (int i = 0; i < WidgetStyle.EFFECTS.length; i++) {
                 final int bit = 1 << i;
                 toggle(list, WidgetStyle.EFFECTS[i], (st.effects & bit) != 0, on -> {
-                    if (on) st.effects |= bit;
-                    else st.effects &= ~bit;
+                    st.turn(bit, on);
                     commit();
+                    if (bit == WidgetStyle.LIQUID) refreshPanel();
                 });
             }
             if (!design.widget && design.pages.size() > 1) {

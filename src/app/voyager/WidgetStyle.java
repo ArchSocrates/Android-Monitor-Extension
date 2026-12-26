@@ -27,8 +27,15 @@ import java.util.Random;
 final class WidgetStyle {
     static final String[] TEXTURES = {"Smooth", "Frosted", "Grain", "Paper", "Linen", "Carbon", "Dots", "Stripes", "Waves", "Stars", "Your photo"};
     static final int SMOOTH = 0, FROSTED = 1, GRAIN = 2, PAPER = 3, LINEN = 4, CARBON = 5, DOTS = 6, STRIPES = 7, WAVES = 8, STARS = 9, PHOTO = 10;
-    static final String[] EFFECTS = {"Gradient", "Sheen", "Glow", "Shadow", "Aurora", "Outline"};
-    static final int GRADIENT = 1, SHEEN = 2, GLOW = 4, SHADOW = 8, AURORA = 16, OUTLINE = 32;
+    static final String[] EFFECTS = {"Gradient", "Sheen", "Glow", "Shadow", "Aurora", "Outline", "Liquid glass"};
+    static final int GRADIENT = 1, SHEEN = 2, GLOW = 4, SHADOW = 8, AURORA = 16, OUTLINE = 32, LIQUID = 64;
+
+    /** Turns an effect on or off. Liquid glass is clear, so turning it on lets the home screen show through. */
+    void turn(int bit, boolean on) {
+        if (on) effects |= bit;
+        else effects &= ~bit;
+        if (bit == LIQUID && on && opacity > 55) opacity = 35;
+    }
     static final String[] INKS = {"Automatic", "Light", "Dark"};
     static final int INK_AUTO = 0, INK_LIGHT = 1, INK_DARK = 2;
 
@@ -175,6 +182,15 @@ final class WidgetStyle {
                 cv.drawRect(box, p);
                 p.setShader(null);
             }
+        } else if ((effects & LIQUID) != 0) {
+            // Clear glass: the colour as a light tint, a little milky, brighter at the top.
+            int tint = Theme.mix(color | 0xFF000000, 0xFFFFFFFF, 0.3f);
+            int a = Math.round(alpha * 0.7f) + 18;
+            p.setShader(new LinearGradient(0, 0, 0, h, (tint & 0x00FFFFFF) | (Math.min(255, a + 22) << 24),
+                    (tint & 0x00FFFFFF) | (Math.max(0, a - 8) << 24), Shader.TileMode.CLAMP));
+            cv.drawRect(box, p);
+            p.setShader(null);
+            texture(cv, w, h, alpha);
         } else {
             int base = (color & 0x00FFFFFF) | (alpha << 24);
             if ((effects & GRADIENT) != 0) {
@@ -334,7 +350,9 @@ final class WidgetStyle {
             }
             p.setStyle(Paint.Style.FILL);
         }
-        if ((effects & OUTLINE) != 0) {
+        if ((effects & LIQUID) != 0) {
+            liquid(cv, w, h, radius);
+        } else if ((effects & OUTLINE) != 0) {
             p.setStyle(Paint.Style.STROKE);
             float sw = Math.max(2, unit * 0.014f);
             p.setStrokeWidth(sw);
@@ -350,6 +368,60 @@ final class WidgetStyle {
             cv.drawRoundRect(new RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), radius, radius, p);
             p.setStyle(Paint.Style.FILL);
         }
+    }
+
+    /**
+     * The edge of a thick, clear piece of glass: light caught in a band just inside the rim, bright
+     * where it faces the light (top left) and its opposite corner, faint on the sides, with a crisp
+     * line at the very edge and a soft shine near the top.
+     */
+    static void liquid(Canvas cv, int w, int h, float radius) {
+        float unit = Math.min(w, h);
+        float cx = w / 2f, cy = h / 2f;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // Light round the edge: two bright arcs facing each other, dim between.
+        int[] around = {0xE6FFFFFF, 0x40FFFFFF, 0x26FFFFFF, 0xB3FFFFFF, 0x40FFFFFF, 0x26FFFFFF, 0xE6FFFFFF};
+        float[] at = {0f, 0.17f, 0.33f, 0.5f, 0.67f, 0.83f, 1f};
+        android.graphics.SweepGradient sweep = new android.graphics.SweepGradient(cx, cy, around, at);
+        Matrix turn = new Matrix();
+        turn.setRotate(225, cx, cy);
+        sweep.setLocalMatrix(turn);
+        // The thick band inside the edge, soft.
+        float band = Math.max(2, unit * 0.045f);
+        p.setStyle(Paint.Style.STROKE);
+        p.setShader(sweep);
+        p.setStrokeWidth(band);
+        p.setAlpha(95);
+        p.setMaskFilter(new android.graphics.BlurMaskFilter(band * 0.8f, android.graphics.BlurMaskFilter.Blur.NORMAL));
+        RectF in = new RectF(band / 2, band / 2, w - band / 2, h - band / 2);
+        cv.drawRoundRect(in, Math.max(0, radius - band / 2), Math.max(0, radius - band / 2), p);
+        p.setMaskFilter(null);
+        // The crisp edge itself.
+        float line = Math.max(1.5f, unit * 0.007f);
+        p.setAlpha(255);
+        p.setStrokeWidth(line);
+        RectF edge = new RectF(line / 2, line / 2, w - line / 2, h - line / 2);
+        cv.drawRoundRect(edge, Math.max(0, radius - line / 2), Math.max(0, radius - line / 2), p);
+        // A second, finer line a little inside, as light bends through the glass.
+        float gap = line * 2.4f;
+        p.setAlpha(90);
+        p.setStrokeWidth(Math.max(1, line * 0.6f));
+        cv.drawRoundRect(new RectF(gap, gap, w - gap, h - gap), Math.max(0, radius - gap), Math.max(0, radius - gap), p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        // A soft shine near the top left.
+        float rw = w * 0.42f, rh = Math.max(band * 2, h * 0.16f);
+        p.setShader(new RadialGradient(0, 0, 1, 0x38FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        Matrix m = new Matrix();
+        m.setScale(rw, rh);
+        m.postTranslate(w * 0.3f, h * 0.06f);
+        p.getShader().setLocalMatrix(m);
+        cv.drawRect(0, 0, w, h * 0.4f, p);
+        p.setShader(null);
+        // A faint shade along the bottom, where the glass is thickest.
+        p.setShader(new LinearGradient(0, h * 0.75f, 0, h, 0x00000000, 0x14000000, Shader.TileMode.CLAMP));
+        cv.drawRect(0, h * 0.75f, w, h, p);
+        p.setShader(null);
     }
 
     /** The stickers, on a clear picture of the same size; null when there are none. */

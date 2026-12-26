@@ -408,7 +408,7 @@ public class WidgetStyleActivity extends GlassActivity {
             final int bit = 1 << i;
             TextView c = chip(WidgetStyle.EFFECTS[i], (style.effects & bit) != 0);
             Ui.pressable(c, 0.94f, () -> {
-                style.effects ^= bit;
+                style.turn(bit, (style.effects & bit) == 0);
                 changed();
                 buildControls();
             });

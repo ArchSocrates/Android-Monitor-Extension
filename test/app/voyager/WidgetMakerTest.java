@@ -2058,6 +2058,55 @@ public class WidgetMakerTest {
         }
     }
 
+    @Test
+    public void liquidGlassBackground() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        Ui.init(c);
+        // A busy night wallpaper, for the glass to sit on.
+        Bitmap home = Bitmap.createBitmap(1200, 640, Bitmap.Config.ARGB_8888);
+        Canvas hc = new Canvas(home);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new android.graphics.LinearGradient(0, 0, 0, 640, 0xFF0B1A3A, 0xFF2D5FB0, android.graphics.Shader.TileMode.CLAMP));
+        hc.drawRect(0, 0, 1200, 640, p);
+        p.setShader(null);
+        java.util.Random r = new java.util.Random(3);
+        for (int i = 0; i < 260; i++) {
+            p.setColor(r.nextBoolean() ? 0xCCFFFFFF : 0xAA9CC4FF);
+            hc.drawCircle(r.nextFloat() * 1200, r.nextFloat() * 640, 1 + r.nextFloat() * (i < 40 ? 22 : 3), p);
+        }
+        WidgetStyle st = new WidgetStyle();
+        st.color = 0xFFDDE6F5;
+        st.opacity = 80;
+        st.texture = WidgetStyle.SMOOTH;
+        st.effects = 0;
+        st.turn(WidgetStyle.LIQUID, true);
+        assertEquals("clear when turned on", 35, st.opacity);
+        assertEquals(WidgetStyle.LIQUID, st.effects);
+        assertEquals(WidgetStyle.LIQUID, WidgetStyle.fromJson(st.toJson()).effects);
+        float d = c.getResources().getDisplayMetrics().density;
+        int[][] boxes = {{40, 40, 260, 260}, {340, 40, 520, 260}, {900, 40, 260, 260}, {40, 360, 520, 240}};
+        int[] tints = {0xFFDDE6F5, 0xFFDDE6F5, 0xFF101010, 0xFFF6EFE6};
+        for (int i = 0; i < boxes.length; i++) {
+            int[] bx = boxes[i];
+            st.color = tints[i];
+            st.opacity = i == 2 ? 30 : 22;
+            Bitmap g = st.background(c, bx[2], bx[3], Math.min(bx[2], bx[3]) * 0.16f);
+            hc.drawBitmap(g, bx[0], bx[1], null);
+        }
+        // The Glass clock template, drawn whole.
+        WidgetDesign t = WidgetDesign.template(c, java.util.Arrays.asList(WidgetDesign.TEMPLATES).indexOf("Glass clock"));
+        hc.save();
+        hc.translate(640, 360);
+        t.draw(c, hc, 480, 240, true);
+        hc.restore();
+        save(home, "widget-liquid-glass");
+        // Clear: the wallpaper shows through the middle of the glass; the edge is lit.
+        int mid = home.getPixel(150, 150), edge = home.getPixel(40 + 130, 41);
+        assertTrue("see-through: " + Integer.toHexString(mid), (mid & 0xFF) > ((mid >> 16) & 0xFF));
+        int out = home.getPixel(40 + 130, 30);
+        assertTrue("a bright rim: " + Integer.toHexString(edge) + " by " + Integer.toHexString(out), ((edge >> 16) & 0xFF) > ((out >> 16) & 0xFF) + 80);
+    }
+
     static final class HomeLayoutTestShim {
         static View find(View v, String said) {
             CharSequence d = v.getContentDescription();

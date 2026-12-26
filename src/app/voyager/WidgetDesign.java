@@ -2712,7 +2712,7 @@ final class WidgetDesign {
     static final String[] TEMPLATES = {"Blank", "Clock and date", "Today", "Photo frame", "Quote", "Sticker board",
             "Month calendar", "Week ahead", "Analog clock", "Countdown", "Quick buttons",
             "Slim clock", "Slim counter", "Slim next event", "Fidget spinner", "Bubble wrap", "Dice and coin",
-            "Now playing", "Earbuds battery"};
+            "Now playing", "Earbuds battery", "Glass clock"};
 
     static WidgetDesign template(Context c, int which) {
         WidgetDesign d = new WidgetDesign();
@@ -2966,6 +2966,22 @@ final class WidgetDesign {
                 Element b = new Element(BUDS);
                 b.x = 0.5f; b.y = 0.5f; b.w = 0.9f; b.h = 0.2f; b.size = 0.05f; b.fill = 0xFF5FB85A; b.color = 0xFFFFFFFF; b.action = 12;
                 d.elements.add(b);
+                break;
+            }
+            case 19: {
+                // Clear glass over the home screen, as phones' own folders are.
+                d.sizeKind = 1;
+                d.style.color = 0xFFDDE6F5;
+                d.style.opacity = 22;
+                d.style.texture = WidgetStyle.SMOOTH;
+                d.style.effects = WidgetStyle.LIQUID;
+                d.style.ink = WidgetStyle.INK_LIGHT;
+                Element clock = new Element(CLOCK);
+                clock.x = 0.5f; clock.y = 0.42f; clock.w = 0.9f; clock.size = 0.2f; clock.font = 1; clock.action = 1; clock.color = 0xFFFFFFFF;
+                Element date = new Element(DATE);
+                date.x = 0.5f; date.y = 0.78f; date.w = 0.9f; date.size = 0.055f; date.format = 4; date.color = 0xE6FFFFFF; date.action = 2;
+                d.elements.add(clock);
+                d.elements.add(date);
                 break;
             }
             default:
