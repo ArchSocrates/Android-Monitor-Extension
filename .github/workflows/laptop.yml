@@ -38,12 +38,6 @@ jobs:
           timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { cat emulator.log; exit 1; }
           sleep 15
           tools/laptop-check.sh Voyager-v*-laptop.apk
-      - name: Picture sheet
-        if: always()
-        run: |
-          sudo apt-get install -y -q imagemagick > /dev/null
-          cd out && montage -label '%t' screen-*.png pdf-before.png mouse-*.png home-before.png photo-before.png video-*.png -tile 4x -geometry 480x270+4+4 -quality 55 sheet.jpg
-          echo SHEET-START; base64 -w 180 sheet.jpg; echo SHEET-END
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v4
