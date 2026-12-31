@@ -13,6 +13,9 @@ crashes() {
   adb logcat -d -b crash > "out/crash-$1.txt"
   if grep -q "Process: $P" "out/crash-$1.txt"; then fail "Voyager crashed: $1"; cat "out/crash-$1.txt"; adb logcat -b crash -c; fi
 }
+# The words on the screen, for checking what a click or a turn of the wheel did.
+said() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdcard/ui.xml | grep -o 'text="[^"]\+"' > "out/$1.txt"; }
+shows() { grep -q "$2" "out/$1.txt" && echo "$1: $2" || { fail "$1 does not show: $2"; head -40 "out/$1.txt"; }; }
 open() { adb shell am start -W "$@" | grep -E "Status|Activity|Error"; }
 
 adb root >/dev/null; adb wait-for-device
@@ -55,20 +58,24 @@ rep() { echo "{\"id\":$1,\"command\":\"report\",\"report\":[$2]}"; echo "{\"id\"
 # mouse <name>: plays the reports given on standard input, takes the picture while the mouse is still plugged in.
 mouse() {
   ( reg 1 "Test mouse" 4660 "$MOUSE"; reg 2 "Test keyboard" 4661 "$KEYS"; cat; sleep 8 ) | adb shell hid - > "out/hid-$1.txt" 2>&1 &
-  sleep 14; shot "mouse-$1"; wait $!; crashes "mouse-$1"
+  sleep 14; shot "mouse-$1"; said "mouse-$1"; wait $!; crashes "mouse-$1"
 }
-open -n -a android.intent.action.VIEW -t application/pdf -d file:///sdcard/Download/pages.pdf $P/.PdfActivity; sleep 5
-shot pdf-before
-{ rep 1 0,1,1,0 300; for i in 1 2; do rep 1 0,0,0,255 600; done; } | mouse pdf-wheel        # two pages on
+open -a android.intent.action.VIEW -t application/pdf -d file:///sdcard/Download/pages.pdf -n $P/.PdfActivity; sleep 5
+shot pdf-before; said pdf-before; shows pdf-before 'Page 1 of 5'
+{ rep 1 0,1,1,0 300; for i in 1 2; do rep 1 0,0,0,255 600; done; } | mouse pdf-wheel
+shows mouse-pdf-wheel 'Page 3 of 5'
 { rep 1 0,1,1,0 300; rep 2 1,0,0,0,0,0,0,0 300; for i in 1 2 3 4 5 6; do rep 1 0,0,0,1 150; done; rep 2 0,0,0,0,0,0,0,0 300; } | mouse pdf-ctrl-wheel
-open -n -a android.intent.action.VIEW -t image/png -d file:///sdcard/Download/photo.png $P/.PhotoActivity; sleep 5
+shows mouse-pdf-ctrl-wheel 'Page 3 of 5'
+cmp -s out/mouse-pdf-wheel.png out/mouse-pdf-ctrl-wheel.png && fail 'Ctrl and the wheel do not zoom the PDF'
+open -a android.intent.action.VIEW -t image/png -d file:///sdcard/Download/photo.png -n $P/.PhotoActivity; sleep 5
 shot photo-before
 { rep 1 0,1,1,0 300; for i in 1 2 3 4 5; do rep 1 0,0,0,1 150; done; } | mouse photo-wheel
-open -n $P/.FilesActivity; sleep 5
+cmp -s out/photo-before.png out/mouse-photo-wheel.png && fail 'The wheel does not zoom the photo'
+open -n $P/.FilesActivity; sleep 5; shot files-before
 { rep 1 0,1,1,0 300; rep 1 2,0,0,0 120; rep 1 0,0,0,0 300; } | mouse files-right-click
 
 # The video player is the part made of machine code: it must load and draw moving pictures.
-open -n -a android.intent.action.VIEW -t video/mp4 -d file:///sdcard/Download/clip.mp4 $P/.PlayerActivity
+open -a android.intent.action.VIEW -t video/mp4 -d file:///sdcard/Download/clip.mp4 -n $P/.PlayerActivity
 sleep 8; shot video-1; sleep 3; shot video-2; crashes video
 cmp -s out/video-1.png out/video-2.png && fail "The video picture does not move"
 adb logcat -d > out/logcat.txt
