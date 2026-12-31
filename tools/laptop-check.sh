@@ -54,12 +54,18 @@ done
 # Events are Linux's own numbers: 2 0 x and 2 1 y move, 2 8 n turns the wheel, 1 273 is the right button, 1 29 is Ctrl.
 reg() { echo "{\"id\":$1,\"command\":\"register\",\"name\":\"$2\",\"vid\":4660,\"pid\":$1,\"bus\":\"usb\",\"configuration\":[$3]}"; }
 rep() { echo "{\"id\":$1,\"command\":\"inject\",\"events\":[$2,0,0,0]}"; sleep "$(printf '%d.%03d' $(($3 / 1000)) $(($3 % 1000)))"; }
-# mouse <name>: plays the events given on standard input, takes the picture while the mouse is still plugged in.
+# mouse <name>: waits until Android has the mouse, plays the events given on standard input, and takes
+# the picture while the mouse is still plugged in.
 mouse() {
+  rm -f out/played
   ( reg 1 "Test mouse" '{"type":100,"data":[1,2]},{"type":101,"data":[272,273,274]},{"type":102,"data":[0,1,8]}'
     reg 2 "Test keyboard" '{"type":100,"data":[1]},{"type":101,"data":[1,16,17,18,19,20,21,29,30,31,44,57]}'
-    sleep 4; cat; sleep 10 ) | adb shell uinput - > "out/input-$1.txt" 2>&1 &
-  sleep 11; shot "mouse-$1"; said "mouse-$1"; adb shell dumpsys input | grep -c "Test mouse"; wait $!; cat "out/input-$1.txt"; crashes "mouse-$1"
+    for i in $(seq 20); do
+      sleep 1; [ "$(adb shell dumpsys input < /dev/null | grep -c 'Test mouse\|Test keyboard')" -ge 4 ] && break
+    done
+    sleep 2; cat; touch out/played; sleep 10 ) | adb shell uinput - > "out/input-$1.txt" 2>&1 &
+  while [ ! -e out/played ]; do sleep 0.5; done
+  sleep 1; shot "mouse-$1"; said "mouse-$1"; wait $!; cat "out/input-$1.txt"; crashes "mouse-$1"
 }
 open -a android.intent.action.VIEW -t application/pdf -d file:///sdcard/Download/pages.pdf -n $P/.PdfActivity; sleep 5
 shot pdf-before; said pdf-before; shows pdf-before 'Page 1 of 5'
@@ -76,7 +82,9 @@ cmp -s out/photo-before.png out/mouse-photo-wheel.png && fail 'The wheel does no
 # Right click in Home, held in the middle of a tool's card: it is pinned or let go, as when held.
 open -f 0x10008000 -n $P/.HomeActivity; sleep 5; said home-before; shot home-before
 { rep 1 2,0,-120,2,1,-60 200; rep 1 2,0,-120,2,1,-60 300; rep 1 1,273,1 120; rep 1 1,273,0 300; } | mouse home-right-click
-shows mouse-home-right-click 'is no longer on Home'
+# Home shows Write as one of its four tools until a right click takes the one under the pointer away.
+[ "$(grep -cE '"(Files|Write|Calendar|Notes)"' out/home-before.txt)" = 4 ] && [ "$(grep -cE '"(Files|Write|Calendar|Notes)"' out/mouse-home-right-click.txt)" = 3 ] \
+  && echo "home-right-click: a tool was let go" || fail "A right click on Home does nothing"
 
 # The video player is the part made of machine code: it must load and draw moving pictures.
 open -a android.intent.action.VIEW -t video/mp4 -d file:///sdcard/Download/clip.mp4 -n $P/.PlayerActivity
