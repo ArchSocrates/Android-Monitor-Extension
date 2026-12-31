@@ -50,29 +50,31 @@ for a in Home Files Photo Pdf Editor PdfTools PdfMaker Write Calendar Notes Draw
   open -n $P/.${a}Activity; sleep 5; shot "screen-$a"; crashes "$a"
 done
 
-# A mouse with a wheel, plugged in through Android's own hid tool. Buttons, x, y, wheel; then keys from a keyboard.
-MOUSE='[5,1,9,2,161,1,9,1,161,0,5,9,25,1,41,3,21,0,37,1,149,3,117,1,129,2,149,1,117,5,129,3,5,1,9,48,9,49,9,56,21,129,37,127,117,8,149,3,129,6,192,192]'
-KEYS='[5,1,9,6,161,1,5,7,25,224,41,231,21,0,37,1,117,1,149,8,129,2,149,1,117,8,129,3,149,6,117,8,21,0,37,101,5,7,25,0,41,101,129,0,192]'
-reg() { echo "{\"id\":$1,\"command\":\"register\",\"name\":\"$2\",\"vid\":$3,\"pid\":1,\"descriptor\":$4}"; echo "{\"id\":$1,\"command\":\"delay\",\"duration\":3000}"; }
-rep() { echo "{\"id\":$1,\"command\":\"report\",\"report\":[$2]}"; echo "{\"id\":$1,\"command\":\"delay\",\"duration\":$3}"; }
-# mouse <name>: plays the reports given on standard input, takes the picture while the mouse is still plugged in.
+# A mouse with a wheel and a keyboard's Ctrl key, plugged in through Android's own uinput tool.
+# Events are Linux's own numbers: 2 0 x and 2 1 y move, 2 8 n turns the wheel, 1 273 is the right button, 1 29 is Ctrl.
+reg() { echo "{\"id\":$1,\"command\":\"register\",\"name\":\"$2\",\"vid\":4660,\"pid\":$1,\"bus\":\"usb\",\"configuration\":[$3]}"; }
+rep() { echo "{\"id\":$1,\"command\":\"inject\",\"events\":[$2,0,0,0]}"; echo "{\"id\":$1,\"command\":\"delay\",\"duration\":$3}"; }
+# mouse <name>: plays the events given on standard input, takes the picture while the mouse is still plugged in.
 mouse() {
-  ( reg 1 "Test mouse" 4660 "$MOUSE"; reg 2 "Test keyboard" 4661 "$KEYS"; cat; sleep 8 ) | adb shell hid - > "out/hid-$1.txt" 2>&1 &
-  sleep 14; shot "mouse-$1"; said "mouse-$1"; wait $!; crashes "mouse-$1"
+  ( reg 1 "Test mouse" '{"type":100,"data":[1,2]},{"type":101,"data":[272,273,274]},{"type":102,"data":[0,1,8]}'
+    reg 2 "Test keyboard" '{"type":100,"data":[1]},{"type":101,"data":[1,16,17,18,19,20,21,29,30,31,44,57]}'
+    sleep 4; cat; sleep 10 ) | adb shell uinput - > "out/input-$1.txt" 2>&1 &
+  sleep 11; shot "mouse-$1"; said "mouse-$1"; adb shell dumpsys input | grep -c "Test mouse"; wait $!; cat "out/input-$1.txt"; crashes "mouse-$1"
 }
 open -a android.intent.action.VIEW -t application/pdf -d file:///sdcard/Download/pages.pdf -n $P/.PdfActivity; sleep 5
 shot pdf-before; said pdf-before; shows pdf-before 'Page 1 of 5'
-{ rep 1 0,1,1,0 300; for i in 1 2; do rep 1 0,0,0,255 600; done; } | mouse pdf-wheel
+{ rep 1 2,0,5,2,1,5 300; for i in 1 2; do rep 1 2,8,-1 600; done; } | mouse pdf-wheel
 shows mouse-pdf-wheel 'Page 3 of 5'
-{ rep 1 0,1,1,0 300; rep 2 1,0,0,0,0,0,0,0 300; for i in 1 2 3 4 5 6; do rep 1 0,0,0,1 150; done; rep 2 0,0,0,0,0,0,0,0 300; } | mouse pdf-ctrl-wheel
+{ rep 1 2,0,5,2,1,5 300; rep 2 1,29,1 300; for i in 1 2 3 4 5 6; do rep 1 2,8,1 150; done; rep 2 1,29,0 300; } | mouse pdf-ctrl-wheel
 shows mouse-pdf-ctrl-wheel 'Page 3 of 5'
 cmp -s out/mouse-pdf-wheel.png out/mouse-pdf-ctrl-wheel.png && fail 'Ctrl and the wheel do not zoom the PDF'
 open -a android.intent.action.VIEW -t image/png -d file:///sdcard/Download/photo.png -n $P/.PhotoActivity; sleep 5
 shot photo-before
-{ rep 1 0,1,1,0 300; for i in 1 2 3 4 5; do rep 1 0,0,0,1 150; done; } | mouse photo-wheel
+{ rep 1 2,0,5,2,1,5 300; for i in 1 2 3 4 5; do rep 1 2,8,1 150; done; } | mouse photo-wheel
 cmp -s out/photo-before.png out/mouse-photo-wheel.png && fail 'The wheel does not zoom the photo'
-open -n $P/.FilesActivity; sleep 5; shot files-before
-{ rep 1 0,1,1,0 300; rep 1 2,0,0,0 120; rep 1 0,0,0,0 300; } | mouse files-right-click
+# Right click in Home, held in the middle of a tool's card: it is pinned or let go, as when held.
+open -n $P/.HomeActivity; sleep 5; said home-before; shot home-before
+{ rep 1 2,0,-120,2,1,-60 200; rep 1 2,0,-120,2,1,-60 300; rep 1 1,273,1 120; rep 1 1,273,0 300; } | mouse home-right-click
 
 # The video player is the part made of machine code: it must load and draw moving pictures.
 open -a android.intent.action.VIEW -t video/mp4 -d file:///sdcard/Download/clip.mp4 -n $P/.PlayerActivity
