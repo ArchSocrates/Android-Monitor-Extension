@@ -53,7 +53,7 @@ done
 # A mouse with a wheel and a keyboard's Ctrl key, plugged in through Android's own uinput tool.
 # Events are Linux's own numbers: 2 0 x and 2 1 y move, 2 8 n turns the wheel, 1 273 is the right button, 1 29 is Ctrl.
 reg() { echo "{\"id\":$1,\"command\":\"register\",\"name\":\"$2\",\"vid\":4660,\"pid\":$1,\"bus\":\"usb\",\"configuration\":[$3]}"; }
-rep() { echo "{\"id\":$1,\"command\":\"inject\",\"events\":[$2,0,0,0]}"; echo "{\"id\":$1,\"command\":\"delay\",\"duration\":$3}"; }
+rep() { echo "{\"id\":$1,\"command\":\"inject\",\"events\":[$2,0,0,0]}"; sleep "$(printf '%d.%03d' $(($3 / 1000)) $(($3 % 1000)))"; }
 # mouse <name>: plays the events given on standard input, takes the picture while the mouse is still plugged in.
 mouse() {
   ( reg 1 "Test mouse" '{"type":100,"data":[1,2]},{"type":101,"data":[272,273,274]},{"type":102,"data":[0,1,8]}'
@@ -67,14 +67,16 @@ shot pdf-before; said pdf-before; shows pdf-before 'Page 1 of 5'
 shows mouse-pdf-wheel 'Page 3 of 5'
 { rep 1 2,0,5,2,1,5 300; rep 2 1,29,1 300; for i in 1 2 3 4 5 6; do rep 1 2,8,1 150; done; rep 2 1,29,0 300; } | mouse pdf-ctrl-wheel
 shows mouse-pdf-ctrl-wheel 'Page 3 of 5'
+# A mouse and keyboard were unplugged and plugged in between these two: the page must have stayed.
 cmp -s out/mouse-pdf-wheel.png out/mouse-pdf-ctrl-wheel.png && fail 'Ctrl and the wheel do not zoom the PDF'
 open -a android.intent.action.VIEW -t image/png -d file:///sdcard/Download/photo.png -n $P/.PhotoActivity; sleep 5
 shot photo-before
 { rep 1 2,0,5,2,1,5 300; for i in 1 2 3 4 5; do rep 1 2,8,1 150; done; } | mouse photo-wheel
 cmp -s out/photo-before.png out/mouse-photo-wheel.png && fail 'The wheel does not zoom the photo'
 # Right click in Home, held in the middle of a tool's card: it is pinned or let go, as when held.
-open -n $P/.HomeActivity; sleep 5; said home-before; shot home-before
+open -f 0x10008000 -n $P/.HomeActivity; sleep 5; said home-before; shot home-before
 { rep 1 2,0,-120,2,1,-60 200; rep 1 2,0,-120,2,1,-60 300; rep 1 1,273,1 120; rep 1 1,273,0 300; } | mouse home-right-click
+shows mouse-home-right-click 'is no longer on Home'
 
 # The video player is the part made of machine code: it must load and draw moving pictures.
 open -a android.intent.action.VIEW -t video/mp4 -d file:///sdcard/Download/clip.mp4 -n $P/.PlayerActivity

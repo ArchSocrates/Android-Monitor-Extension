@@ -186,6 +186,19 @@ public class LaptopTest {
         FilesActivity.accessForTest = null;
     }
 
+    /** Plugging in a keyboard or a mouse must not start a screen over: what was open would be lost. */
+    @Test
+    public void screensStayWhenAKeyboardIsPluggedIn() throws Exception {
+        int want = android.content.pm.ActivityInfo.CONFIG_KEYBOARD | android.content.pm.ActivityInfo.CONFIG_KEYBOARD_HIDDEN
+                | android.content.pm.ActivityInfo.CONFIG_NAVIGATION;
+        android.content.Context c = RuntimeEnvironment.getApplication();
+        for (Class<?> k : new Class<?>[] {DesignEditorActivity.class, WidgetMakerActivity.class, WidgetStyleActivity.class,
+                StickerMakerActivity.class, WriteActivity.class, DrawActivity.class, PdfActivity.class, NotesActivity.class}) {
+            int has = c.getPackageManager().getActivityInfo(new android.content.ComponentName(c, k), 0).configChanges;
+            assertEquals(k.getSimpleName(), want, has & want);
+        }
+    }
+
     private static View held(View v) {
         if (v.getVisibility() != View.VISIBLE) return null;
         if (v.isLongClickable() && !(v instanceof android.widget.EditText) && v.getHeight() > 0) return v;

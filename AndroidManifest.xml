@@ -19,11 +19,11 @@
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
   <application android:label="Voyager" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:enableOnBackInvokedCallback="true" android:requestLegacyExternalStorage="true" android:theme="@android:style/Theme.Material">
     <activity android:name=".DisplayDiagnosticsActivity" android:exported="false" android:label="Diagnostics"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
     </activity>
     <activity android:name=".MonitorActivity" android:exported="false" android:taskAffinity="app.voyager.monitor"/>
     <activity android:name=".PlayerActivity" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:exported="true" android:launchMode="singleTop"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -34,14 +34,14 @@
     </activity>
     <service android:name=".PlayerService" android:exported="false"/>
     <activity android:name=".HomeActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
     <activity android:name=".PhotoActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -51,7 +51,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".PdfActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -61,7 +61,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".EditorActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:windowSoftInputMode="adjustPan" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:windowSoftInputMode="adjustPan" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter android:label="Edit photo">
         <action android:name="android.intent.action.EDIT"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -76,7 +76,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".PdfToolsActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter android:label="PDF tools">
         <action android:name="android.intent.action.SEND"/>
         <action android:name="android.intent.action.SEND_MULTIPLE"/>
@@ -85,7 +85,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".PdfMakerActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter android:label="Make PDF">
         <action android:name="android.intent.action.SEND"/>
         <action android:name="android.intent.action.SEND_MULTIPLE"/>
@@ -94,7 +94,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".WriteActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
         <action android:name="android.intent.action.EDIT"/>
@@ -108,7 +108,7 @@
       </intent-filter>
     </activity>
     <activity android:name=".CalendarActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:launchMode="singleTop"
-        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter android:label="Add to Voyager Calendar">
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -120,9 +120,9 @@
       </intent-filter>
     </activity>
     <activity android:name=".NotesActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
+        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode"/>
     <activity android:name=".DrawActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:windowSoftInputMode="adjustPan" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:windowSoftInputMode="adjustPan" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -147,7 +147,7 @@
       </intent-filter>
     </receiver>
     <activity android:name=".FilesActivity" android:exported="true" android:label="Voyager Files" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <!-- Offered when another app asks for a file. -->
       <intent-filter>
         <action android:name="android.intent.action.GET_CONTENT"/>
@@ -157,9 +157,9 @@
       </intent-filter>
     </activity>
     <activity android:name=".StickerPickerActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+        android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode"/>
     <activity android:name=".StickerMakerActivity" android:exported="true" android:label="Make a sticker"
-        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter android:label="Make a sticker">
         <action android:name="android.intent.action.SEND"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -169,21 +169,21 @@
     <!-- How a widget looks: opens when one is added, or set up again. -->
     <activity android:name=".WidgetStyleActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:label="Widget style" android:taskAffinity="app.voyager.widgetstyle" android:excludeFromRecents="true"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
       </intent-filter>
     </activity>
     <!-- The widget maker: your designs, and making one. Also picks the design for a new widget. -->
     <activity android:name=".WidgetMakerActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:label="Widget maker" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+        android:label="Widget maker" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
       </intent-filter>
     </activity>
     <activity android:name=".DesignEditorActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:windowSoftInputMode="adjustResize"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode"/>
     <!-- Home-screen widgets. -->
     <receiver android:name=".AgendaWidget" android:exported="true" android:label="@string/widget_agenda">
       <intent-filter>
