@@ -54,7 +54,7 @@ done
 # Events are Linux's own numbers: 2 0 x and 2 1 y move, 2 8 n turns the wheel, 1 273 is the right button, 1 29 is Ctrl.
 reg() { echo "{\"id\":$1,\"command\":\"register\",\"name\":\"$2\",\"vid\":4660,\"pid\":$1,\"bus\":\"usb\",\"configuration\":[$3]}"; }
 rep() { echo "{\"id\":$1,\"command\":\"inject\",\"events\":[$2,0,0,0]}"; sleep "$(printf '%d.%03d' $(($3 / 1000)) $(($3 % 1000)))"; }
-# mouse <name>: waits until Android has the mouse, plays the events given on standard input, and takes
+# mouse <name> <function>: waits until Android has the mouse, plays the function's events, and takes
 # the picture while the mouse is still plugged in.
 mouse() {
   rm -f out/played
@@ -63,25 +63,29 @@ mouse() {
     for i in $(seq 20); do
       sleep 1; [ "$(adb shell dumpsys input < /dev/null | grep -c 'Test mouse\|Test keyboard')" -ge 4 ] && break
     done
-    sleep 2; cat; touch out/played; sleep 10 ) | adb shell uinput - > "out/input-$1.txt" 2>&1 &
+    sleep 2; "$2"; touch out/played; sleep 10 ) | adb shell uinput - > "out/input-$1.txt" 2>&1 &
   while [ ! -e out/played ]; do sleep 0.5; done
   sleep 1; shot "mouse-$1"; said "mouse-$1"; wait $!; cat "out/input-$1.txt"; crashes "mouse-$1"
 }
 open -a android.intent.action.VIEW -t application/pdf -d file:///sdcard/Download/pages.pdf -n $P/.PdfActivity; sleep 5
 shot pdf-before; said pdf-before; shows pdf-before 'Page 1 of 5'
-{ rep 1 2,0,5,2,1,5 300; for i in 1 2; do rep 1 2,8,-1 600; done; } | mouse pdf-wheel
+pdf_wheel() { rep 1 2,0,5,2,1,5 300; for i in 1 2; do rep 1 2,8,-1 600; done; }
+mouse pdf-wheel pdf_wheel
 shows mouse-pdf-wheel 'Page 3 of 5'
-{ rep 1 2,0,5,2,1,5 300; rep 2 1,29,1 300; for i in 1 2 3 4 5 6; do rep 1 2,8,1 150; done; rep 2 1,29,0 300; } | mouse pdf-ctrl-wheel
+pdf_ctrl_wheel() { rep 1 2,0,5,2,1,5 300; rep 2 1,29,1 300; for i in 1 2 3 4 5 6; do rep 1 2,8,1 150; done; rep 2 1,29,0 300; }
+mouse pdf-ctrl-wheel pdf_ctrl_wheel
 shows mouse-pdf-ctrl-wheel 'Page 3 of 5'
 # A mouse and keyboard were unplugged and plugged in between these two: the page must have stayed.
 cmp -s out/mouse-pdf-wheel.png out/mouse-pdf-ctrl-wheel.png && fail 'Ctrl and the wheel do not zoom the PDF'
 open -a android.intent.action.VIEW -t image/png -d file:///sdcard/Download/photo.png -n $P/.PhotoActivity; sleep 5
 shot photo-before
-{ rep 1 2,0,5,2,1,5 300; for i in 1 2 3 4 5; do rep 1 2,8,1 150; done; } | mouse photo-wheel
+photo_wheel() { rep 1 2,0,5,2,1,5 300; for i in 1 2 3 4 5; do rep 1 2,8,1 150; done; }
+mouse photo-wheel photo_wheel
 cmp -s out/photo-before.png out/mouse-photo-wheel.png && fail 'The wheel does not zoom the photo'
 # Right click in Home, held in the middle of a tool's card: it is pinned or let go, as when held.
 open -f 0x10008000 -n $P/.HomeActivity; sleep 5; said home-before; shot home-before
-{ rep 1 2,0,-120,2,1,-60 200; rep 1 2,0,-120,2,1,-60 300; rep 1 1,273,1 120; rep 1 1,273,0 300; } | mouse home-right-click
+home_right_click() { rep 1 2,0,-120,2,1,-60 200; rep 1 2,0,-120,2,1,-60 300; rep 1 1,273,1 120; rep 1 1,273,0 300; }
+mouse home-right-click home_right_click
 # Home shows Write as one of its four tools until a right click takes the one under the pointer away.
 [ "$(grep -cE '"(Files|Write|Calendar|Notes)"' out/home-before.txt)" = 4 ] && [ "$(grep -cE '"(Files|Write|Calendar|Notes)"' out/mouse-home-right-click.txt)" = 3 ] \
   && echo "home-right-click: a tool was let go" || fail "A right click on Home does nothing"
