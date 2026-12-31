@@ -84,11 +84,32 @@ Connect the monitor (USB-C or a dock) and turn on mirroring. Voyager finds the m
 
 Download `Voyager-v<version>.apk` from the latest entry under **Releases** on GitHub and open it on the phone.
 
+### On a Linux laptop
+
+Voyager runs on a laptop through [Waydroid](https://waydro.id), which runs Android 13 on Linux under Wayland. Download `Voyager-v<version>-laptop.apk` (for x86-64 Intel and AMD processors; the phone's APK is for ARM). On Arch Linux:
+
+```
+sudo pacman -Syu waydroid                 # then restart, if the kernel was updated
+sudo modprobe rust_binder || sudo modprobe binder_linux
+grep binder /proc/filesystems             # must print a line with "binder"
+echo rust_binder | sudo tee /etc/modules-load.d/waydroid.conf
+sudo waydroid init                        # downloads Android, once
+sudo systemctl enable --now waydroid-container
+waydroid show-full-ui                     # leave it running; use another terminal for the rest
+waydroid app install ~/Downloads/Voyager-v*-laptop.apk
+sudo waydroid shell -- appops set app.voyager MANAGE_EXTERNAL_STORAGE allow   # lets Files see the files
+waydroid app launch app.voyager
+```
+
+If `binder_linux` was the module that loaded, write that name in `waydroid.conf` instead.
+
+With a mouse, the wheel scrolls lists, zooms photos and stickers and turns PDF pages; Ctrl and the wheel zoom in Photos, PDF, Write, Craft and the calendar's day and week views (in Draw the wheel zooms and Ctrl turns the canvas); a right click does what touching and holding does on the phone. The laptop has its own copy of everything: notes, calendar, drawings and designs do not move between it and the phone. Sending a tool to a second monitor and the earbuds part need a phone.
+
 Voyager uses the app ID `app.voyager`. Older builds called "Display Test" used `test.display`, so Android installs Voyager as a separate app. You can uninstall Display Test after installing Voyager. The unsaved Write draft and settings kept inside Display Test are not carried over; files you saved to your phone's storage are not affected.
 
 ## Build
 
-Run `./build.sh`. It needs JDK 17 or newer, Gradle 8.9 or newer and the Android SDK (platform 34), and writes `Voyager-v<version>.apk`. Builds are for arm64 devices.
+Run `./build.sh`. It needs JDK 17 or newer, Gradle 8.9 or newer and the Android SDK (platform 34), and writes `Voyager-v<version>.apk`. It also writes `Voyager-v<version>-laptop.apk` for x86-64. `tools/laptop-check.sh` opens every screen of that one on a running Android 13, plays a video and uses a virtual mouse; GitHub runs it on each push to `voyager-rename`.
 
 ## Tests
 
@@ -136,6 +157,7 @@ Voyager started as **Display Test**, an app that checked whether a Xiaomi Pad 8 
 - v5.2: more clock faces (dithered, pixel, neon, retro and eight animals), more calendar options, colour gradients, photo crop, shapes and frames (polaroid, film, photo strip, camera, stamp, taped, stack, picture frame), toys to play with on the home screen (fidget spinner, dice, coin, counter, bubble wrap), ticking checklists, one-row widgets, an earbuds battery part and a music part that works with any music app.
 - v5.3: Play Protect no longer blocks the install. v5.2 asked for notification access to show the song playing, which Play Protect refuses for apps installed from outside the Play Store; the music part now sends the phone's media keys instead (back, play or pause, on) and shows whether music plays, without the song's name or cover. A test now checks that Voyager asks for nothing Play Protect blocks.
 - v5.4: a Liquid glass effect for every widget's background (and Craft pages): clear glass with a lit rim, as the phone's own folders have, and a Glass clock template.
+- v5.5: Voyager on a laptop: a second APK for x86-64 Android (Waydroid on Linux), and a mouse that works everywhere: the wheel, Ctrl and the wheel to zoom, and right click for what touching and holding does.
 - v3.9: videos keep their shape on the device: Fit, Fill and Stretch size the picture themselves. Home uses the whole screen on tablets in landscape.
 - v3.8: home-screen widgets: Agenda, Month, Notes, and Files (like Drive's widget), resizable, for Android 12 to 16 and tablets.
 - v3.7: a calmer Home: search bar, four pinned tools, Up next from the calendar and a short Recent list; every tool behind All tools, where holding a tool pins it.
@@ -143,4 +165,4 @@ Voyager started as **Display Test**, an app that checked whether a Xiaomi Pad 8 
 - v3.5: Videos play on the phone or tablet itself, without a monitor; Play on moves a video between the device and the monitor.
 - v3.4: Draw made to feel like Krita: a dab brush engine with 31 presets, layers with blend modes, opacity and alpha lock, the pop-up palette, foreground and background colours, eraser mode, shapes, fill, colour picker, smoothing, mirrored drawing, a canvas that turns and mirrors, Krita's keys, and OpenRaster (.ora) files. v3.2 drawings move to layers. Voyager's own code and design; no Krita code, brushes or pictures.
 
-v1.15 to v1.17, v1.21 and v2 to v5.4 were never tested on a device.
+v1.15 to v1.17, v1.21 and v2 to v5.5 were never tested on a phone or tablet. The laptop APK of v5.5 is opened and used on an Android 13 emulator by GitHub, but was not tried in Waydroid itself.

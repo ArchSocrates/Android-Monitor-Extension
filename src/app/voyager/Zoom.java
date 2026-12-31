@@ -47,4 +47,16 @@ final class Zoom {
         scale = Math.max(1, Math.min(6, scale * factor));
         if (scale == 1) fx = fy = 0.5f;
     }
+
+    /** Zooms while the point of the image under (px, py) of the view stays there, for a mouse wheel. */
+    void zoomAt(float factor, float px, float py, int vw, int vh, int bw, int bh) {
+        float[] at = new float[3];
+        layout(vw, vh, bw, bh, at);
+        float u = (px - at[1]) / (bw * at[0]), v = (py - at[2]) / (bh * at[0]);
+        zoomBy(factor);
+        if (scale == 1) return;
+        float s = base(vw, vh, bw, bh) * scale;
+        fx = clamp(u + (vw / 2f - px) / (bw * s), bw * s, vw);
+        fy = clamp(v + (vh / 2f - py) / (bh * s), bh * s, vh);
+    }
 }

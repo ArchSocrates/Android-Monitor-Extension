@@ -4,3 +4,4 @@ key.jks
 *.apk
 .gradle/
 local.properties
+out/

@@ -578,6 +578,23 @@ final class CalendarViews {
             return true;
         }
 
+        /** A mouse wheel moves through the day; with Ctrl it makes the hours taller or shorter. */
+        @Override
+        public boolean onGenericMotionEvent(MotionEvent e) {
+            if (fit || e.getActionMasked() != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(e);
+            float turn = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            if ((e.getMetaState() & android.view.KeyEvent.META_CTRL_ON) != 0) {
+                float y = e.getY() - bodyTop(), hour = (y + scroll) / hourH;
+                hourH = Math.max(Ui.dp(24), Math.min(Ui.dp(180), hourH * (float) Math.pow(1.15, turn)));
+                scroll = clampScroll(hour * hourH - y);
+            } else {
+                scroller.forceFinished(true);
+                scroll = clampScroll(scroll - turn * Ui.dp(64));
+            }
+            invalidate();
+            return true;
+        }
+
         @Override
         public void computeScroll() {
             if (scroller.computeScrollOffset()) {

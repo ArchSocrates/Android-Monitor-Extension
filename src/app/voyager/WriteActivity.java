@@ -1,5 +1,6 @@
 package app.voyager;
 
+import android.graphics.PointF;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -486,6 +487,23 @@ public class WriteActivity extends GlassActivity {
         pinch.onTouchEvent(ev);
         if (pinch.isInProgress()) pinching = true;
         return pinching;
+    }
+
+    private float wheelZoom = 1;
+
+    /** The page is laid out again for each zoom, so quick turns of the wheel are added up first. */
+    @Override
+    protected boolean onWheelZoom(float factor, MotionEvent e) {
+        PointF p = inside(pageScroll, e);
+        if (p == null) return false;
+        if (wheelZoom == 1) handler.postDelayed(() -> {
+            float by = wheelZoom;
+            wheelZoom = 1;
+            zoomTo(zoomNow() * by, (pageAcross.getScrollX() + p.x) / Math.max(1, canvas.getWidth()),
+                    (pageScroll.getScrollY() + p.y) / Math.max(1, canvas.getHeight()), p.x, p.y);
+        }, 80);
+        wheelZoom *= factor;
+        return true;
     }
 
     /** Zooms the page to this multiple of 100%, keeping the point (fx, fy) of the page under the fingers at (px, py). */

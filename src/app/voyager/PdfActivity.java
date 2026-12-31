@@ -586,6 +586,37 @@ public class PdfActivity extends GlassActivity {
     }
 
     @Override
+    protected boolean onWheelZoom(float factor, MotionEvent e) {
+        PointF p = inside(preview, e);
+        Bitmap bm = preview.bitmap();
+        if (p == null || bm == null) return false;
+        zoom.zoomAt(factor, p.x, p.y, preview.getWidth(), preview.getHeight(), bm.getWidth(), bm.getHeight());
+        refresh();
+        return true;
+    }
+
+    private long wheelTurned;
+
+    /** The wheel turns pages; on a zoomed page it moves the page instead. */
+    @Override
+    protected boolean onWheel(float down, float across, MotionEvent e) {
+        Bitmap bm = preview.bitmap();
+        if (bm == null || inside(preview, e) == null) return false;
+        if (zoom.scale > 1) {
+            float step = Ui.dp(64);
+            zoom.pan(across * step, -down * step, preview.getWidth(), preview.getHeight(), bm.getWidth(), bm.getHeight());
+            refresh();
+            return true;
+        }
+        // A touchpad sends many small turns for one swipe; one page each quarter second is enough.
+        if (down != 0 && e.getEventTime() - wheelTurned > 250) {
+            wheelTurned = e.getEventTime();
+            goTo(index + (down < 0 ? 1 : -1));
+        }
+        return true;
+    }
+
+    @Override
     protected boolean onKey(KeyEvent e) {
         int code = e.getKeyCode();
         boolean ctrl = e.isCtrlPressed();

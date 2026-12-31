@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.PointF;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -17,8 +19,11 @@ import android.text.TextUtils;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -529,6 +534,75 @@ public abstract class GlassActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- keys and lifecycle
+
+    // ---------------------------------------------------------------- mouse
+
+    /** A right click that opened something: the rest of that click is not a tap. */
+    private boolean rightClick;
+
+    /** With a mouse, a right click does what touching and holding does. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            rightClick = false;
+            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && e.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) {
+                View held = heldAt(getWindow().getDecorView(), e.getX(), e.getY());
+                rightClick = held != null && held.performLongClick();
+            }
+        }
+        if (!rightClick) return super.dispatchTouchEvent(e);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) rightClick = false;
+        return true;
+    }
+
+    /** The view at this point that does something when held. Text fields keep Android's own right-click menu. */
+    private static View heldAt(View v, float x, float y) {
+        View hit = topAt(v, x, y);
+        while (hit != null && !hit.isLongClickable()) hit = hit.getParent() instanceof View ? (View) hit.getParent() : null;
+        return hit instanceof EditText ? null : hit;
+    }
+
+    /** The topmost view here that takes touches. */
+    private static View topAt(View v, float x, float y) {
+        if (v.getVisibility() != View.VISIBLE || x < 0 || y < 0 || x >= v.getWidth() || y >= v.getHeight()) return null;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = g.getChildCount() - 1; i >= 0; i--) {
+                View c = g.getChildAt(i);
+                float[] p = {x + g.getScrollX() - c.getLeft(), y + g.getScrollY() - c.getTop()};
+                Matrix back = new Matrix();
+                if (!c.getMatrix().isIdentity() && c.getMatrix().invert(back)) back.mapPoints(p);
+                View hit = topAt(c, p[0], p[1]);
+                if (hit != null) return hit;
+            }
+        }
+        return v.isClickable() || v.isLongClickable() ? v : null;
+    }
+
+    /** Ctrl and the wheel zoom; the wheel alone scrolls lists, and does what the screen says elsewhere. */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (e.getActionMasked() != MotionEvent.ACTION_SCROLL || !pages.isEmpty()) return super.dispatchGenericMotionEvent(e);
+        float turn = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
+        boolean ctrl = (e.getMetaState() & KeyEvent.META_CTRL_ON) != 0;
+        if (ctrl && turn != 0 && onWheelZoom((float) Math.pow(1.15, turn), e)) return true;
+        return super.dispatchGenericMotionEvent(e) || !ctrl && onWheel(turn, e.getAxisValue(MotionEvent.AXIS_HSCROLL), e);
+    }
+
+    /** Ctrl and the wheel: zoom by this much around the pointer. True if this screen zooms. */
+    protected boolean onWheelZoom(float factor, MotionEvent e) { return false; }
+
+    /** The wheel over something that doesn't scroll by itself: down and right are negative and positive, as Android has them. */
+    protected boolean onWheel(float down, float across, MotionEvent e) { return false; }
+
+    /** Where the pointer is inside this view, or null when it is outside. */
+    protected static PointF inside(View v, MotionEvent e) {
+        int[] at = new int[2];
+        v.getLocationInWindow(at);
+        float x = e.getX() - at[0], y = e.getY() - at[1];
+        return x < 0 || y < 0 || x >= v.getWidth() || y >= v.getHeight() ? null : new PointF(x, y);
+    }
 
     /** Screens handle their shortcuts here; return true for keys they use (down and up). */
     protected boolean onKey(KeyEvent e) { return false; }

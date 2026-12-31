@@ -395,6 +395,22 @@ public class PhotoActivity extends GlassActivity {
     }
 
     @Override
+    protected boolean onWheelZoom(float factor, MotionEvent e) {
+        PointF p = inside(preview, e);
+        Bitmap bm = preview.bitmap();
+        if (p == null || bm == null) return false;
+        zoom.zoomAt(factor, p.x, p.y, preview.getWidth(), preview.getHeight(), bm.getWidth(), bm.getHeight());
+        refreshZoom();
+        return true;
+    }
+
+    /** The wheel alone zooms too: there is nothing to scroll here. */
+    @Override
+    protected boolean onWheel(float down, float across, MotionEvent e) {
+        return down != 0 && onWheelZoom((float) Math.pow(1.15, down), e);
+    }
+
+    @Override
     protected boolean onKey(KeyEvent e) {
         int code = e.getKeyCode();
         boolean used;

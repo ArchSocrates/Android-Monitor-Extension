@@ -1,0 +1,42 @@
+name: Laptop
+# Runs the laptop APK on a real x86-64 Android 13, the version Waydroid uses.
+on:
+  push:
+    branches: [voyager-rename]
+  workflow_dispatch:
+concurrency:
+  group: laptop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android13:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Build both APKs with a test key
+        run: ./build.sh
+      - name: Get Android 13
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          (yes || true) | $tools/sdkmanager emulator platform-tools 'system-images;android-33;default;x86_64' > /dev/null
+          echo no | $tools/avdmanager create avd -n laptop -k 'system-images;android-33;default;x86_64'
+          dir=$(find ~ -name laptop.avd -type d 2>/dev/null | head -1)
+          printf 'hw.lcd.width=1920\nhw.lcd.height=1080\nhw.lcd.density=160\nhw.ramSize=4096\nhw.keyboard=yes\n' >> "$dir/config.ini"
+      - name: Open and use Voyager
+        run: |
+          export PATH=$ANDROID_HOME/platform-tools:$PATH
+          $ANDROID_HOME/emulator/emulator -avd laptop -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { cat emulator.log; exit 1; }
+          sleep 15
+          tools/laptop-check.sh Voyager-v*-laptop.apk
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: laptop, path: out/, if-no-files-found: ignore }

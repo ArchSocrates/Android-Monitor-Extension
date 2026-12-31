@@ -1,5 +1,6 @@
 package app.voyager;
 
+import android.graphics.PointF;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -1288,6 +1289,28 @@ public class DesignEditorActivity extends GlassActivity {
         else if (!pages.isEmpty()) pop();
         else if (panel.getVisibility() == View.VISIBLE) popPanel();
         else super.onBack();
+    }
+
+    @Override
+    protected boolean onWheelZoom(float factor, MotionEvent e) {
+        PointF p = presenting ? null : inside(board, e);
+        if (p == null) return false;
+        float before = board.zoom, x = p.x - board.getWidth() / 2f, y = p.y - board.getHeight() / 2f;
+        float now = Math.max(0.25f, Math.min(4f, before * factor));
+        board.panX = x - (x - board.panX) * now / before;
+        board.panY = y - (y - board.panY) * now / before;
+        setZoom(now);
+        return true;
+    }
+
+    /** The wheel moves a zoomed page. */
+    @Override
+    protected boolean onWheel(float down, float across, MotionEvent e) {
+        if (presenting || board.zoom <= 1.001f || inside(board, e) == null) return false;
+        board.panX -= across * Ui.dp(64);
+        board.panY += down * Ui.dp(64);
+        setZoom(board.zoom);
+        return true;
     }
 
     @Override

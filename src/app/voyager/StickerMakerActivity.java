@@ -376,6 +376,20 @@ public class StickerMakerActivity extends GlassActivity {
             return (0.006f + sizeBar.fraction() * 0.07f) * base / zoom;
         }
 
+        /** A mouse wheel zooms around the pointer. */
+        @Override
+        public boolean onGenericMotionEvent(MotionEvent e) {
+            if (photo == null || e.getActionMasked() != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(e);
+            float now = Math.max(1, Math.min(8, zoom * (float) Math.pow(1.15, e.getAxisValue(MotionEvent.AXIS_VSCROLL))));
+            float x = e.getX() - (getPaddingLeft() + getWidth() - getPaddingRight()) / 2f;
+            float y = e.getY() - (getPaddingTop() + getHeight() - getPaddingBottom()) / 2f;
+            panX = now == 1 ? 0 : x - (x - panX) * now / zoom;
+            panY = now == 1 ? 0 : y - (y - panY) * now / zoom;
+            zoom = now;
+            invalidate();
+            return true;
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             if (photo == null) return false;
